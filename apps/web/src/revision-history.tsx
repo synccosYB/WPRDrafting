@@ -6,6 +6,7 @@ import type { DraftSession } from '../../../src/domain/drawing.ts';
 import { reviewLabels } from '../../../src/domain/review.ts';
 import type { RevisionReview } from '../../../src/domain/review.ts';
 import { useLoad, useWrite } from './api.ts';
+import { AcceptancePanel } from './plan-acceptance.tsx';
 import { DrawingCanvas } from './drawing-canvas.tsx';
 import { LoadState } from './projects.tsx';
 
@@ -62,6 +63,7 @@ function RevisionDetails({ path, selected, latest, refresh }: { path: string; se
   const [comparing, setComparing] = useState(false);
   const [takeoff, setTakeoff] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [editingChecks, setEditingChecks] = useState(false);
   const version = useLoad<RevisionOutput>(`${path}/${selected}/output`);
   if (!version.data) return <LoadState {...version} />;
   const output = version.data;
@@ -84,7 +86,10 @@ function RevisionDetails({ path, selected, latest, refresh }: { path: string; se
     {!calibrated ? <p>Confirm the scale before exporting.</p> : !output.source && <p>The original plan for this revision is unavailable.</p>}
     {comparing && latest ? <Comparison path={path} before={output} latest={latest} /> : <ReadOnlyCanvas output={output} />}
     {preview && <iframe className="revision-pdf" title={`PDF preview of revision ${selected}`} src={exportPath + '/pdf?preview=1'} />}
-    <ReviewControls review={output.review} submitPath={`${path}/${selected}/submit`} refresh={refresh} />
+    <AcceptancePanel acceptance={output.review.acceptance} path={`${path}/${selected}/acceptance`}
+      sheet={output.sheetNumber} onEdit={setEditingChecks} refresh={version.reload} />
+    <ReviewControls review={output.review} submitPath={`${path}/${selected}/submit`} editingChecks={editingChecks}
+      refresh={() => { version.reload(); refresh(); }} />
     {takeoff && <section className="revision-takeoff">
       <div className="page-title"><h2>Material takeoff</h2><a href={exportPath + '/takeoff.csv'}>Download CSV</a></div>
       {!calibrated && <p>Lengths are available on revisions saved with confirmed calibration.</p>}
@@ -108,7 +113,9 @@ function RevisionDetails({ path, selected, latest, refresh }: { path: string; se
   </section>;
 }
 
-function ReviewControls({ review, submitPath, refresh }: { review: RevisionReview; submitPath: string; refresh: () => void }) {
+function ReviewControls({ review, submitPath, editingChecks, refresh }: {
+  review: RevisionReview; submitPath: string; editingChecks: boolean; refresh: () => void;
+}) {
   const write = useWrite();
   const [reason, setReason] = useState('');
   const decisionPath = `/reviews/${review.submissionId}/decision`;
@@ -125,8 +132,8 @@ function ReviewControls({ review, submitPath, refresh }: { review: RevisionRevie
       <label className="form-field">Reason for returning<textarea maxLength={2000} rows={3}
         value={reason} onChange={(event) => setReason(event.target.value)} /></label>
       <div className="actions">
-        <button type="button" disabled={write.busy} onClick={() => void write.run(decisionPath, { decision: 'approved' }, refresh)}>Approve</button>
-        <button type="submit" className="secondary" disabled={write.busy || !reason.trim()}>Return revision</button>
+        <button type="button" disabled={write.busy || editingChecks || Boolean(review.acceptance.blocker)} onClick={() => void write.run(decisionPath, { decision: 'approved' }, refresh)}>Approve</button>
+        <button type="submit" className="secondary" disabled={write.busy || editingChecks || !reason.trim()}>Return revision</button>
       </div>
     </form>}
     {write.error && <p role="alert" className="error">{write.error}</p>}

@@ -51,6 +51,6 @@ test('PostgreSQL serializes saves, preserves idempotency, and rejects history mu
   assert.equal((await db.select().from(requestReceipts).where(eq(requestReceipts.actorId, actorId))).length, 2);
   await assert.rejects(pool.query('UPDATE floor_revisions SET number = 10 WHERE floor_id = $1', [floorId]), { code: '55000' });
   await assert.rejects(pool.query('DELETE FROM floor_revisions WHERE floor_id = $1', [floorId]), { code: '55000' });
-  await assert.rejects(pool.query('TRUNCATE floor_revisions, review_submissions, review_decisions, ai_decisions, wpr_validation_cases'), { code: '55000' });
+  await assert.rejects(pool.query('TRUNCATE floor_revisions, review_submissions, review_decisions, ai_decisions, wpr_validation_cases, plan_acceptance'), { code: '55000' });
   await assert.rejects(pool.query('DELETE FROM request_receipts WHERE actor_id = $1', [actorId]), { code: '55000' });
 });

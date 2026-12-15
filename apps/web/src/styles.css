@@ -496,3 +496,16 @@ a.primary-link:hover { background: var(--navy-selected); }
 .sheet-scope-controls label { margin-bottom: 6px; }
 .sheet-select-row { display: flex; align-items: center; gap: 8px; }
 .sheet-select-row input[type="checkbox"] { flex: none; }
+
+.acceptance-check {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  align-items: end;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  padding: 8px;
+}
+.acceptance-check input { width: 100%; }

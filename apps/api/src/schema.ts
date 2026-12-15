@@ -1,3 +1,4 @@
+import type { AcceptanceCheck } from '../../../src/domain/plan-acceptance.ts';
 import type { Detection, DraftingPin, FixtureReview } from '../../../src/domain/ai-drafting.ts';
 import type { Calibration } from "../../../src/domain/calibration.ts";
 import type { CalibrationCheck, FloorCalibrationInput, FloorDecisions, FloorSuggestions } from "../../../src/domain/floor-setup.ts";
@@ -220,6 +221,14 @@ export const floorSetupReceipts = pgTable('floor_setup_receipts', {
   result: jsonb().notNull().$type<{ floorId: string; mappingVersion: number }>(),
   createdAt: createdAt(),
 }, (table) => [unique().on(table.actorId, table.requestId)]);
+
+export const planAcceptance = pgTable('plan_acceptance', {
+  floorRevisionId: uuid('floor_revision_id').primaryKey().references(() => floorRevisions.id),
+  version: uuid().notNull(),
+  checks: jsonb().notNull().$type<AcceptanceCheck[]>(),
+  recordedBy: uuid('recorded_by').notNull().references(() => users.id),
+  recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const reviewSubmissions = pgTable('review_submissions', {
   id: uuid().primaryKey(),

@@ -66,7 +66,9 @@ test('drawing endpoints authorize project access and serialize saves by differen
   const history = await get(won, '/revisions');
   assert.equal(history.json().revisions[0].objectCount, 1);
   assert.equal(history.json().revisions[0].calibrated, false);
-  assert.equal((await get(won, '/revisions/1/output')).json().takeoff[0].lengthMm, null);
+  const output = await get(won, '/revisions/1/output');
+  assert.equal(output.statusCode, 200, output.body);
+  assert.equal(output.json().takeoff[0].lengthMm, null);
   assert.deepEqual((await get(won, '/revisions/1')).json().objects, [object]);
   assert.equal((await get(won, '/revisions/2')).statusCode, 404);
   const saver = won === first ? firstUser : secondUser;
@@ -95,6 +97,9 @@ test('drawing endpoints authorize project access and serialize saves by differen
   assert.equal((await decide(outsider, approval)).statusCode, 404);
   await assert.rejects(db.insert(reviewDecisions).values({ id: randomUUID(), submissionId, reviewerId: saver.id,
     decision: 'approved' }), (error: Error) => (error.cause as { code?: string }).code === '23514');
+  const blocked = await decide(reviewer.cookie, approval);
+  assert.equal(blocked.statusCode, 409);
+  assert.match(blocked.json().message, /confirmed plan calibration/);
   assert.equal((await decide(reviewer.cookie, { ...approval, decision: 'rejected', reason: ' ' })).statusCode, 400);
   const returned = { requestId: randomUUID(), decision: 'rejected', reason: 'Update dimension.' };
   const races = await Promise.all([decide(reviewer.cookie, returned), decide(reviewer.cookie, { ...returned, requestId: randomUUID() })]);

@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { aiJobs, aiUsage, floors } from './schema.ts';
+import type { DraftingPin } from '../../../src/domain/ai-drafting.ts';
 import { openDatabase } from './db.ts';
 import type { SendLink } from './mailer.ts';
 import { createServer } from './server.ts';
@@ -93,6 +95,28 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   assert.equal((await get('/users', drafterCookie)).statusCode, 403);
   assert.equal((await post('/projects', { code: 'WPR-0003', name: 'Blocked' }, drafterCookie)).statusCode, 403);
 
+  const usageFloor = randomUUID();
+  const [adminUser, drafterUser] = await Promise.all([get('/auth/session', adminCookie), get('/auth/session', drafterCookie)]);
+  await database.db.insert(floors).values({ id: usageFloor, projectId: inside.json().id, name: 'Usage test' });
+  const request = { floorId: usageFloor, prompt: 'Fixture test', status: 'succeeded' as const,
+    pin: { model: 'test-model' } as DraftingPin, result: { fixtures: [], questions: [] } };
+  const billedJob = randomUUID();
+  await database.db.insert(aiJobs).values([
+    { ...request, id: billedJob, actorId: drafterUser.json().id, chargeNanoUsd: 13_000_000 },
+    { ...request, id: randomUUID(), actorId: adminUser.json().id },
+  ]);
+  await database.db.insert(aiUsage).values({ jobId: billedJob, providerRequestId: 'redacted', inputTokens: 120, outputTokens: 60 });
+  assert.equal((await get('/ai-usage')).statusCode, 401);
+  assert.equal((await get('/settings/ai-usage', drafterCookie)).statusCode, 403);
+  const own = (await get('/ai-usage', drafterCookie)).json();
+  assert.deepEqual(own.totals, { analyses: 1, inputTokens: 120, outputTokens: 60, chargeNanoUsd: 13_000_000, unpriced: 0 });
+  assert.equal(own.requests[0].project, 'Assigned');
+  assert.doesNotMatch(JSON.stringify(own), /redacted|Fixture test/);
+  const all = (await get('/settings/ai-usage', adminCookie)).json();
+  assert.equal(all.totals.analyses, 2);
+  assert.equal(all.totals.unpriced, 1);
+  assert.equal(all.totals.chargeNanoUsd, 13_000_000);
+
   const grant = { canReviewDrawings: true, version: 0, requestId: randomUUID() };
   const permission = await post(`/users/${inviteRequest}/permissions`, grant, adminCookie);
   assert.equal(permission.statusCode, 200, permission.body);
@@ -106,6 +130,9 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   assert.equal((await get(`/projects/${inside.json().id}`, drafterCookie)).statusCode, 404);
 
   assert.equal((await post('/auth/forgot', { email: worker.email })).statusCode, 200);
+  const afterRemoval = (await get('/ai-usage', drafterCookie)).json();
+  assert.equal(afterRemoval.requests[0].project, 'Project no longer accessible');
+  assert.equal(afterRemoval.totals.chargeNanoUsd, 13_000_000);
   const reset = delivered.at(-1)!;
   assert.equal(reset.kind, 'reset');
   const sentCount = delivered.length;

@@ -2,7 +2,7 @@ import type { Detection, DraftingPin, FixtureReview } from '../../../src/domain/
 import type { Calibration } from "../../../src/domain/calibration.ts";
 import type { CalibrationCheck, FloorCalibrationInput, FloorDecisions, FloorSuggestions } from "../../../src/domain/floor-setup.ts";
 import { sql } from 'drizzle-orm';
-import { boolean, check, doublePrecision, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, doublePrecision, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import type { Revision } from '../../../src/domain/revisions.ts';
 import type { ReadFromPlan, SheetPurpose } from "../../../src/domain/plan-sheets.ts";
 
@@ -247,6 +247,8 @@ export const aiJobs = pgTable('ai_jobs', {
   fencingToken: uuid('fencing_token'),
   result: jsonb().$type<Detection>(),
   error: text(),
+  chargeNanoUsd: bigint('charge_nano_usd', { mode: 'number' }),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
   createdAt: createdAt(),
 });
 
@@ -263,5 +265,7 @@ export const aiUsage = pgTable('ai_usage', {
   providerRequestId: text('provider_request_id').notNull(),
   inputTokens: integer('input_tokens').notNull(),
   outputTokens: integer('output_tokens').notNull(),
+  complete: boolean().notNull().default(true),
+  providerCostNanoUsd: bigint('provider_cost_nano_usd', { mode: 'number' }),
   createdAt: createdAt(),
 });

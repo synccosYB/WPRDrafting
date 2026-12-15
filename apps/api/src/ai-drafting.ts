@@ -38,7 +38,7 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
     const pin = await currentAiPin(db, floor, runtime);
     const result: AiJobView[] = await Promise.all(jobs.map(async ({ job, decision, usage }) => ({
       id: job.id, status: job.status, prompt: job.prompt, attempts: job.attempts, result: job.result, error: job.error,
-      decision, usage, stale: !sameAiPin(job.pin, pin),
+      decision, usage, model: job.pin.model, chargeNanoUsd: job.chargeNanoUsd, stale: !sameAiPin(job.pin, pin),
       sheetAspect: job.pin.widthPoints / job.pin.heightPoints,
       evidenceUrl: job.result ? await aiEvidenceUrl(db, floor.projectId, job.pin) : '',
     })));

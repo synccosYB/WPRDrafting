@@ -471,3 +471,23 @@ a.primary-link:hover { background: var(--navy-selected); }
 .ai-uncertain { color: var(--warning); }
 .ai-evidence { position: relative; overflow: hidden; max-width: 100%; height: auto; max-height: 200px; }
 .ai-evidence img { position: absolute; display: block; max-width: none; }
+
+.settings-tabs { margin-bottom: 1rem; }
+.settings-tabs a[aria-current="page"] { font-weight: 700; }
+.usage-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 1rem;
+}
+.usage-totals dd { margin: .25rem 0 0; font-size: 1.25rem; font-weight: 700; }
+.usage-list { list-style: none; padding: 0; }
+.usage-list li {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem 1.25rem;
+  padding: .75rem 0;
+  border-bottom: 1px solid #dbe5ef;
+  overflow-wrap: anywhere;
+}
+.usage-list p { margin: .25rem 0; }

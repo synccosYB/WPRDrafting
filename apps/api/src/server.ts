@@ -8,6 +8,7 @@ import { registerWorkspace } from './workspace.ts';
 import { registerPlans } from './plans.ts';
 import { registerFloorSetup } from './floor-setup.ts';
 import { registerDrawingReview } from './drawing-review.ts';
+import { registerAiUsage } from './ai-usage.ts';
 import { registerAiDrafting } from './ai-drafting.ts';
 import { startAiWorker } from './ai-jobs.ts';
 import type { AiRuntime } from './ai-jobs.ts';
@@ -53,6 +54,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
       const runtime = planStorage ? ai : undefined;
       registerDrawing(api, accounts.db, planStorage, runtime);
       registerAiDrafting(api, accounts.db, runtime);
+      registerAiUsage(api, accounts.db);
       registerDrawingReview(api, accounts.db);
       await registerPlans(api, accounts.db, planStorage);
     });
@@ -75,7 +77,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
   });
   if (webRoot) {
     app.register(fastifyStatic, { root: webRoot });
-    for (const route of ['/sign-in', '/setup', '/forgot', '/reset', '/projects', '/projects/:id', '/projects/:id/plans', '/projects/:id/floors/:floorId/setup', '/projects/:id/floors/:floorId/draft', '/projects/:id/floors/:floorId/revisions', '/settings', '/reviews']) {
+    for (const route of ['/sign-in', '/setup', '/forgot', '/reset', '/projects', '/projects/:id', '/projects/:id/plans', '/projects/:id/floors/:floorId/setup', '/projects/:id/floors/:floorId/draft', '/projects/:id/floors/:floorId/revisions', '/settings', '/settings/ai-usage', '/ai-usage', '/reviews']) {
       app.get(route, async (_request, reply) => reply.sendFile('index.html', { maxAge: 0 }));
     }
   }

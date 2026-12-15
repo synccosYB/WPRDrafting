@@ -4,6 +4,7 @@ import type { AiJobView, FixtureReview, FixtureSuggestion, FixtureType } from '.
 import { sheetToWorld } from '../../../src/domain/calibration.ts';
 import type { DraftSession } from '../../../src/domain/drawing.ts';
 import type { DrawingObject, Edit } from '../../../src/domain/revisions.ts';
+import { formatAiCharge } from './ai-usage.tsx';
 import { api, useWrite } from './api.ts';
 
 type FixtureEdit = Extract<Edit, { type: 'add' | 'replace' }>;
@@ -52,6 +53,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
     {data?.enabled && !data.ready && <p>Link a plan and confirm calibration before running fixture detection.</p>}
     {data?.enabled && data.ready && <form className="form-stack" onSubmit={(event) => { event.preventDefault(); run(prompt); }}>
       <label className="form-field">Instructions<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={1000} rows={2} required /></label>
+      <small>Model usage cost plus 30%. Your charge appears after the analysis. Failed or incomplete cross-checks are free.</small>
       <button type="submit" disabled={write.busy || busy || active || Boolean(staged) || !prompt.trim()}>Detect plumbing fixtures</button>
     </form>}
     {data && data.jobs.length > 1 && <label>Analysis history<select value={current?.id} onChange={(event) => setSelected(event.target.value)}>
@@ -62,6 +64,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
       <p role="status">{current.decision === 'applied' ? 'Saved with drawing' : current.decision === 'discarded' ? 'Discarded' :
         current.status === 'queued' ? 'Queued' : current.status === 'running' ? 'Analyzing plan…' :
           current.status === 'failed' ? current.error ?? 'Analysis failed.' : 'Analysis ready to review'}</p>
+      <small>{current.model}{current.chargeNanoUsd != null && ` · ${formatAiCharge(current.chargeNanoUsd)} charged`}</small>
       {current.usage && <small>{current.usage.inputTokens.toLocaleString('en-US')} input tokens · {current.usage.outputTokens.toLocaleString('en-US')} output tokens</small>}
       {!current.decision && (current.status === 'succeeded' || current.status === 'failed') && <>
         {current.stale && <p>The saved drawing or plan changed. Run a fresh analysis to apply suggestions.</p>}

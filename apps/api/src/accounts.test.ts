@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { openDatabase } from './db.ts';
 import type { SendLink } from './mailer.ts';
@@ -22,7 +23,14 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
     checkDatabase: async () => {},
     accounts: {
       db: database.db, secret: 'local-auth-test-secret-at-least-32-bytes', setupToken: 'fixture-setup-token',
-      secureCookies: true, sendLink: async (message) => { delivered.push(message); },
+      secureCookies: true,
+      sendLink: async (message) => {
+        if (message.kind === 'reset') {
+          assert.ok(message.signal);
+          await delay(30, undefined, { signal: message.signal });
+        }
+        delivered.push(message);
+      },
     },
   });
   t.after(async () => {
@@ -100,6 +108,9 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   assert.equal((await post('/auth/forgot', { email: worker.email })).statusCode, 200);
   const reset = delivered.at(-1)!;
   assert.equal(reset.kind, 'reset');
+  const sentCount = delivered.length;
+  assert.deepEqual((await post('/auth/forgot', { email: 'unknown@example.invalid' })).json(), { accepted: true });
+  assert.equal(delivered.length, sentCount);
   assert.equal((await post('/auth/reset', { token: reset.token, password: 'A changed fixture passphrase' })).statusCode, 200);
   assert.equal((await get('/auth/session', drafterCookie)).statusCode, 401);
   assert.equal((await post('/auth/sign-in', { ...worker, password: workerPassword })).statusCode, 401);

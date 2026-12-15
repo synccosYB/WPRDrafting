@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -143,15 +144,20 @@ export function registerAccounts(app: FastifyInstance, options: AccountOptions) 
 
   app.post('/api/auth/forgot', protectedRoute, async (request) => {
     const input = writeInput(requestSchema.extend({ email }), request);
-    const [account] = await db.select({ id: users.id }).from(users)
-      .where(and(sql`lower(${users.email}) = ${input.email}`, eq(users.active, true)));
-    if (account && sendLink) {
-      const token = await createPasswordLink(db, secret, 'reset', account.id, input.requestId);
-      // Both outcomes return the same response without waiting on provider delivery.
-      void sendLink({ to: input.email, kind: 'reset', token, requestId: input.requestId }).catch(() => {
-        request.log.error('Password reset email could not be delivered');
-      });
+    const responseWindow = delay(3500);
+    const signal = AbortSignal.timeout(3000);
+    try {
+      const [account] = await db.select({ id: users.id }).from(users)
+        .where(and(sql`lower(${users.email}) = ${input.email}`, eq(users.active, true)));
+      if (account && sendLink) {
+        const token = await createPasswordLink(db, secret, 'reset', account.id, input.requestId);
+        await sendLink({ to: input.email, kind: 'reset', token, requestId: input.requestId, signal });
+      }
+    } catch {
+      request.log.error('Password reset email could not be delivered');
     }
+    // Give known and unknown addresses the same response and minimum response time.
+    await responseWindow;
     return { accepted: true };
   });
 

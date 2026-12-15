@@ -17,7 +17,9 @@ type QueuedFile = PlanUploadJob & { key: string; percent: number; result?: 'done
 const purposes = Object.fromEntries(sheetPurposes);
 const imageWidths = [800, 1400, 2000] as const;
 
-function UploadPlanSet({ path, onUploaded }: { path: string; onUploaded: (id: string) => void }) {
+function UploadPlanSet({ path, project, onUploaded }: {
+  path: string; project: { name: string; code: string }; onUploaded: (id: string) => void;
+}) {
   const [jobs, setJobs] = useState<QueuedFile[]>([]);
   const [working, setWorking] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -61,11 +63,12 @@ function UploadPlanSet({ path, onUploaded }: { path: string; onUploaded: (id: st
 
   return <section className="panel plan-upload">
     <h2>Upload plan sets</h2>
+    <p id="plan-upload-destination">Uploading to <strong>{project.name}</strong> ({project.code})</p>
     <div className={`plan-drop${dragging ? ' dragging' : ''}`}
       onDragOver={(event) => { event.preventDefault(); if (!working) setDragging(true); }}
       onDragLeave={() => setDragging(false)}
       onDrop={(event) => { event.preventDefault(); setDragging(false); select(Array.from(event.dataTransfer.files)); }}>
-      <label>Choose PDFs<input type="file" accept="application/pdf,.pdf" multiple disabled={working}
+      <label>Choose PDFs<input type="file" accept="application/pdf,.pdf" multiple disabled={working} aria-describedby="plan-upload-destination"
         onChange={(event) => { select(Array.from(event.target.files ?? [])); event.target.value = ''; }} /></label>
       <p>Drop PDFs here or choose files. Up to 100 MB and 200 pages per PDF.</p>
     </div>
@@ -80,7 +83,9 @@ function UploadPlanSet({ path, onUploaded }: { path: string; onUploaded: (id: st
 }
 
 export function PlanSets({ id }: { id: string }) {
-  const path = `/projects/${encodeURIComponent(id)}/plan-sets`;
+  const projectPath = `/projects/${encodeURIComponent(id)}`;
+  const destination = useLoad<{ project: { name: string; code: string } }>(projectPath);
+  const path = `${projectPath}/plan-sets`;
   const index = useLoad<{ planSets: Plan[] }>(path);
   const params = new URLSearchParams(window.location.search);
   const [setId, setSetId] = useState(params.get('set'));
@@ -97,9 +102,10 @@ export function PlanSets({ id }: { id: string }) {
   }
 
   return <>
-    <a href={`/projects/${encodeURIComponent(id)}`}>Project overview</a>
+    <a href={projectPath}>Project overview</a>
     <div className="page-title"><h1>Plan Sets</h1></div>
-    <UploadPlanSet path={path} onUploaded={(nextId) => { select(nextId, 1); index.reload(); }} />
+    {destination.data ? <UploadPlanSet path={path} project={destination.data.project}
+      onUploaded={(nextId) => { select(nextId, 1); index.reload(); }} /> : <LoadState {...destination} />}
     {!index.data ? <LoadState {...index} /> : index.data.planSets.length ? <>
       <label className="plan-picker">Plan set
         <select value={activeId ?? ''} onChange={(event) => select(event.target.value, 1)}>

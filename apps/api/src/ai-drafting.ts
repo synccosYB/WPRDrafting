@@ -39,7 +39,8 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       .orderBy(desc(aiJobs.createdAt), desc(aiJobs.id)).limit(10);
     const pin = await currentAiPin(db, floor, runtime);
     const result: AiJobView[] = await Promise.all(jobs.map(async ({ job, decision, usage }) => ({
-      id: job.id, status: job.status, prompt: job.prompt, attempts: job.attempts, result: job.result, error: job.error,
+      id: job.id, status: job.status === 'batch_queued' ? 'queued' : job.status === 'batch_running' ? 'running' : job.status,
+      prompt: job.prompt, attempts: job.attempts, result: job.result, error: job.error,
       decision, usage, model: job.pin.model, chargeNanoUsd: job.chargeNanoUsd, stale: !sameAiPin(job.pin, pin),
       sheetAspect: job.pin.widthPoints / job.pin.heightPoints,
       progress: aiBatchProgress(job.pin, job.batches),
@@ -68,14 +69,15 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       const pin = await currentAiPin(tx, saved, runtime);
       if (!pin || !matches(pin)) throw new RequestError(409, 'Confirm plan calibration and reload the drawing before running AI.');
       const active = and(eq(aiJobs.floorId, floor.id), eq(aiJobs.actorId, actor.id),
-        inArray(aiJobs.status, ['queued', 'running']));
+        inArray(aiJobs.status, ['queued', 'running', 'batch_queued', 'batch_running']));
       const [pending] = await tx.select({ id: aiJobs.id, pin: aiJobs.pin }).from(aiJobs).where(active);
       if (pending && !sameAiPin(pending.pin, pin)) {
         await tx.update(aiJobs).set({ status: 'failed', completedAt: new Date(), chargeNanoUsd: 0, leaseUntil: null,
           fencingToken: null, error: 'The drawing, selected sheets, or analysis configuration changed.' })
           .where(and(active, eq(aiJobs.id, pending.id)));
       }
-      const [job] = await tx.insert(aiJobs).values({ id: input.requestId, floorId: floor.id, actorId: actor.id, prompt: input.prompt, pin })
+      const [job] = await tx.insert(aiJobs).values({ id: input.requestId, floorId: floor.id, actorId: actor.id,
+        prompt: input.prompt, pin, status: 'batch_queued' })
         .onConflictDoNothing().returning({ id: aiJobs.id });
       if (!job) throw new RequestError(409, 'An analysis is already running, or this request ID has been used.');
       return job.id;

@@ -5,6 +5,7 @@ import type { AiJobView } from '../../../src/domain/ai-drafting.ts';
 import { RevisionConflict } from '../../../src/domain/revisions.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
 import { aiEvidenceUrl, currentAiPin, fixtureReview, reviewedFixtures, sameAiPin } from './ai-jobs.ts';
+import { maxAiReferences } from './ai-references.ts';
 import type { AiRuntime } from './ai-jobs.ts';
 import type { Database } from './db.ts';
 import { aiDecisions, aiJobs, aiUsage, floors, projects } from './schema.ts';
@@ -42,7 +43,8 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       sheetAspect: job.pin.widthPoints / job.pin.heightPoints,
       evidenceUrl: job.result ? await aiEvidenceUrl(db, floor.projectId, job.pin) : '',
     })));
-    return { enabled: Boolean(runtime), ready: pin !== null, jobs: result };
+    return { enabled: Boolean(runtime), ready: pin !== null, jobs: result,
+      references: { selected: pin?.referenceScope?.total ?? 0, limit: maxAiReferences } };
   });
 
   app.post(path, { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }, async (request, reply) => {

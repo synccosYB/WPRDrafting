@@ -5,7 +5,8 @@ import type { AiJobView } from '../../../src/domain/ai-drafting.ts';
 import { RevisionConflict } from '../../../src/domain/revisions.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
 import { aiEvidenceUrl, currentAiPin, fixtureReview, reviewedFixtures, sameAiPin } from './ai-jobs.ts';
-import { maxAiReferences } from './ai-references.ts';
+import { aiReferencesPerBatch } from './ai-references.ts';
+import { aiBatchProgress } from './ai-batches.ts';
 import type { AiRuntime } from './ai-jobs.ts';
 import type { Database } from './db.ts';
 import { aiDecisions, aiJobs, aiUsage, floors, projects } from './schema.ts';
@@ -41,10 +42,11 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       id: job.id, status: job.status, prompt: job.prompt, attempts: job.attempts, result: job.result, error: job.error,
       decision, usage, model: job.pin.model, chargeNanoUsd: job.chargeNanoUsd, stale: !sameAiPin(job.pin, pin),
       sheetAspect: job.pin.widthPoints / job.pin.heightPoints,
+      progress: aiBatchProgress(job.pin, job.batches),
       evidenceUrl: job.result ? await aiEvidenceUrl(db, floor.projectId, job.pin) : '',
     })));
     return { enabled: Boolean(runtime), ready: pin !== null, jobs: result,
-      references: { selected: pin?.referenceScope?.total ?? 0, limit: maxAiReferences } };
+      references: { selected: pin?.referenceScope?.total ?? 0, perBatch: aiReferencesPerBatch } };
   });
 
   app.post(path, { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }, async (request, reply) => {

@@ -9,7 +9,7 @@ import { api, useWrite } from './api.ts';
 
 type FixtureEdit = Extract<Edit, { type: 'add' | 'replace' }>;
 export type StagedFixtures = { jobId: string; review: FixtureReview; edits: FixtureEdit[] };
-type Jobs = { enabled: boolean; ready: boolean; jobs: AiJobView[]; references: { selected: number; limit: number } };
+type Jobs = { enabled: boolean; ready: boolean; jobs: AiJobView[]; references: { selected: number; perBatch: number } };
 
 export function AiDrafting({ path, session, busy, staged, onStage, setPreview }: {
   path: string; session: DraftSession; busy: boolean; staged: string | null;
@@ -56,8 +56,8 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
       <small>{data.references.selected
         ? `${data.references.selected} additional pages selected in Plan Sets.`
         : 'No additional pages are selected in Plan Sets.'}
-        {data.references.selected > data.references.limit &&
-          ` Each run uses up to ${data.references.limit} references, prioritizing plumbing plans and schedules.`}</small>
+        {data.references.selected > data.references.perBatch &&
+          ` AI will check them in ${Math.ceil(data.references.selected / data.references.perBatch)} batches.`}</small>
       <small>Your charge appears in AI Usage after the analysis. Failed or incomplete cross-checks are free.</small>
       <button type="submit" disabled={write.busy || busy || active || Boolean(staged) || !prompt.trim()}>Detect plumbing fixtures</button>
     </form>}
@@ -70,6 +70,8 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
         current.stale && (current.status === 'queued' || current.status === 'running') ? 'Analysis is outdated. Start a fresh analysis.' :
         current.status === 'queued' ? 'Queued' : current.status === 'running' ? 'Analyzing plan…' :
           current.status === 'failed' ? current.error ?? 'Analysis failed.' : 'Analysis ready to review'}</p>
+      {current.progress && !current.stale && (current.status === 'queued' || current.status === 'running') &&
+        <small>{current.progress.batchesDone} of {current.progress.batchesTotal} batches finished · {current.progress.referencesReviewed} of {current.progress.referencesTotal} selected pages reviewed</small>}
       <small>{current.model}{current.chargeNanoUsd != null && ` · ${formatAiCharge(current.chargeNanoUsd)} charged`}</small>
       {current.usage && <small>{current.usage.inputTokens.toLocaleString('en-US')} input tokens · {current.usage.outputTokens.toLocaleString('en-US')} output tokens</small>}
       {!current.decision && (current.status === 'succeeded' || current.status === 'failed') && <>
@@ -121,10 +123,10 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
     questions.every((_, i) => Boolean(resolutions[i]?.trim())) && Boolean(note.trim());
   return <div className="form-stack">
     {references && <details>
-      <summary>Reference sheets sent ({references.sheets.filter(({ sent }) => sent).length} of {references.selected})</summary>
+      <summary>Reference sheets reviewed ({references.sheets.filter(({ reviewed, sent }) => reviewed ?? sent).length} of {references.selected})</summary>
       {references.sheets.length > 0 && <ul>
-        {references.sheets.map(({ reference, label, href, sent }) => <li key={reference}>
-          <a href={href} target="_blank" rel="noreferrer">{reference} · {label}</a>{!sent && ' · Unavailable for this run'}
+        {references.sheets.map(({ reference, label, href, sent, reviewed }) => <li key={reference}>
+          <a href={href} target="_blank" rel="noreferrer">{reference} · {label}</a>{!(reviewed ?? sent) && ' · Could not be verified'}
         </li>)}
       </ul>}
     </details>}

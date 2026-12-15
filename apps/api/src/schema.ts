@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, doublePrecision, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import type { Revision } from '../../../src/domain/revisions.ts';
 import type { ReadFromPlan, SheetPurpose } from "../../../src/domain/plan-sheets.ts";
+import type { AiBatch } from './ai-batches.ts';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
@@ -247,6 +248,7 @@ export const aiJobs = pgTable('ai_jobs', {
   leaseUntil: timestamp('lease_until', { withTimezone: true }),
   fencingToken: uuid('fencing_token'),
   result: jsonb().$type<Detection>(),
+  batches: jsonb().$type<AiBatch[]>().notNull().default([]),
   error: text(),
   chargeNanoUsd: bigint('charge_nano_usd', { mode: 'number' }),
   completedAt: timestamp('completed_at', { withTimezone: true }),

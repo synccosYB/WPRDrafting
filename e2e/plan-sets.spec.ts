@@ -95,6 +95,8 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   const save = page.getByRole('button', { name: /^Save revision/ });
   const canvas = page.getByRole('img', { name: 'Drawing canvas' });
   await expect(canvas).toBeVisible();
+  const tools = page.getByRole('group', { name: 'Drawing tools' });
+  expect(await tools.evaluate((bar) => bar.scrollWidth - bar.clientWidth)).toBe(0);
   await expect.poll(() => canvas.evaluate((element: HTMLCanvasElement) =>
     element.getContext('2d')?.getImageData(Math.floor(element.width / 2), Math.floor(element.height / 2), 1, 1).data[3] ?? 0
   )).toBeGreaterThan(0);

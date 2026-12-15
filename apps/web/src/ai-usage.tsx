@@ -1,6 +1,7 @@
 import type { AiUsageView } from '../../../src/domain/ai-drafting.ts';
 import { useLoad } from './api.ts';
 import { dateFormat, LoadState } from './projects.tsx';
+import { SettingsTabs } from './settings-tabs.tsx';
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 9 });
 const numbers = new Intl.NumberFormat('en-US');
@@ -11,9 +12,7 @@ export function AiUsage({ admin = false }: { admin?: boolean }) {
   const data = usage.data;
   return <>
     <div className="page-title"><h1>AI Usage</h1></div>
-    {admin && <nav aria-label="Settings tabs" className="actions settings-tabs">
-      <a href="/settings">Users</a><a href="/settings/ai-usage" aria-current="page">AI Usage</a>
-    </nav>}
+    {admin && <SettingsTabs active="usage" />}
     {!data ? <LoadState {...usage} /> : <>
       <section className="panel" aria-label="Usage totals">
         <dl className="usage-totals">

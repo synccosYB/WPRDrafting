@@ -6,6 +6,7 @@ import { bigint, boolean, check, doublePrecision, integer, jsonb, pgTable, prima
 import type { Revision } from '../../../src/domain/revisions.ts';
 import type { ReadFromPlan, SheetPurpose } from "../../../src/domain/plan-sheets.ts";
 import type { AiBatch } from './ai-batches.ts';
+import type { RuleDiscipline, TeachingSheet } from '../../../src/domain/wpr-rules.ts';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
@@ -272,3 +273,23 @@ export const aiUsage = pgTable('ai_usage', {
   providerCostNanoUsd: bigint('provider_cost_nano_usd', { mode: 'number' }),
   createdAt: createdAt(),
 });
+
+export const wprRules = pgTable('wpr_rules', {
+  id: uuid().primaryKey(),
+  title: text().notNull(),
+  discipline: text().$type<RuleDiscipline>().notNull(),
+  createdBy: uuid('created_by').notNull().references(() => users.id),
+  createdAt: createdAt(),
+});
+
+export const wprRuleVersions = pgTable('wpr_rule_versions', {
+  id: uuid().primaryKey(),
+  ruleId: uuid('rule_id').notNull().references(() => wprRules.id),
+  version: integer().notNull(),
+  instruction: text().notNull(),
+  sheetId: uuid('sheet_id').notNull().references(() => planSheets.id),
+  source: jsonb().$type<TeachingSheet>().notNull(),
+  authoredBy: uuid('authored_by').notNull().references(() => users.id),
+  requestHash: text('request_hash').notNull(),
+  createdAt: createdAt(),
+}, (table) => [unique().on(table.ruleId, table.version)]);

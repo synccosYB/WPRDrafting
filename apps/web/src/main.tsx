@@ -12,6 +12,7 @@ import { FloorSetup } from './floor-setup.tsx';
 import { PlanSets } from './plans.tsx';
 import { AiUsage } from './ai-usage.tsx';
 import { Settings } from './settings.tsx';
+import { WprRules } from './wpr-rules.tsx';
 import '@fontsource-variable/inter/wght.css';
 import './styles.css';
 
@@ -53,7 +54,8 @@ function Workspace({ path }: { path: string }) {
   if (!session.data) return <main className="loading"><h1>WPR Drafting</h1><LoadState {...session} /></main>;
   const actor = session.data;
   const adminUsage = path === '/settings/ai-usage';
-  const isSettings = path === '/settings' || adminUsage;
+  const adminRules = path === '/settings/rules';
+  const isSettings = path === '/settings' || adminUsage || adminRules;
   const isUsage = path === '/ai-usage';
   const isReviews = path === '/reviews';
   const projectId = path.startsWith('/projects/') ? path.split('/')[2] : undefined;
@@ -97,7 +99,7 @@ function Workspace({ path }: { path: string }) {
         </button>
         <nav className="breadcrumb" aria-label="Breadcrumb">
           {projectId ? <><a href="/projects">Projects</a><span aria-hidden="true">/</span><span aria-current="page">{isPlans ? 'Plan Sets' : floorId ? isDraft ? 'Drawing editor' : isRevisions ? 'Revisions & output' : 'Floor setup' : 'Project overview'}</span></> :
-            <span aria-current="page">{isUsage || adminUsage ? 'AI Usage' : isSettings ? 'Settings' : isReviews ? 'Drawing reviews' : 'Projects'}</span>}
+            <span aria-current="page">{isUsage || adminUsage ? 'AI Usage' : adminRules ? 'WPR Rules' : isSettings ? 'Settings' : isReviews ? 'Drawing reviews' : 'Projects'}</span>}
         </nav>
       </div>
       <div className="topbar-tools">
@@ -109,7 +111,7 @@ function Workspace({ path }: { path: string }) {
     </header>
     <main id="main-content">
       {write.error && !navigationOpen && <p className="error" role="alert">{write.error}</p>}
-      {isSettings ? actor.role === 'admin' ? (adminUsage ? <AiUsage admin /> : <Settings actor={actor} />) :
+      {isSettings ? actor.role === 'admin' ? (adminUsage ? <AiUsage admin /> : adminRules ? <WprRules /> : <Settings actor={actor} />) :
         <p className="error" role="alert">Only administrators can open settings.</p> :
         isUsage ? <AiUsage /> : isReviews ? <ReviewQueue /> : projectId ? (isPlans ? <PlanSets id={projectId} /> : floorId ? (isDraft ? <DrawingEditor projectId={projectId} floorId={floorId} /> : isRevisions ? <RevisionHistory projectId={projectId} floorId={floorId} /> : <FloorSetup projectId={projectId} floorId={floorId} />) : <ProjectHome id={projectId} actor={actor} />) : <ProjectList actor={actor} query={search.query}
           page={search.page} setPage={(page) => setSearch((value) => ({ ...value, page }))} />}

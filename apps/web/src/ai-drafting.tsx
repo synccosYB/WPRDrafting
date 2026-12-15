@@ -9,7 +9,7 @@ import { api, useWrite } from './api.ts';
 
 type FixtureEdit = Extract<Edit, { type: 'add' | 'replace' }>;
 export type StagedFixtures = { jobId: string; review: FixtureReview; edits: FixtureEdit[] };
-type Jobs = { enabled: boolean; ready: boolean; jobs: AiJobView[] };
+type Jobs = { enabled: boolean; ready: boolean; jobs: AiJobView[]; references: { selected: number; limit: number } };
 
 export function AiDrafting({ path, session, busy, staged, onStage, setPreview }: {
   path: string; session: DraftSession; busy: boolean; staged: string | null;
@@ -53,6 +53,11 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
     {data?.enabled && !data.ready && <p>Link a plan and confirm calibration before running fixture detection.</p>}
     {data?.enabled && data.ready && <form className="form-stack" onSubmit={(event) => { event.preventDefault(); run(prompt); }}>
       <label className="form-field">Instructions<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={1000} rows={2} required /></label>
+      <small>{data.references.selected
+        ? `${data.references.selected} additional pages selected in Plan Sets.`
+        : 'No additional pages are selected in Plan Sets.'}
+        {data.references.selected > data.references.limit &&
+          ` Each run uses up to ${data.references.limit} references, prioritizing plumbing plans and schedules.`}</small>
       <small>Your charge appears in AI Usage after the analysis. Failed or incomplete cross-checks are free.</small>
       <button type="submit" disabled={write.busy || busy || active || Boolean(staged) || !prompt.trim()}>Detect plumbing fixtures</button>
     </form>}
@@ -67,7 +72,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
       <small>{current.model}{current.chargeNanoUsd != null && ` · ${formatAiCharge(current.chargeNanoUsd)} charged`}</small>
       {current.usage && <small>{current.usage.inputTokens.toLocaleString('en-US')} input tokens · {current.usage.outputTokens.toLocaleString('en-US')} output tokens</small>}
       {!current.decision && (current.status === 'succeeded' || current.status === 'failed') && <>
-        {current.stale && <p>The saved drawing or plan changed. Run a fresh analysis to apply suggestions.</p>}
+        {current.stale && <p>The saved drawing, selected sheets, or analysis configuration changed. Run a fresh analysis to apply suggestions.</p>}
         {current.result && <FixtureChoices key={current.id} job={current} url={url} session={session}
           blocked={current.stale || busy || Boolean(staged)} setPreview={setPreview} onStage={onStage} />}
         {current.id === staged && <p>Fixtures are staged as pending edits. Save the revision when you’re ready.</p>}
@@ -91,7 +96,7 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
   const [note, setNote] = useState('');
   const [shown, setShown] = useState<number>();
   const write = useWrite();
-  const { fixtures, questions } = job.result!;
+  const { fixtures, questions, references } = job.result!;
   const calibration = session.calibration;
   const source = session.source;
   useEffect(() => {
@@ -114,6 +119,14 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
     Object.values(choices).some((value) => value !== 'exclude') &&
     questions.every((_, i) => Boolean(resolutions[i]?.trim())) && Boolean(note.trim());
   return <div className="form-stack">
+    {references && <details>
+      <summary>Reference sheets sent ({references.sheets.filter(({ sent }) => sent).length} of {references.selected})</summary>
+      {references.sheets.length > 0 && <ul>
+        {references.sheets.map(({ reference, label, href, sent }) => <li key={reference}>
+          <a href={href} target="_blank" rel="noreferrer">{reference} · {label}</a>{!sent && ' · Unavailable for this run'}
+        </li>)}
+      </ul>}
+    </details>}
     {questions.length > 0 && <fieldset><legend>Open questions</legend>
       {questions.map((question, i) => <label key={i}>{question}
         <input aria-label={`Resolve question ${i + 1}`} maxLength={500} placeholder="Answer or explain why you dismissed it"
@@ -125,6 +138,9 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
     {fixtures.map((fixture, i) => <fieldset key={i}>
       <legend>{i + 1}. {fixture.type}{fixture.room ? ` · ${fixture.room}` : ''}</legend>
       <p>{fixture.confidence} confidence · {fixture.evidence}</p>
+      {!!fixture.referenceEvidence?.length && <ul aria-label="Reference evidence">
+        {fixture.referenceEvidence.map(({ reference, evidence }, i) => <li key={i}>{reference} · {evidence}</li>)}
+      </ul>}
       {fixture.uncertainty && <p className="ai-uncertain">{fixture.uncertainty}</p>}
       {job.evidenceUrl && <button type="button" className="secondary" aria-expanded={shown === i}
         onClick={() => setShown(shown === i ? undefined : i)}>{shown === i ? 'Hide plan evidence' : 'Show plan evidence'}</button>}

@@ -35,6 +35,8 @@ function place(locations: Location[], observation: Observation) {
 function reconcile({ observations, ambiguous }: Location, configured: number): FixtureSuggestion {
   const first = observations[0]!.fixture;
   const fixtures = observations.map(({ fixture }) => fixture);
+  const referenceEvidence = [...new Map(fixtures.flatMap(({ referenceEvidence }) => referenceEvidence ?? [])
+    .map((evidence) => [evidence.reference, evidence])).values()].slice(0, 3);
   const types = [...new Set(fixtures.map(({ type }) => type))];
   const rooms = new Set(fixtures.map(({ room }) => room?.toLowerCase()));
   const questions = [
@@ -46,6 +48,7 @@ function reconcile({ observations, ambiguous }: Location, configured: number): F
   ].filter(Boolean).join(' ');
   return {
     ...first,
+    ...(referenceEvidence.length > 0 ? { referenceEvidence } : {}),
     room: rooms.size > 1 ? null : first.room,
     confidence: fixtures.some(({ confidence }) => confidence === 'low') ? 'low' :
       questions || fixtures.some(({ confidence }) => confidence === 'medium') ? 'medium' : 'high',

@@ -32,6 +32,11 @@ test('provider requests Standard pricing and reads the actual model and cache us
   t.mock.method(globalThis, 'fetch', async (_url: string, request: RequestInit) => {
     const body = JSON.parse(String(request.body));
     assert.equal(body.service_tier, 'default');
+    const parts = body.input[0].content;
+    assert.match(parts[1].text, /Primary image/);
+    assert.equal(parts[2].image_url, 'data:image/png;base64,AA==');
+    assert.equal(parts[3].text, 'Reference R1: P-601 Plumbing fixtures');
+    assert.equal(parts[4].image_url, 'data:image/png;base64,AQ==');
     return Response.json({
       id: 'resp-fixture', status: 'completed', model: 'gpt-5.4-mini-2026-03-17', service_tier: 'default',
       output: [{ type: 'message', content: [{ type: 'output_text', text: '{"fixtures":[],"questions":[]}' }] }],
@@ -39,6 +44,7 @@ test('provider requests Standard pricing and reads the actual model and cache us
     });
   });
   const provider = openAiFixtures('test', 'gpt-5.4-mini');
-  const result = await provider.detect({ image: Buffer.alloc(0), prompt: 'Inspect', signal: new AbortController().signal });
+  const result = await provider.detect({ image: Buffer.from([0]), prompt: 'Inspect', signal: new AbortController().signal,
+    references: [{ reference: 'R1', label: 'P-601 Plumbing fixtures', image: Buffer.from([1]) }] });
   assert.equal(result.usage?.providerCostNanoUsd, 1_294_800);
 });

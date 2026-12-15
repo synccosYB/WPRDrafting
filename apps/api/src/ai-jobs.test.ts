@@ -4,7 +4,8 @@ import test from 'node:test';
 import { eq } from 'drizzle-orm';
 import { PDFDocument } from 'pdf-lib';
 import type { Calibration } from '../../../src/domain/calibration.ts';
-import { currentAiPin, runAiJob } from './ai-jobs.ts';
+import { currentAiPin, runAiJob, sameAiPin } from './ai-jobs.ts';
+import type { AiProvider } from './ai-provider.ts';
 import { openDatabase } from './db.ts';
 import { aiDecisions, aiJobs, aiUsage, floorCalibrations, floorRevisions, floors, planFiles, planSets, planSheets, projects, users } from './schema.ts';
 import { saveRevision } from './revision-store.ts';
@@ -18,13 +19,29 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   const actorId = randomUUID(), projectId = randomUUID(), fileId = randomUUID(), setId = randomUUID(), sheetId = randomUUID(), floorId = randomUUID();
   const pdf = await PDFDocument.create();
   pdf.addPage([612, 792]);
+  pdf.addPage([612, 792]);
   const bytes = Buffer.from(await pdf.save());
   const checksum = createHash('sha256').update(bytes).digest('hex');
+  const plumbingPdf = await PDFDocument.create();
+  plumbingPdf.addPage([792, 612]);
+  plumbingPdf.addPage([792, 612]);
+  const plumbingBytes = Buffer.from(await plumbingPdf.save());
+  const plumbingFile = randomUUID(), plumbingSet = randomUUID(), plumbingSheet = randomUUID();
   await db.insert(users).values({ id: actorId, email: `${actorId}@example.invalid`, name: 'QA Drafter', role: 'drafter', passwordHash: 'not used' });
   await db.insert(projects).values({ id: projectId, code: projectId, name: 'AI fixture test' });
   await db.insert(planFiles).values({ id: fileId, projectId, name: 'plan.pdf', size: bytes.length, sha256: checksum, storageKey: fileId, uploadedBy: actorId });
-  await db.insert(planSets).values({ id: setId, projectId, fileId, pageCount: 1 });
-  await db.insert(planSheets).values({ id: sheetId, planSetId: setId, page: 1, widthPoints: 612, heightPoints: 792, readFromPlan: {} });
+  await db.insert(planFiles).values({ id: plumbingFile, projectId, name: 'plumbing.pdf', size: plumbingBytes.length,
+    sha256: createHash('sha256').update(plumbingBytes).digest('hex'), storageKey: plumbingFile, uploadedBy: actorId });
+  await db.insert(planSets).values([{ id: setId, projectId, fileId, pageCount: 2 },
+    { id: plumbingSet, projectId, fileId: plumbingFile, pageCount: 2 }]);
+  await db.insert(planSheets).values([
+    { id: sheetId, planSetId: setId, page: 1, widthPoints: 612, heightPoints: 792, readFromPlan: {} },
+    { planSetId: setId, page: 2, widthPoints: 612, heightPoints: 792, readFromPlan: {}, excludedFromDrafting: true },
+    { id: plumbingSheet, planSetId: plumbingSet, page: 1, widthPoints: 792, heightPoints: 612, readFromPlan: {},
+      sheetNumber: 'P-101', title: 'FIRST FLOOR PLUMBING PLAN', purpose: 'floor_plan' },
+    { planSetId: plumbingSet, page: 2, widthPoints: 792, heightPoints: 612, readFromPlan: {},
+      sheetNumber: 'P-601', title: 'PLUMBING FIXTURE SCHEDULE', purpose: 'schedule' },
+  ]);
   const [floor] = await db.insert(floors).values({ id: floorId, projectId, name: 'Level 1', mappingVersion: 1,
     sourcePageId: sheetId, sourceVersion: 1, sourceChecksum: checksum }).returning();
   const calibration: Calibration = fromPrintedScale({ sourcePageId: sheetId, sourceVersion: 1, sheetAnchor: { x: 0, y: 0 },
@@ -33,16 +50,21 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
     inputs: { method: 'printed', scaleText: '1:100', sheetAnchor: { x: 0, y: 0 }, worldAnchor: { x: 0, y: 0 }, rotationDegrees: 0,
       handedness: -1, check: { sheet: { x: 72, y: 0 }, expected: { x: 2540, y: 0 } } },
     verification: { actual: { x: 2540, y: 0 }, expected: { x: 2540, y: 0 }, errorMm: 0, passed: true } });
-  const storage = { async read(key: string) { return key === fileId ? bytes : null; }, async write() {}, async remove() {} };
+  const storage = { async read(key: string) {
+    return key === fileId ? bytes : key === plumbingFile ? plumbingBytes : null;
+  }, async write() {}, async remove() {} };
   let calls = 0;
   let malformed = false;
   let partial = false;
   let priced = true;
-  const runtime = { release: 'fixture', provider: { model: 'fixture', async detect() {
+  let sources: string[] = [];
+  const runtime = { release: 'fixture', provider: { model: 'fixture', async detect({ references }: Parameters<AiProvider['detect']>[0]) {
     calls++;
+    sources = (references ?? []).map(({ label }) => label);
     return { output: { questions: [], fixtures: [{
       type: 'Sink', room: null, confidence: 'low', evidence: 'Oval symbol', uncertainty: null,
       box: { x: 0.1, y: 0.1, width: 0.1, height: 0.1 }, point: { x: malformed ? 1.5 : 0.15, y: 0.15 },
+      referenceEvidence: [{ reference: 'R2', evidence: 'Sink in fixture schedule' }, { reference: 'R99', evidence: 'Invalid reference' }],
     }] }, partial, usage: { providerRequestId: 'fixture-response', inputTokens: 12, outputTokens: 8, providerCostNanoUsd: priced ? 10_000_001 : null } };
   } } };
   const pin = await currentAiPin(db, floor!, runtime);
@@ -52,12 +74,16 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
     fencingToken: randomUUID(), leaseUntil: new Date(Date.now() - 5000) });
   await Promise.all([runAiJob(db, storage, runtime), runAiJob(db, storage, runtime)]);
   assert.equal(calls, 1);
+  assert.deepEqual(sources, ['plumbing.pdf · Page 1 · P-101 · FIRST FLOOR PLUMBING PLAN',
+    'plumbing.pdf · Page 2 · P-601 · PLUMBING FIXTURE SCHEDULE']);
   const [done] = await db.select().from(aiJobs).where(eq(aiJobs.id, id));
   assert.equal(done?.status, 'succeeded');
   assert.equal(done.attempts, 2);
   assert.equal(done.chargeNanoUsd, 13_000_001);
   assert.ok(done.completedAt);
   assert.ok(done.result?.questions[0]?.includes('Verify this fixture'));
+  assert.deepEqual(done.result?.fixtures[0]?.referenceEvidence, [{ reference: 'R2', evidence: 'Sink in fixture schedule' }]);
+  assert.equal(done.result?.references?.sheets.filter(({ sent }) => sent).length, 2);
   const [usage] = await db.select().from(aiUsage).where(eq(aiUsage.jobId, id));
   assert.equal(usage?.providerCostNanoUsd, 10_000_001);
 
@@ -88,6 +114,9 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   const [unpricedResult] = await db.select().from(aiJobs).where(eq(aiJobs.id, unpricedId));
   assert.equal(unpricedResult?.status, 'succeeded');
   assert.equal(unpricedResult.chargeNanoUsd, null);
+
+  await db.update(planSheets).set({ excludedFromDrafting: true }).where(eq(planSheets.id, plumbingSheet));
+  assert.equal(sameAiPin(pin, await currentAiPin(db, floor!, runtime)), false);
 
   await saveRevision(db, actorId, floorId, { requestId: randomUUID(), baseRevision: 0, mappingVersion: 1, edits: [] });
   await assert.rejects(saveRevision(db, actorId, floorId, {

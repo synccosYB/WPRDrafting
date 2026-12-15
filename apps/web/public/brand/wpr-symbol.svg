@@ -2,7 +2,6 @@
   <defs>
     <clipPath id="circle"><circle cx="32" cy="32" r="28"/></clipPath>
   </defs>
-  <rect width="64" height="64" rx="8" fill="#f3f6f9"/>
   <g clip-path="url(#circle)" fill="#102b40">
     <path d="M4 4h4v56H4zm6 0h4v56h-4zm7 0h3v56h-3zm6 0h2.8v56H23zm6 0h2.2v56H29zm6 0h1.8v56H35zm6 0h1.5v56H41zm6 0h1.2v56H47zm6 0h.9v56H53zm6 0h.6v56H59z"/>
   </g>

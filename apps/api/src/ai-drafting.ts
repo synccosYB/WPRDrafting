@@ -1,0 +1,106 @@
+import { and, desc, eq } from 'drizzle-orm';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import type { AiJobView } from '../../../src/domain/ai-drafting.ts';
+import { RevisionConflict } from '../../../src/domain/revisions.ts';
+import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
+import { aiEvidenceUrl, currentAiPin, fixtureReview, reviewedFixtures, sameAiPin } from './ai-jobs.ts';
+import type { AiRuntime } from './ai-jobs.ts';
+import type { Database } from './db.ts';
+import { aiDecisions, aiJobs, aiUsage, floors, projects } from './schema.ts';
+import { projectVisibility } from './workspace.ts';
+
+const path = '/api/projects/:projectId/floors/:floorId/ai/jobs';
+const ids = z.object({ projectId: uuid, floorId: uuid });
+const jobId = z.object({ jobId: uuid });
+const version = z.number().int().min(0).max(2147483647);
+const startInput = requestSchema.extend({
+  prompt: z.string().trim().min(1).max(1000), baseRevision: version, mappingVersion: version, calibrationId: version.nullable(),
+});
+
+export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?: AiRuntime) {
+  async function authorize(request: FastifyRequest) {
+    const { projectId, floorId } = readInput(ids, request.params);
+    const actor = await requireUser(db, request);
+    const [row] = await db.select({ floor: floors }).from(floors).innerJoin(projects, eq(projects.id, floors.projectId))
+      .where(and(eq(projects.id, projectId), eq(floors.id, floorId), projectVisibility(db, actor)));
+    if (!row) throw new RequestError(404, 'Floor was not found.');
+    return { actor, floor: row.floor };
+  }
+
+  app.get(path, async (request) => {
+    const { actor, floor } = await authorize(request);
+    const jobs = await db.select({ job: aiJobs, decision: aiDecisions.decision,
+      usage: { inputTokens: aiUsage.inputTokens, outputTokens: aiUsage.outputTokens },
+    }).from(aiJobs).leftJoin(aiUsage, eq(aiUsage.jobId, aiJobs.id))
+      .leftJoin(aiDecisions, eq(aiDecisions.jobId, aiJobs.id)).where(and(eq(aiJobs.floorId, floor.id), eq(aiJobs.actorId, actor.id)))
+      .orderBy(desc(aiJobs.createdAt), desc(aiJobs.id)).limit(10);
+    const pin = await currentAiPin(db, floor, runtime);
+    const result: AiJobView[] = await Promise.all(jobs.map(async ({ job, decision, usage }) => ({
+      id: job.id, status: job.status, prompt: job.prompt, attempts: job.attempts, result: job.result, error: job.error,
+      decision, usage, stale: !sameAiPin(job.pin, pin),
+      sheetAspect: job.pin.widthPoints / job.pin.heightPoints,
+      evidenceUrl: job.result ? await aiEvidenceUrl(db, floor.projectId, job.pin) : '',
+    })));
+    return { enabled: Boolean(runtime), ready: pin !== null, jobs: result };
+  });
+
+  app.post(path, { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const { actor, floor } = await authorize(request);
+    if (!runtime) throw new RequestError(503, 'Fixture detection is unavailable until an AI provider is configured.');
+    const input = writeInput(startInput, request);
+    const result = await db.transaction(async (tx) => {
+      const [saved] = await tx.select().from(floors).where(eq(floors.id, floor.id)).for('update');
+      if (!saved) throw new RequestError(404, 'Floor was not found.');
+      const [prior] = await tx.select().from(aiJobs).where(eq(aiJobs.id, input.requestId));
+      const matches = (pin: { baseRevision: number; mappingVersion: number; calibrationId: number | null }) =>
+        pin.baseRevision === input.baseRevision && pin.mappingVersion === input.mappingVersion && pin.calibrationId === input.calibrationId;
+      if (prior) {
+        if (prior.floorId !== floor.id || prior.actorId !== actor.id || prior.prompt !== input.prompt || !matches(prior.pin)) {
+          throw new RequestError(409, 'This request ID is already used.');
+        }
+        return prior.id;
+      }
+      const pin = await currentAiPin(tx, saved, runtime);
+      if (!pin || !matches(pin)) throw new RequestError(409, 'Confirm plan calibration and reload the drawing before running AI.');
+      const [job] = await tx.insert(aiJobs).values({ id: input.requestId, floorId: floor.id, actorId: actor.id, prompt: input.prompt, pin })
+        .onConflictDoNothing().returning({ id: aiJobs.id });
+      if (!job) throw new RequestError(409, 'An analysis is already running, or this request ID has been used.');
+      return job.id;
+    });
+    return reply.code(202).send({ id: result });
+  });
+
+  app.post(path + '/:jobId/stage', async (request) => {
+    const { actor, floor } = await authorize(request);
+    const { jobId: id } = readInput(jobId, request.params);
+    const { review } = writeInput(requestSchema.extend({ review: fixtureReview }), request);
+    try {
+      const edits = await db.transaction(async (tx) => {
+        const [current] = await tx.select().from(floors).where(eq(floors.id, floor.id)).for('update');
+        if (!current) throw new RequestError(404, 'Floor was not found.');
+        return reviewedFixtures(tx, current, actor.id, { jobId: id, review }, runtime);
+      });
+      return { edits };
+    } catch (error) {
+      if (error instanceof RevisionConflict) throw new RequestError(409, error.message);
+      if (error instanceof RangeError) throw new RequestError(400, error.message);
+      throw error;
+    }
+  });
+
+  app.post(path + '/:jobId/discard', async (request) => {
+    const { actor, floor } = await authorize(request);
+    const { jobId: id } = readInput(jobId, request.params);
+    writeInput(requestSchema, request);
+    return db.transaction(async (tx) => {
+      const [job] = await tx.select().from(aiJobs).where(and(eq(aiJobs.id, id), eq(aiJobs.floorId, floor.id), eq(aiJobs.actorId, actor.id))).for('update');
+      if (!job) throw new RequestError(404, 'Analysis was not found.');
+      if (job.status !== 'succeeded' && job.status !== 'failed') throw new RequestError(409, 'Wait for the analysis to finish before discarding it.');
+      const [existing] = await tx.select().from(aiDecisions).where(eq(aiDecisions.jobId, id));
+      if (existing?.decision === 'applied') throw new RequestError(409, 'This analysis is already part of a saved revision.');
+      if (!existing) await tx.insert(aiDecisions).values({ jobId: id, decision: 'discarded' });
+      return { discarded: true };
+    });
+  });
+}

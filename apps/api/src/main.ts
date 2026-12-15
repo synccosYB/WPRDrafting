@@ -1,3 +1,4 @@
+import { openAiFixtures } from './ai-provider.ts';
 import { userPermissions } from './schema.ts';
 import { openDatabase } from './db.ts';
 import { builtWebRoot, createServer } from './server.ts';
@@ -12,8 +13,13 @@ const mailFrom = process.env.MAIL_FROM;
 const appOrigin = process.env.APP_ORIGIN;
 const sendLink = mailKey && mailFrom && appOrigin ? resendMailer({ apiKey: mailKey, from: mailFrom, origin: appOrigin }) : undefined;
 const bucketId = process.env.PLAN_STORAGE_BUCKET_ID;
+const release = process.env.RELEASE_COMMIT ?? 'unknown';
+const planAiKey = process.env.AI_API_KEY ?? process.env.OPENAI_API_KEY;
+const selectedProvider = process.env.AI_PROVIDER ?? 'openai';
+const planAiModel = process.env.AI_MODEL;
 const app = createServer({
-  commit: process.env.RELEASE_COMMIT ?? 'unknown',
+  commit: release,
+  ai: selectedProvider === 'openai' && planAiKey && planAiModel ? { provider: openAiFixtures(planAiKey, planAiModel), release } : undefined,
   logger: true,
   webRoot: builtWebRoot,
   planStorage: bucketId ? replitPlanStorage(bucketId) : undefined,

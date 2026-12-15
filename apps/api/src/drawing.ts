@@ -12,6 +12,8 @@ import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput }
 import type { Database } from './db.ts';
 import { calibrationSource, linkedSheet } from './floor-setup.ts';
 import { decisionStatus, getRevisionReview, submitRevision } from './drawing-review.ts';
+import { aiSaveInput } from './ai-jobs.ts';
+import type { AiRuntime } from './ai-jobs.ts';
 import { drawingPdf } from './drawing-pdf.ts';
 import type { PlanStorage } from './plan-storage.ts';
 import { saveRevision } from './revision-store.ts';
@@ -44,6 +46,7 @@ const object = z.object({
 
 const saveInput = requestSchema.extend({
   baseRevision: version, mappingVersion: version, setupCalibrationId: version.nullable().optional(),
+  aiReview: aiSaveInput.optional(),
   edits: z.array(z.discriminatedUnion('type', [
     z.object({ type: z.literal(['add', 'replace']), object }),
     z.object({ type: z.literal('delete'), id: uuid }),
@@ -51,7 +54,7 @@ const saveInput = requestSchema.extend({
   ])).max(maxDrawingEdits),
 });
 
-export function registerDrawing(app: FastifyInstance, db: Database, planStorage?: PlanStorage) {
+export function registerDrawing(app: FastifyInstance, db: Database, planStorage?: PlanStorage, ai?: AiRuntime) {
   async function access(request: FastifyRequest) {
     const { projectId, floorId } = readInput(params, request.params);
     const actor = await requireUser(db, request);
@@ -195,7 +198,7 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
     const { actor, floorId } = await access(request);
     const input = writeInput(saveInput, request);
     try {
-      const { number, revisionId } = await saveRevision(db, actor.id, floorId, input);
+      const { number, revisionId } = await saveRevision(db, actor.id, floorId, input, ai);
       const [revision] = await db.select().from(floorRevisions).where(eq(floorRevisions.id, revisionId));
       if (!revision) throw new Error('Saved revision was not found.');
       return reply.code(201).send({ number, revisionId, revision });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
 import { disciplines, drawingKinds, defaultUnderlay, isLine, maxCoordinateMm, maxDrawingObjects } from '../../../src/domain/drawing.ts';
 import type { DraftSession } from '../../../src/domain/drawing.ts';
@@ -6,6 +6,8 @@ import type { PlanLine } from '../../../src/domain/plan-lines.ts';
 import { buildRevision } from '../../../src/domain/revisions.ts';
 import type { DrawingObject, Edit, Revision, Underlay } from '../../../src/domain/revisions.ts';
 import type { Point } from '../../../src/domain/calibration.ts';
+import { AiDrafting } from './ai-drafting.tsx';
+import type { StagedFixtures } from './ai-drafting.tsx';
 import { useLoad, useWrite } from './api.ts';
 import { DrawingCanvas } from './drawing-canvas.tsx';
 import { editablePoint } from './drawing-geometry.ts';
@@ -52,6 +54,14 @@ function Editor({ path, projectId, initial, reload }: {
   const [layers, setLayers] = useState<LayerSettings>({ hidden: new Set(), marks: true, snap: true });
   const [feedback, setFeedback] = useState('');
   const [savedMessage, setSavedMessage] = useState('');
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiPreview, setAiPreview] = useState<DrawingObject[]>([]);
+  const [aiStage, setAiStage] = useState<StagedFixtures>();
+  const aiAddIds = new Set(history.edits.flatMap((edit) => edit.type === 'add' ? [edit.object.id] : []));
+  const aiActive = aiStage?.edits.some(({ object }) => aiAddIds.has(object.id));
+
+  const liveDraft = useRef({ session, saving: write.busy, aiActive });
+  liveDraft.current = { session, saving: write.busy, aiActive };
   const base = session.revision;
   const count = history.edits.length + Number(session.pendingCalibration);
   const draft = useMemo(() => history.edits.length ? buildRevision(base, session.mapping, {
@@ -176,14 +186,42 @@ function Editor({ path, projectId, initial, reload }: {
     if (value.visible !== underlay.visible || value.opacity !== underlay.opacity) append({ type: 'underlay', value });
   }
 
+  function stageFixtures(stage: StagedFixtures) {
+    if (liveDraft.current.saving || liveDraft.current.aiActive || liveDraft.current.session !== session) {
+      setFeedback('The drawing changed while staging. Review the analysis again.');
+      return false;
+    }
+    if (objects.length + stage.edits.length > maxDrawingObjects) {
+      setFeedback('The accepted fixtures exceed the drawing object limit.');
+      return false;
+    }
+    setAiStage(stage);
+    setHistory((previous) => ({ edits: [...previous.edits, ...stage.edits], redo: [] }));
+    setFeedback('');
+    setSavedMessage('');
+    return true;
+  }
+
   function save() {
     if (!count || write.busy || anchor) return;
+    const review = aiActive && aiStage ? {
+      jobId: aiStage.jobId, review: {
+        ...aiStage.review,
+        fixtures: aiStage.review.fixtures.map((choice, index) => {
+          if (!choice.type) return choice;
+          const ordinal = aiStage.review.fixtures.slice(0, index).filter((item) => item.type).length;
+          const staged = aiStage.edits[ordinal];
+          return staged && aiAddIds.has(staged.object.id) ? choice : { ...choice, type: null };
+        }),
+      },
+    } : undefined;
     void write.run<{ revision: Revision }>(path + '/revisions', {
       baseRevision: base?.number ?? 0, mappingVersion: session.mapping.version,
-      setupCalibrationId: session.calibrationId, edits: history.edits,
+      setupCalibrationId: session.calibrationId, edits: history.edits, aiReview: review,
     }, ({ revision }) => {
       setSession({ ...session, revision, pendingCalibration: false, calibration: revision.transform });
       setHistory(emptyHistory);
+      setAiStage(undefined);
       setSavedMessage(`Revision ${revision.number} saved.`);
     });
   }
@@ -205,7 +243,7 @@ function Editor({ path, projectId, initial, reload }: {
   }
 
   const canvasProps = {
-    session, objects: visible, marks, underlay, lines: [], snap: layers.snap, tool, frozen: write.busy,
+    session, objects: visible, marks, underlay, proposals: aiOpen ? aiPreview : undefined, lines: [], snap: layers.snap, tool, frozen: write.busy,
     selected, anchor, cursor, setCursor, select: setSelected, place, move: replace,
   };
   const scaleReady = session.calibration?.status === 'confirmed' && session.source;
@@ -273,6 +311,9 @@ function Editor({ path, projectId, initial, reload }: {
         </div>}
       </div>
       <div className="drawing-side">
+        <button type="button" className="secondary drawing-ai-toggle" aria-expanded={aiOpen} onClick={() => setAiOpen(!aiOpen)}>AI drafting</button>
+        {aiOpen && <AiDrafting path={path} session={session} busy={write.busy} staged={aiActive ? aiStage?.jobId ?? null : null}
+          onStage={stageFixtures} setPreview={setAiPreview} />}
         <DrawingInspector objects={objects} selected={active} choose={setSelected} replace={replace} remove={remove}
           layers={layers} setLayers={setLayers} underlay={underlay} setUnderlay={setUnderlay} disabled={write.busy} />
         <label className="drawing-inspector-width inline">Panel width<input type="range" min="320" max="600" step="20"

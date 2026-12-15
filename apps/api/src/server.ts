@@ -8,6 +8,9 @@ import { registerWorkspace } from './workspace.ts';
 import { registerPlans } from './plans.ts';
 import { registerFloorSetup } from './floor-setup.ts';
 import { registerDrawingReview } from './drawing-review.ts';
+import { registerAiDrafting } from './ai-drafting.ts';
+import { startAiWorker } from './ai-jobs.ts';
+import type { AiRuntime } from './ai-jobs.ts';
 import { registerDrawing } from './drawing.ts';
 import type { PlanStorage } from './plan-storage.ts';
 
@@ -18,11 +21,16 @@ type ServerOptions = {
   webRoot?: string;
   accounts?: AccountOptions;
   planStorage?: PlanStorage;
+  ai?: AiRuntime;
 };
 
-export function createServer({ commit, checkDatabase, logger = false, webRoot, accounts, planStorage }: ServerOptions) {
+export function createServer({ commit, checkDatabase, logger = false, webRoot, accounts, planStorage, ai }: ServerOptions) {
   const app = fastify({ logger, bodyLimit: 32 * 1024 });
   if (accounts) {
+    if (planStorage && ai) {
+      const stop = startAiWorker(accounts.db, planStorage, ai, () => app.log.warn('The AI worker could not process its queue.'));
+      app.addHook('onClose', async () => { stop(); });
+    }
     app.register(async (api) => {
       await api.register(rateLimit, { global: false });
       api.addHook('onSend', async (_request, reply) => {
@@ -42,7 +50,9 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
       registerAccounts(api, accounts);
       registerWorkspace(api, accounts);
       registerFloorSetup(api, accounts.db, planStorage);
-      registerDrawing(api, accounts.db, planStorage);
+      const runtime = planStorage ? ai : undefined;
+      registerDrawing(api, accounts.db, planStorage, runtime);
+      registerAiDrafting(api, accounts.db, runtime);
       registerDrawingReview(api, accounts.db);
       await registerPlans(api, accounts.db, planStorage);
     });

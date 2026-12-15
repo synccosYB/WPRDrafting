@@ -97,6 +97,14 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(canvas).toBeVisible();
   const tools = page.getByRole('group', { name: 'Drawing tools' });
   expect(await tools.evaluate((bar) => bar.scrollWidth - bar.clientWidth)).toBe(0);
+  const toolPicker = page.getByRole('combobox', { name: 'Drawing tool', exact: true });
+  async function chooseTool(label: string) {
+    if (await toolPicker.isVisible()) await toolPicker.selectOption({ label });
+    else await tools.getByRole('button', { name: label, exact: true }).click();
+  }
+  if (page.viewportSize()!.width < 760) {
+    expect(await tools.evaluate((bar) => bar.clientHeight)).toBeLessThanOrEqual(38);
+  }
   await expect.poll(() => canvas.evaluate((element: HTMLCanvasElement) =>
     element.getContext('2d')?.getImageData(Math.floor(element.width / 2), Math.floor(element.height / 2), 1, 1).data[3] ?? 0
   )).toBeGreaterThan(0);
@@ -112,7 +120,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.mouse.move(pivot.x, pivot.y);
   await expect(cursorReadout).toHaveText(beforeZoom!);
   await page.getByRole('button', { name: 'Fit drawing' }).click();
-  await page.getByRole('button', { name: 'Pipe', exact: true }).click();
+  await chooseTool('Pipe');
   await page.getByText('Enter coordinates').click();
   async function place(x: number, y: number) {
     await page.getByLabel('Place X (mm)').fill(String(x));
@@ -123,6 +131,9 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByText('Pick the end point.', { exact: true })).toBeVisible();
   await expect(save).toBeDisabled();
   await place(2200.22, -3200.25);
+  expect(await page.locator('.drawing-inspector-body').evaluate((panel) => ({
+    overflow: getComputedStyle(panel).overflowY, clipped: panel.scrollHeight > panel.clientHeight,
+  }))).toEqual({ overflow: 'visible', clipped: false });
   await page.getByLabel('Move X (mm)').fill('20.01');
   await page.getByRole('button', { name: 'Move by distance' }).click();
   await page.getByText('World coordinates', { exact: true }).click();
@@ -132,11 +143,11 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByText('X 1200.12 · Y -3200.25 mm')).toBeVisible();
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
 
-  await page.getByRole('button', { name: 'Duct', exact: true }).click();
+  await chooseTool('Duct');
   await place(4000, -5000);
   await place(4200, -5000);
   for (const tool of ['Fixture', 'Sprinkler head', 'Note']) {
-    await page.getByRole('button', { name: tool, exact: true }).click();
+    await chooseTool(tool);
     await canvas.click({ position: { x: 100, y: 100 } });
   }
   await page.getByLabel('Label', { exact: true }).fill('QA note');
@@ -160,6 +171,9 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.reload();
   await expect(page.getByText('Plan review fixture · Revision 1')).toBeVisible();
   await expect(page.getByLabel('Drawing object').locator('option')).toHaveCount(6);
+  if (page.viewportSize()!.width > 1100) {
+    expect(await page.evaluate(() => document.scrollingElement!.scrollHeight - innerHeight)).toBeLessThanOrEqual(1);
+  }
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 
   await page.getByRole('link', { name: 'Floor setup', exact: true }).click();

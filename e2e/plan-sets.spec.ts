@@ -250,6 +250,9 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await competitor.close();
 
   await page.getByRole('button', { name: 'AI drafting', exact: true }).click();
+  const referenceMode = page.getByRole('combobox', { name: 'Reference pages', exact: true });
+  await expect(referenceMode).toHaveValue('recommended');
+  await referenceMode.selectOption('all');
   const detection = page.getByRole('button', { name: 'Detect plumbing fixtures', exact: true });
   await expect(page.getByText(/Your charge appears in AI Usage/)).toBeVisible();
   await expect(page.getByText(/model usage cost plus|30% markup/i)).toHaveCount(0);

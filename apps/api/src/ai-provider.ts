@@ -90,6 +90,7 @@ export function openAiFixtures(apiKey: string, model: string): AiProvider {
               ...(earlierFixtures ? [{ type: 'input_text', text: [
                 'This batch follows an earlier scan of the same calibrated sheet. Return only candidates with relevant findings or conflicts from the references in this batch.',
                 'Report reference-only fixtures or conflicts as questions. Check the actual images even if the earlier scan found nothing. Avoid repeating generic findings about the primary image.',
+                'The current batch is only part of the plan set. If a relevant sheet is absent from this batch, do not claim it is missing from the plan set.',
                 `Earlier primary candidates (fractional sheet coordinates): ${JSON.stringify(earlierFixtures)}`,
               ].join(' ') }] : []),
               { type: 'input_text', text: 'Primary image: calibrated floor sheet. All fixture coordinates belong to this image.' },

@@ -31,6 +31,31 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+  const phone = page.viewportSize()!.width <= 760;
+  if (phone) {
+    const menuButton = page.getByRole('button', { name: 'Open workspace menu' });
+    await expect(menuButton).toBeVisible();
+    await expect(page.getByRole('searchbox', { name: 'Search projects' })).toHaveCSS('font-size', '16px');
+    await menuButton.click();
+    const menu = page.getByRole('dialog', { name: 'Workspace menu' });
+    await expect(menu).toBeVisible();
+    await expect(menu.locator('.mobile-sidebar')).toHaveCSS('background-color', 'rgb(16, 43, 64)');
+    await expect(menu.getByRole('img', { name: 'WPR Drafting' })).toBeVisible();
+    await expect(menu.getByRole('navigation', { name: 'Workspace' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).not.toBeVisible();
+    await expect(menuButton).toBeFocused();
+  } else {
+    await expect(page.getByRole('button', { name: 'Open workspace menu' })).not.toBeVisible();
+    const sidebar = page.getByRole('complementary');
+    await expect(sidebar).toHaveCSS('width', '236px');
+    await expect(sidebar).toHaveCSS('background-color', 'rgb(16, 43, 64)');
+    await expect(page.getByRole('banner')).toHaveCSS('height', '56px');
+  }
+  await expect(page.getByRole('link', { name: 'GlobalQOR' })).toHaveAttribute('href', 'https://globalqor.com/');
+  await page.getByRole('searchbox', { name: 'Search projects' }).fill('Unmatched query');
+  await expect(page.getByText('No projects match that search.')).toBeVisible();
+  await page.getByRole('searchbox', { name: 'Search projects' }).clear();
   await expect(page.getByRole('link', { name: /Private project/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0);
   await page.getByRole('link', { name: /Assigned project/ }).click();
@@ -39,6 +64,7 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   await page.goto(`/projects/${privateProject}`);
   await expect(page.getByRole('alert')).toContainText('Project was not found');
+  if (phone) await page.getByRole('button', { name: 'Open workspace menu' }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
 });

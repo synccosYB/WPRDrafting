@@ -1,37 +1,104 @@
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, useLoad, useWrite } from './api.ts';
 import type { Account } from './api.ts';
 import { AuthPage } from './auth.tsx';
+import { AppFooter, Wordmark } from './brand.tsx';
 import { LoadState, ProjectHome, ProjectList } from './projects.tsx';
 import { Settings } from './settings.tsx';
+import '@fontsource-variable/inter/wght.css';
 import './styles.css';
+
+type SidebarProps = { actor: Account; isSettings: boolean; signingOut: boolean; signOut: () => void };
+
+function Sidebar({ actor, isSettings, signingOut, signOut }: SidebarProps) {
+  return <>
+    <a className="sidebar-brand" href="/projects" aria-label="WPR Drafting Projects"><Wordmark /></a>
+    <nav className="sidebar-nav" aria-label="Workspace">
+      <a href="/projects" aria-current={!isSettings ? 'page' : undefined}>Projects</a>
+      {actor.role === 'admin' && <a href="/settings" aria-current={isSettings ? 'page' : undefined}>Settings</a>}
+    </nav>
+    <div className="sidebar-account">
+      <div><strong>{actor.name}</strong><span>{actor.role === 'admin' ? 'Administrator' : 'Drafter'}</span></div>
+      <button className="sidebar-sign-out" disabled={signingOut} onClick={signOut}>Sign out</button>
+    </div>
+  </>;
+}
 
 function Workspace({ path }: { path: string }) {
   const session = useLoad<Account>('/auth/session');
   const write = useWrite();
+  const [search, setSearch] = useState({ query: '', page: 1 });
+  const [navigationOpen, setNavigationOpen] = useState(false);
+  const mobileNavigation = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 761px)');
+    function closeMenu(event: MediaQueryListEvent) {
+      if (event.matches) mobileNavigation.current?.close();
+    }
+    desktop.addEventListener('change', closeMenu);
+    return () => desktop.removeEventListener('change', closeMenu);
+  }, []);
+
   if (session.error instanceof ApiError && session.error.status === 401) return <AuthPage mode="sign-in" />;
   if (!session.data) return <main className="loading"><h1>WPR Drafting</h1><LoadState {...session} /></main>;
   const actor = session.data;
   const isSettings = path === '/settings';
   const projectId = path.startsWith('/projects/') ? path.split('/')[2] : undefined;
+  const browsingProjects = !isSettings && !projectId;
+
+  function openNavigation() {
+    const dialog = mobileNavigation.current;
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    setNavigationOpen(true);
+  }
+
+  const sidebar = {
+    actor, isSettings, signingOut: write.busy,
+    signOut: () => { void write.run('/auth/sign-out', {}, () => window.location.assign('/sign-in')); },
+  };
   return <div className="workspace">
     <a className="skip" href="#main-content">Skip to content</a>
+    <aside className="desktop-sidebar"><Sidebar {...sidebar} /></aside>
+    <dialog id="mobile-navigation" className="mobile-navigation" aria-label="Workspace menu"
+      ref={mobileNavigation} onClose={() => setNavigationOpen(false)} onClick={(event) => {
+        if (event.target === event.currentTarget) mobileNavigation.current?.close();
+      }}>
+      <div className="mobile-sidebar">
+        <button type="button" className="sidebar-close" aria-label="Close menu"
+          onClick={() => mobileNavigation.current?.close()}>×</button>
+        <Sidebar {...sidebar} />
+        {write.error && <p className="error" role="alert">{write.error}</p>}
+      </div>
+    </dialog>
     <header className="topbar">
-      <a className="brand" href="/projects"><span className="brand-mark" aria-hidden="true">W</span>WPR Drafting</a>
-      <div className="actions"><span>{actor.name}</span><button className="secondary" disabled={write.busy}
-        onClick={() => { void write.run('/auth/sign-out', {}, () => window.location.assign('/sign-in')); }}>Sign out</button></div>
+      <div className="topbar-location">
+        <button type="button" className="secondary mobile-menu-button" aria-label="Open workspace menu"
+          aria-controls="mobile-navigation" aria-expanded={navigationOpen} onClick={openNavigation}>
+          <span className="menu-icon" aria-hidden="true"><i /><i /><i /></span>
+        </button>
+        <nav className="breadcrumb" aria-label="Breadcrumb">
+          {projectId ? <><a href="/projects">Projects</a><span aria-hidden="true">/</span><span aria-current="page">Project overview</span></> :
+            <span aria-current="page">{isSettings ? 'Settings' : 'Projects'}</span>}
+        </nav>
+      </div>
+      <div className="topbar-tools">
+        {browsingProjects && <input className="topbar-search" type="search" value={search.query}
+          aria-label="Search projects" placeholder="Search projects"
+          onChange={(event) => setSearch({ query: event.target.value, page: 1 })} />}
+        <span className="topbar-user" title={actor.name}>{actor.name}</span>
+      </div>
     </header>
-    <aside><nav aria-label="Workspace">
-      <a href="/projects" aria-current={!isSettings ? 'page' : undefined}>Projects</a>
-      {actor.role === 'admin' && <a href="/settings" aria-current={isSettings ? 'page' : undefined}>Settings</a>}
-    </nav></aside>
     <main id="main-content">
-      {write.error && <p className="error" role="alert">{write.error}</p>}
+      {write.error && !navigationOpen && <p className="error" role="alert">{write.error}</p>}
       {isSettings ? actor.role === 'admin' ? <Settings actor={actor} /> :
-        <p role="alert">Only administrators can open settings.</p> :
-        projectId ? <ProjectHome id={projectId} actor={actor} /> : <ProjectList actor={actor} />}
+        <p className="error" role="alert">Only administrators can open settings.</p> :
+        projectId ? <ProjectHome id={projectId} actor={actor} /> : <ProjectList actor={actor} query={search.query}
+          page={search.page} setPage={(page) => setSearch((value) => ({ ...value, page }))} />}
     </main>
-    <footer>WPR Drafting</footer>
+    <AppFooter />
   </div>;
 }
 

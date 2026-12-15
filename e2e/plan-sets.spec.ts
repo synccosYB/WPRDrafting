@@ -83,7 +83,9 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByRole('img', { name: 'Drawing on page 1' })).toBeVisible();
   await expect.poll(() => page.getByRole('img', { name: 'Drawing on page 1' }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   const openLinkedDrawing = page.getByRole('link', { name: 'Open drawing', exact: true });
+  const linkedFloorSetup = page.getByRole('link', { name: 'Floor setup', exact: true });
   await expect(openLinkedDrawing).toHaveCount(0);
+  await expect(linkedFloorSetup).toHaveCount(0);
   await page.getByLabel('Create a drafting floor from this sheet').check();
   await page.getByLabel('Floor name').fill('First floor');
   await page.getByRole('button', { name: 'Save sheet', exact: true }).click();
@@ -92,11 +94,13 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByRole('heading', { name: 'First floor', exact: true })).toBeVisible();
   await expect(page.getByRole('img', { name: 'Drawing canvas' })).toBeVisible();
   await expect(page).toHaveURL(/\/floors\/[^/]+\/draft$/);
+  const linkedDrawingUrl = page.url();
   await page.goBack();
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
-  await page.getByRole('link', { name: 'Project overview' }).click();
-  await expect(page.getByRole('cell', { name: 'First floor', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Set up First floor' }).click();
+  await expect(firstSheet).toBeDisabled();
+  await linkedFloorSetup.click();
+  await expect(page).toHaveURL(linkedDrawingUrl.replace(/\/draft$/, '/setup'));
+  await expect(page.getByRole('button', { name: 'Unlink sheet', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Continue to floor details' }).click();
   await page.getByRole('button', { name: 'Show evidence' }).first().click();
   await expect(page.getByText('Page 1 · SCALE: 1:100', { exact: true })).toBeVisible();

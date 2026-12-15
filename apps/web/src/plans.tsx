@@ -130,6 +130,7 @@ function SheetIndex({ path, projectPath, selected, select }: {
   if (!index.data) return <LoadState {...index} />;
   const { sheets } = index.data;
   const active = sheets.find(({ page }) => page === selected) ?? sheets[0];
+  const floorPath = active?.floorId ? `${projectPath}/floors/${encodeURIComponent(active.floorId)}` : undefined;
   const included = (sheet: Sheet) => pending[sheet.page] ?? !sheet.excludedFromDrafting;
   const editable = sheets.filter((sheet) => !sheet.floorId);
   const selectedEditable = editable.filter(included).length;
@@ -184,7 +185,7 @@ function SheetIndex({ path, projectPath, selected, select }: {
         </ol> : <p>No sheets were found.</p>}
       </nav>
       {active && <SheetReview key={active.id} path={path} sheet={active} scopeBusy={writeScope.busy} includeForDrafting={included(active)}
-        drawingHref={active.floorId ? `${projectPath}/floors/${encodeURIComponent(active.floorId)}/draft` : undefined}
+        floorPath={floorPath}
         onSaved={(floorCreated) => {
           if (floorCreated) setPending((current) => ({ ...current, [active.page]: true }));
           setNotice(floorCreated ? 'Sheet review saved and linked to a drafting floor.' : 'Sheet review saved.');
@@ -194,9 +195,9 @@ function SheetIndex({ path, projectPath, selected, select }: {
   </>;
 }
 
-function SheetReview({ path, sheet, scopeBusy, includeForDrafting, drawingHref, onSaved }: {
+function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, onSaved }: {
   path: string; sheet: Sheet; scopeBusy: boolean; includeForDrafting: boolean;
-  drawingHref?: string; onSaved: (floorCreated: boolean) => void;
+  floorPath?: string; onSaved: (floorCreated: boolean) => void;
 }) {
   const [purpose, setPurpose] = useState<SheetPurpose>(sheet.purpose);
   const [createFloor, setCreateFloor] = useState(false);
@@ -250,7 +251,7 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, drawingHref, 
     <section className="panel">
       <div className="page-title">
         <h2>Review sheet</h2>
-        {drawingHref && <a className="primary-link" href={drawingHref}>Open drawing</a>}
+        {floorPath && <a className="primary-link" href={floorPath + '/draft'}>Open drawing</a>}
       </div>
       <form className="form-stack" onSubmit={save}>
         <div className="sheet-fields">
@@ -263,7 +264,7 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, drawingHref, 
           }}>{sheetPurposes.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>{source('purpose')}</div>
           <div><label>Floor or level range<input name="floorRange" defaultValue={sheet.floorRange ?? ''} maxLength={80} /></label>{source('floorRange')}</div>
         </div>
-        {sheet.floorId ? <p>This sheet is linked to a floor.</p> : !mayCreateFloor ? null : <>
+        {floorPath ? <p>To exclude this page from drafting, unlink it in <a href={floorPath + '/setup'}>Floor setup</a>.</p> : !mayCreateFloor ? null : <>
           <label className="inline"><input type="checkbox" checked={createFloor} disabled={purpose !== 'floor_plan'}
             onChange={(event) => setCreateFloor(event.target.checked)} />Create a drafting floor from this sheet</label>
           {createFloor && <label>Floor name<input name="floorName" required maxLength={120} defaultValue={sheet.floorRange ?? ''} /></label>}

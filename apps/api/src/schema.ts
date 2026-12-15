@@ -227,7 +227,7 @@ export const planAcceptance = pgTable('plan_acceptance', {
   version: uuid().notNull(),
   checks: jsonb().notNull().$type<AcceptanceCheck[]>(),
   recordedBy: uuid('recorded_by').notNull().references(() => users.id),
-  recordedAt: createdAt(),
+  recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const reviewSubmissions = pgTable('review_submissions', {

@@ -13,12 +13,13 @@ type Sheet = {
   excludedFromDrafting: boolean; floorRange: string | null; readFromPlan: ReadFromPlan; reviewVersion: number; reviewedAt: string | null; floorId: string | null;
 };
 type PlanIndex = Plan & { sheets: Sheet[] };
-type DraftingChange = { page: number; reviewVersion: number; excluded: boolean };
 type QueuedFile = PlanUploadJob & { key: string; percent: number; result?: 'done' | 'retry' | 'invalid'; message: string };
 const purposes = Object.fromEntries(sheetPurposes);
 const imageWidths = [800, 1400, 2000] as const;
 
-function UploadPlanSet({ path, onUploaded }: { path: string; onUploaded: (id: string) => void }) {
+function UploadPlanSet({ path, project, onUploaded }: {
+  path: string; project: { name: string; code: string }; onUploaded: (id: string) => void;
+}) {
   const [jobs, setJobs] = useState<QueuedFile[]>([]);
   const [working, setWorking] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -62,11 +63,12 @@ function UploadPlanSet({ path, onUploaded }: { path: string; onUploaded: (id: st
 
   return <section className="panel plan-upload">
     <h2>Upload plan sets</h2>
+    <p id="plan-upload-destination">Uploading to <strong>{project.name}</strong> ({project.code})</p>
     <div className={`plan-drop${dragging ? ' dragging' : ''}`}
       onDragOver={(event) => { event.preventDefault(); if (!working) setDragging(true); }}
       onDragLeave={() => setDragging(false)}
       onDrop={(event) => { event.preventDefault(); setDragging(false); select(Array.from(event.dataTransfer.files)); }}>
-      <label>Choose PDFs<input type="file" accept="application/pdf,.pdf" multiple disabled={working}
+      <label>Choose PDFs<input type="file" accept="application/pdf,.pdf" multiple disabled={working} aria-describedby="plan-upload-destination"
         onChange={(event) => { select(Array.from(event.target.files ?? [])); event.target.value = ''; }} /></label>
       <p>Drop PDFs here or choose files. Up to 100 MB and 200 pages per PDF.</p>
     </div>
@@ -81,7 +83,9 @@ function UploadPlanSet({ path, onUploaded }: { path: string; onUploaded: (id: st
 }
 
 export function PlanSets({ id }: { id: string }) {
-  const path = `/projects/${encodeURIComponent(id)}/plan-sets`;
+  const projectPath = `/projects/${encodeURIComponent(id)}`;
+  const destination = useLoad<{ project: { name: string; code: string } }>(projectPath);
+  const path = `${projectPath}/plan-sets`;
   const index = useLoad<{ planSets: Plan[] }>(path);
   const params = new URLSearchParams(window.location.search);
   const [setId, setSetId] = useState(params.get('set'));
@@ -98,9 +102,10 @@ export function PlanSets({ id }: { id: string }) {
   }
 
   return <>
-    <a href={`/projects/${encodeURIComponent(id)}`}>Project overview</a>
+    <a href={projectPath}>Project overview</a>
     <div className="page-title"><h1>Plan Sets</h1></div>
-    <UploadPlanSet path={path} onUploaded={(nextId) => { select(nextId, 1); index.reload(); }} />
+    {destination.data ? <UploadPlanSet path={path} project={destination.data.project}
+      onUploaded={(nextId) => { select(nextId, 1); index.reload(); }} /> : <LoadState {...destination} />}
     {!index.data ? <LoadState {...index} /> : index.data.planSets.length ? <>
       <label className="plan-picker">Plan set
         <select value={activeId ?? ''} onChange={(event) => select(event.target.value, 1)}>
@@ -117,31 +122,27 @@ const imageUrl = (path: string, page: number, width: number) => `/api${path}/pag
 function SheetIndex({ path, selected, select }: { path: string; selected: number; select: (page: number) => void }) {
   const index = useLoad<PlanIndex>(`${path}/sheets`);
   const [notice, setNotice] = useState('');
-  const [filter, setFilter] = useState<'all' | 'drafting' | 'excluded'>('all');
-  const [selection, setSelection] = useState<Set<number> | null>(null);
+  const [pending, setPending] = useState<Record<number, boolean>>({});
   const writeScope = useWrite();
   if (!index.data) return <LoadState {...index} />;
   const { sheets } = index.data;
-  const visible = sheets.filter((sheet) => filter === 'all' || sheet.excludedFromDrafting === (filter === 'excluded'));
-  const active = visible.find(({ page }) => page === selected) ?? visible[0];
+  const active = sheets.find(({ page }) => page === selected) ?? sheets[0];
+  const included = (sheet: Sheet) => pending[sheet.page] ?? !sheet.excludedFromDrafting;
+  const editable = sheets.filter((sheet) => !sheet.floorId);
+  const selectedEditable = editable.filter(included).length;
+  const selectedCount = sheets.filter(included).length;
+  const changes = editable.flatMap((sheet) => {
+    const excluded = !included(sheet);
+    return excluded === sheet.excludedFromDrafting ? [] : [{ page: sheet.page, reviewVersion: sheet.reviewVersion, excluded }];
+  });
 
-  function applyScope(changes: DraftingChange[], nextFilter?: 'drafting') {
-    const saved = () => {
-      if (nextFilter) setFilter(nextFilter);
-      setSelection(null);
-      setNotice('Drafting sheets updated.');
+  function saveDraftingSheets() {
+    if (!changes.length) return;
+    void writeScope.run(path + '/drafting-scope', { changes }, () => {
+      setPending({});
+      setNotice('Drafting sheets saved.');
       index.reload();
-    };
-    if (changes.length) void writeScope.run(path + '/drafting-scope', { changes }, saved);
-    else saved();
-  }
-
-  function useSelected() {
-    if (!selection?.size) return;
-    applyScope(sheets.flatMap(({ page, reviewVersion, excludedFromDrafting }) => {
-      const excluded = !selection.has(page);
-      return excluded === excludedFromDrafting ? [] : [{ page, reviewVersion, excluded }];
-    }), 'drafting');
+    });
   }
 
   return <>
@@ -150,36 +151,38 @@ function SheetIndex({ path, selected, select }: { path: string; selected: number
     <div className="sheet-workspace">
       <nav className="panel sheet-sidebar" aria-label="Sheet index">
         <h2>Sheets <span className="subtle">{sheets.length}</span></h2>
-        {selection ? <div className="actions sheet-scope-controls">
-          <button type="button" onClick={useSelected} disabled={!selection.size || writeScope.busy}>Use only selected sheets ({selection.size})</button>
-          <button type="button" className="secondary" onClick={() => setSelection(null)} disabled={writeScope.busy}>Cancel</button>
-        </div> : <div className="sheet-scope-controls">
-          <label>Show sheets<select value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)}>
-            <option value="all">All sheets</option><option value="drafting">For drafting</option><option value="excluded">Excluded</option>
-          </select></label>
-          <button type="button" className="secondary" onClick={() => { setFilter('all'); setSelection(new Set()); }}>Choose drafting sheets</button>
-        </div>}
-        {visible.length ? <ol className="sheet-list">
-          {visible.map((sheet) => <li key={sheet.id} className={selection ? 'sheet-select-row' : undefined}>
-            {selection && <input type="checkbox" aria-label={`Select page ${sheet.page}${sheet.sheetNumber ? ` (${sheet.sheetNumber})` : ''}`}
-              checked={selection.has(sheet.page)} disabled={writeScope.busy} onChange={(event) => {
-                const next = new Set(selection);
-                if (event.target.checked) next.add(sheet.page);
-                else next.delete(sheet.page);
-                setSelection(next);
-              }} />}
+        <div className="sheet-scope-controls">
+          <label className="inline"><input type="checkbox" checked={editable.length > 0 && selectedEditable === editable.length}
+            ref={(input) => { if (input) input.indeterminate = selectedEditable > 0 && selectedEditable < editable.length; }}
+            disabled={!editable.length || writeScope.busy} onChange={(event) => {
+              const checked = event.target.checked;
+              setPending(Object.fromEntries(editable.map(({ page }) => [page, checked])));
+            }} />Select all editable sheets</label>
+          <p className="subtle">{selectedCount} of {sheets.length} for drafting</p>
+          <button type="button" className="secondary" onClick={saveDraftingSheets} disabled={!changes.length || writeScope.busy}>
+            {writeScope.busy ? 'Saving…' : 'Save drafting selection'}
+          </button>
+        </div>
+        {sheets.length ? <ol className="sheet-list">
+          {sheets.map((sheet) => <li key={sheet.id} className="sheet-select-row">
+            <input type="checkbox" aria-label={`Use page ${sheet.page}${sheet.sheetNumber ? ` (${sheet.sheetNumber})` : ''} for drafting`}
+              title={sheet.floorId ? 'This sheet is linked to a floor.' : 'Use for drafting'}
+              checked={included(sheet)} disabled={Boolean(sheet.floorId) || writeScope.busy} onChange={(event) => {
+                const checked = event.target.checked;
+                setPending((current) => ({ ...current, [sheet.page]: checked }));
+              }} />
             <button className="sheet-row" aria-current={active?.page === sheet.page ? 'page' : undefined}
               onClick={() => { select(sheet.page); setNotice(''); }}>
               <img src={imageUrl(path, sheet.page, 200)} loading="lazy" alt="" />
               <span><strong>{sheet.sheetNumber || `Page ${sheet.page}`}</strong><small>{sheet.title || 'Title not found'}</small>
-                <small>{purposes[sheet.purpose]}</small>{sheet.excludedFromDrafting && <small>Excluded from drafting</small>}</span>
+                <small>{purposes[sheet.purpose]}</small></span>
             </button>
           </li>)}
-        </ol> : <p>No sheets match this filter.</p>}
+        </ol> : <p>No sheets were found.</p>}
       </nav>
-      {active && <SheetReview key={active.id} path={path} sheet={active}
-        scopeBusy={writeScope.busy} onToggleScope={() => applyScope([{ page: active.page, reviewVersion: active.reviewVersion, excluded: !active.excludedFromDrafting }])}
+      {active && <SheetReview key={active.id} path={path} sheet={active} scopeBusy={writeScope.busy} includeForDrafting={included(active)}
         onSaved={(floorCreated) => {
+          if (floorCreated) setPending((current) => ({ ...current, [active.page]: true }));
           setNotice(floorCreated ? 'Sheet review saved and linked to a drafting floor.' : 'Sheet review saved.');
           index.reload();
         }} />}
@@ -187,8 +190,8 @@ function SheetIndex({ path, selected, select }: { path: string; selected: number
   </>;
 }
 
-function SheetReview({ path, sheet, scopeBusy, onToggleScope, onSaved }: {
-  path: string; sheet: Sheet; scopeBusy: boolean; onToggleScope: () => void; onSaved: (floorCreated: boolean) => void;
+function SheetReview({ path, sheet, scopeBusy, includeForDrafting, onSaved }: {
+  path: string; sheet: Sheet; scopeBusy: boolean; includeForDrafting: boolean; onSaved: (floorCreated: boolean) => void;
 }) {
   const [purpose, setPurpose] = useState<SheetPurpose>(sheet.purpose);
   const [createFloor, setCreateFloor] = useState(false);
@@ -197,11 +200,12 @@ function SheetReview({ path, sheet, scopeBusy, onToggleScope, onSaved }: {
   const [previewError, setPreviewError] = useState(false);
   const [retry, setRetry] = useState(0);
   const write = useWrite();
+  const mayCreateFloor = includeForDrafting && !sheet.excludedFromDrafting && !sheet.floorId;
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const shouldCreate = createFloor && purpose === 'floor_plan' && !sheet.floorId && !sheet.excludedFromDrafting;
+    const shouldCreate = createFloor && purpose === 'floor_plan' && mayCreateFloor;
     void write.run<{ floorId: string | null }>(`${path}/sheets/${sheet.page}`, {
       reviewVersion: sheet.reviewVersion, purpose, sheetNumber: form.get('sheetNumber'), title: form.get('title'),
       floorRange: form.get('floorRange'), createFloor: shouldCreate, floorName: form.get('floorName') ?? undefined,
@@ -239,12 +243,7 @@ function SheetReview({ path, sheet, scopeBusy, onToggleScope, onSaved }: {
       {evidence && <p className="evidence-text" role="status">Page {evidence.page} · {evidence.text}</p>}
     </section>
     <section className="panel">
-      <div className="actions">
-        <h2>Review sheet</h2>
-        <button type="button" className="secondary" disabled={write.busy || scopeBusy || Boolean(sheet.floorId)} onClick={onToggleScope}>
-          {sheet.excludedFromDrafting ? 'Include in drafting' : 'Exclude from drafting'}
-        </button>
-      </div>
+      <h2>Review sheet</h2>
       <form className="form-stack" onSubmit={save}>
         <div className="sheet-fields">
           <div><label>Sheet number<input name="sheetNumber" defaultValue={sheet.sheetNumber ?? ''} maxLength={40} /></label>{source('sheetNumber')}</div>
@@ -256,7 +255,7 @@ function SheetReview({ path, sheet, scopeBusy, onToggleScope, onSaved }: {
           }}>{sheetPurposes.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>{source('purpose')}</div>
           <div><label>Floor or level range<input name="floorRange" defaultValue={sheet.floorRange ?? ''} maxLength={80} /></label>{source('floorRange')}</div>
         </div>
-        {sheet.floorId ? <p>Unlink this sheet from its floor before excluding it.</p> : sheet.excludedFromDrafting ? null : <>
+        {sheet.floorId ? <p>This sheet is linked to a floor.</p> : !mayCreateFloor ? null : <>
           <label className="inline"><input type="checkbox" checked={createFloor} disabled={purpose !== 'floor_plan'}
             onChange={(event) => setCreateFloor(event.target.checked)} />Create a drafting floor from this sheet</label>
           {createFloor && <label>Floor name<input name="floorName" required maxLength={120} defaultValue={sheet.floorRange ?? ''} /></label>}

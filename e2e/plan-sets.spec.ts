@@ -46,6 +46,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('link', { name: /Plan review fixture/ }).click();
   await page.getByRole('link', { name: 'Plan Sets' }).click();
+  await expect(page.getByLabel('Choose PDFs')).toHaveAccessibleDescription(`Uploading to Plan review fixture (${id})`);
   await page.getByLabel('Choose PDFs').setInputFiles({
     name: 'Fixture architectural.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()),
   });
@@ -56,18 +57,25 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
     return sheetList.getByRole('listitem').count();
   }, { timeout: 18_000 }).toBe(50);
   await expect(sheetList.getByRole('button', { name: /A-150/ })).toHaveCount(1);
-  await sheetList.getByRole('button', { name: 'Choose drafting sheets', exact: true }).click();
-  await sheetList.getByRole('checkbox', { name: 'Select page 1 (A-101)', exact: true }).check();
-  await sheetList.getByRole('checkbox', { name: 'Select page 3 (A-103)', exact: true }).check();
-  await sheetList.getByRole('button', { name: 'Use only selected sheets (2)', exact: true }).click();
-  await expect(sheetList.getByRole('listitem')).toHaveCount(2);
-  await sheetList.getByRole('combobox', { name: 'Show sheets' }).selectOption('excluded');
-  await expect(sheetList.getByRole('listitem')).toHaveCount(48);
-  await sheetList.getByRole('button', { name: /^A-102 / }).click();
-  await page.getByRole('button', { name: 'Include in drafting', exact: true }).click();
-  await expect(sheetList.getByRole('listitem')).toHaveCount(47);
-  await sheetList.getByRole('combobox', { name: 'Show sheets' }).selectOption('all');
+  const selectAll = sheetList.getByRole('checkbox', { name: 'Select all editable sheets', exact: true });
+  const firstSheet = sheetList.getByRole('checkbox', { name: 'Use page 1 (A-101) for drafting', exact: true });
+  const secondSheet = sheetList.getByRole('checkbox', { name: 'Use page 2 (A-102) for drafting', exact: true });
+  const saveSelection = sheetList.getByRole('button', { name: 'Save drafting selection', exact: true });
+  await selectAll.uncheck();
+  await firstSheet.check();
+  await sheetList.getByRole('checkbox', { name: 'Use page 3 (A-103) for drafting', exact: true }).check();
+  await expect(sheetList.getByText('2 of 50 for drafting', { exact: true })).toBeVisible();
+  await saveSelection.click();
+  await expect(page.getByRole('status').filter({ hasText: 'Drafting sheets saved.' })).toBeVisible();
+  await expect(saveSelection).toBeDisabled();
+  await page.reload();
   await expect(sheetList.getByRole('listitem')).toHaveCount(50);
+  await expect(secondSheet).not.toBeChecked();
+  await expect(firstSheet).toBeChecked();
+  await secondSheet.check();
+  await saveSelection.click();
+  await page.getByRole('status').filter({ hasText: 'Drafting sheets saved.' }).waitFor();
+  await expect(sheetList.getByText('3 of 50 for drafting', { exact: true })).toBeVisible();
   await sheetList.getByRole('button', { name: /^A-101 / }).click();
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('FIRST FLOOR PLAN');
   await page.getByRole('button', { name: 'Read from plan', exact: true }).first().click();

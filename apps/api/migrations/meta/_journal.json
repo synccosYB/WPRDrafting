@@ -1,0 +1,8 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    { "idx": 0, "version": "7", "when": 1797292800000, "tag": "0000_foundation", "breakpoints": true },
+    { "idx": 1, "version": "7", "when": 1797292800001, "tag": "0001_immutable_revisions", "breakpoints": true }
+  ]
+}

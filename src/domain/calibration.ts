@@ -63,9 +63,13 @@ export function fromKnownDistance(setup: Setup, sheetEnd: Point, distanceMm: num
   return calibrate(setup, distance / sheetDistance, 'confirmed');
 }
 
-export function sheetToWorld(point: Point, transform: Calibration): Point {
+export function sheetToWorldRaw(point: Point, transform: Calibration): Point {
   const offset = rotate({ x: point.x * transform.scale, y: point.y * transform.scale * transform.handedness }, transform.rotation);
-  return worldPoint({ x: offset.x + transform.origin.x, y: offset.y + transform.origin.y });
+  return { x: offset.x + transform.origin.x, y: offset.y + transform.origin.y };
+}
+
+export function sheetToWorld(point: Point, transform: Calibration): Point {
+  return worldPoint(sheetToWorldRaw(point, transform));
 }
 
 export function worldToSheet(point: Point, transform: Calibration): Point {

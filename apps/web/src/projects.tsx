@@ -155,8 +155,10 @@ export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
             <td role="cell" data-label="Setup"><span className={`status-chip ${floor.calibrated && floor.detailsConfirmed ? 'status-success' : 'status-warning'}`}>
               {!floor.linkedSheet ? 'Sheet missing' : !floor.calibrated ? 'Needs calibration' : !floor.detailsConfirmed ? 'Needs review' : 'Ready'}</span></td>
             <td role="cell" data-label="Latest revision">{floor.number ?? '—'}</td>
-            <td role="cell" data-label="Action"><a href={`/projects/${id}/floors/${floor.id}/setup`}
-              aria-label={`Set up ${floor.name}`}>Set up</a></td>
+            <td role="cell" data-label="Action"><div className="actions"><a href={`/projects/${id}/floors/${floor.id}/setup`}
+              aria-label={`Set up ${floor.name}`}>Set up</a>
+              <a href={`/projects/${id}/floors/${floor.id}/draft`} aria-label={`Open drawing for ${floor.name}`}>Open drawing</a>
+            </div></td>
           </tr>)}</tbody>
         </table>}
     </section>

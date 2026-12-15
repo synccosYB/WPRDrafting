@@ -61,13 +61,22 @@ function reviewedSheets(db: Database | Transaction, projectId: string, ...filter
 }
 type Sheet = Awaited<ReturnType<typeof reviewedSheets>>[number];
 
-function calibrationSource(floor: Floor, source: Sheet) {
+export function calibrationSource(floor: Floor, source: Sheet) {
   return {
     sourcePageId: source.sheet.id, sourceVersion: floor.sourceVersion!,
     sourceChecksum: floor.sourceChecksum, mappingVersion: floor.mappingVersion,
     widthPoints: source.sheet.widthPoints, heightPoints: source.sheet.heightPoints,
     imageUrl: `/api/projects/${floor.projectId}/plan-sets/${source.set.id}/pages/${source.sheet.page}/image?width=2000`,
   };
+}
+
+export async function linkedSheet(db: Database | Transaction, floor: Floor) {
+  if (!floor.sourcePageId) return null;
+  const [source] = await reviewedSheets(db, floor.projectId,
+    eq(planSheets.id, floor.sourcePageId), eq(planSets.indexVersion, floor.sourceVersion!),
+    eq(planFiles.sha256, floor.sourceChecksum!),
+  );
+  return source ?? null;
 }
 
 export function registerFloorSetup(app: FastifyInstance, db: Database, storage?: PlanStorage) {
@@ -77,15 +86,6 @@ export function registerFloorSetup(app: FastifyInstance, db: Database, storage?:
       .where(and(eq(projects.id, projectId), projectVisibility(db, actor)));
     if (!project) throw new RequestError(404, 'Project was not found.');
     return actor;
-  }
-
-  async function linkedSheet(db: Database | Transaction, floor: Floor) {
-    if (!floor.sourcePageId) return null;
-    const [source] = await reviewedSheets(db, floor.projectId,
-      eq(planSheets.id, floor.sourcePageId), eq(planSets.indexVersion, floor.sourceVersion!),
-      eq(planFiles.sha256, floor.sourceChecksum!),
-    );
-    return source ?? null;
   }
 
   async function evidence(source: Sheet): Promise<FloorSuggestions | null> {

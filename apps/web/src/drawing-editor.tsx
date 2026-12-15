@@ -1,0 +1,274 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { CSSProperties, KeyboardEvent } from 'react';
+import { disciplines, drawingKinds, defaultUnderlay, isLine, maxCoordinateMm, maxDrawingObjects } from '../../../src/domain/drawing.ts';
+import type { DraftSession } from '../../../src/domain/drawing.ts';
+import type { PlanLine } from '../../../src/domain/plan-lines.ts';
+import { buildRevision } from '../../../src/domain/revisions.ts';
+import type { DrawingObject, Edit, Revision, Underlay } from '../../../src/domain/revisions.ts';
+import type { Point } from '../../../src/domain/calibration.ts';
+import { useLoad, useWrite } from './api.ts';
+import { DrawingCanvas } from './drawing-canvas.tsx';
+import { editablePoint } from './drawing-geometry.ts';
+import type { Mark, Tool } from './drawing-geometry.ts';
+import { DrawingInspector } from './drawing-inspector.tsx';
+import type { LayerSettings } from './drawing-inspector.tsx';
+import { LoadState } from './projects.tsx';
+
+type History = { edits: Edit[]; redo: Edit[] };
+const emptyHistory: History = { edits: [], redo: [] };
+const emptyObjects: readonly DrawingObject[] = [];
+const tools: readonly (readonly [Tool, string])[] = [['select', 'Select'], ['pan', 'Pan'], ...drawingKinds];
+
+function sameObject(a: DrawingObject, b: DrawingObject) {
+  return a.kind === b.kind && a.discipline === b.discipline && a.label === b.label &&
+    a.material === b.material && a.nominalSize === b.nominalSize && a.points.length === b.points.length &&
+    a.points.every((point, index) => point.x === b.points[index]?.x && point.y === b.points[index]?.y);
+}
+
+export function DrawingEditor({ projectId, floorId }: { projectId: string; floorId: string }) {
+  const path = `/projects/${projectId}/floors/${floorId}`;
+  const load = useLoad<DraftSession>(path + '/drawing');
+  if (!load.data) return <LoadState {...load} />;
+  return <Editor path={path} projectId={projectId} initial={load.data} reload={load.reload} />;
+}
+
+function PlanLineCanvas({ path, ...props }: Parameters<typeof DrawingCanvas>[0] & { path: string }) {
+  const lines = useLoad<PlanLine[]>(path);
+  return <DrawingCanvas {...props} lines={lines.data ?? props.lines} />;
+}
+
+function Editor({ path, projectId, initial, reload }: {
+  path: string; projectId: string; initial: DraftSession; reload: () => void;
+}) {
+  const write = useWrite();
+  const [session, setSession] = useState(initial);
+  const [history, setHistory] = useState<History>(emptyHistory);
+  const [tool, setTool] = useState<Tool>('select');
+  const [discipline, setDiscipline] = useState<DrawingObject['discipline']>('Plumbing');
+  const [anchor, setAnchor] = useState<Point | null>(null);
+  const [cursor, setCursor] = useState<Point | null>(null);
+  const [selected, setSelected] = useState('');
+  const [inspectorWidth, setInspectorWidth] = useState(340);
+  const [layers, setLayers] = useState<LayerSettings>({ hidden: new Set(), marks: true, snap: true });
+  const [feedback, setFeedback] = useState('');
+  const [savedMessage, setSavedMessage] = useState('');
+  const base = session.revision;
+  const count = history.edits.length + Number(session.pendingCalibration);
+  const draft = useMemo(() => history.edits.length ? buildRevision(base, session.mapping, {
+    baseRevision: base?.number ?? 0, mappingVersion: session.mapping.version, edits: history.edits,
+  }) : base, [base, history.edits, session.mapping]);
+  const objects = draft?.objects ?? emptyObjects;
+  const visible = useMemo(() => objects.filter((object) => !layers.hidden.has(object.discipline)), [objects, layers.hidden]);
+  const active = objects.find((object) => object.id === selected);
+  const underlay = draft?.underlay ?? defaultUnderlay;
+  const marks = useMemo(() => {
+    if (!layers.marks || !history.edits.length) return [];
+    const before = new Map((base?.objects ?? []).map((object) => [object.id, object]));
+    const after = new Set(objects.map(({ id }) => id));
+    const result: { kind: Mark; object: DrawingObject }[] = [];
+    for (const object of objects) {
+      const old = before.get(object.id);
+      if (!old || !sameObject(old, object)) result.push({ kind: old ? 'changed' : 'added', object });
+    }
+    for (const [id, object] of before) {
+      if (!after.has(id)) result.push({ kind: 'removed', object });
+    }
+    return result.filter(({ object }) => !layers.hidden.has(object.discipline));
+  }, [base, history.edits.length, layers.hidden, layers.marks, objects]);
+
+  useEffect(() => {
+    if (!history.edits.length) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [history.edits.length]);
+
+  function append(edit: Edit) {
+    if (write.busy) return;
+    setHistory((previous) => ({ edits: [...previous.edits, edit], redo: [] }));
+    setFeedback('');
+    setSavedMessage('');
+  }
+
+  function undo() {
+    if (write.busy) return;
+    setAnchor(null);
+    setHistory((state) => {
+      const edit = state.edits.at(-1);
+      return edit ? { edits: state.edits.slice(0, -1), redo: [edit, ...state.redo] } : state;
+    });
+  }
+
+  function redo() {
+    if (write.busy) return;
+    setAnchor(null);
+    setHistory((state) => {
+      const [edit, ...rest] = state.redo;
+      return edit ? { edits: [...state.edits, edit], redo: rest } : state;
+    });
+  }
+
+  function chooseTool(next: Tool) {
+    setTool(next);
+    setAnchor(null);
+    setFeedback('');
+    if (next === 'pipe') setDiscipline('Plumbing');
+    if (next === 'duct') setDiscipline('Mechanical');
+    if (next === 'head') setDiscipline('Sprinkler');
+  }
+
+  function valid(object: DrawingObject) {
+    const first = object.points[0];
+    if (object.points.some(({ x, y }) => !Number.isFinite(x) || !Number.isFinite(y) ||
+        Math.abs(x) > maxCoordinateMm || Math.abs(y) > maxCoordinateMm)) {
+      setFeedback('That position is outside the drawing limits.');
+      return false;
+    }
+    if (isLine(object.kind) && first && !object.points.some((point) => point.x !== first.x || point.y !== first.y)) {
+      setFeedback('Choose two different points for this line.');
+      return false;
+    }
+    return true;
+  }
+
+  function draw(kind: DrawingObject['kind'], points: Point[]) {
+    if (objects.length >= maxDrawingObjects) {
+      setFeedback('This drawing has reached the object limit.');
+      return;
+    }
+    const object = { id: crypto.randomUUID(), kind, discipline, points };
+    if (!valid(object)) return;
+    if (layers.hidden.has(discipline)) {
+      const hidden = new Set(layers.hidden);
+      hidden.delete(discipline);
+      setLayers({ ...layers, hidden });
+    }
+    append({ type: 'add', object });
+    setSelected(object.id);
+    setAnchor(null);
+  }
+
+  function place(point: Point) {
+    if (write.busy || tool === 'select' || tool === 'pan') return;
+    if (!isLine(tool)) draw(tool, [point]);
+    else if (anchor) draw(tool, [anchor, point]);
+    else {
+      setAnchor(point);
+      setFeedback('');
+    }
+  }
+
+  function replace(object: DrawingObject) {
+    const previous = objects.find(({ id }) => id === object.id);
+    if (previous && !sameObject(previous, object) && valid(object)) append({ type: 'replace', object });
+  }
+
+  function remove() {
+    if (!active || write.busy) return;
+    append({ type: 'delete', id: active.id });
+    setSelected('');
+  }
+
+  function setUnderlay(value: Underlay) {
+    if (value.visible !== underlay.visible || value.opacity !== underlay.opacity) append({ type: 'underlay', value });
+  }
+
+  function save() {
+    if (!count || write.busy || anchor) return;
+    void write.run<{ revision: Revision }>(path + '/revisions', {
+      baseRevision: base?.number ?? 0, mappingVersion: session.mapping.version,
+      setupCalibrationId: session.calibrationId, edits: history.edits,
+    }, ({ revision }) => {
+      setSession({ ...session, revision, pendingCalibration: false, calibration: revision.transform });
+      setHistory(emptyHistory);
+      setSavedMessage(`Revision ${revision.number} saved.`);
+    });
+  }
+
+  function key(event: KeyboardEvent<HTMLElement>) {
+    const target = event.target;
+    if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLElement && target.isContentEditable)) return;
+    if (event.key === 'Escape') {
+      setAnchor(null);
+      setFeedback('');
+      return;
+    }
+    if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); remove(); }
+    if (!(event.ctrlKey || event.metaKey)) return;
+    if (event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
+    if (event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); }
+    if (event.key.toLowerCase() === 's') { event.preventDefault(); save(); }
+  }
+
+  const canvasProps = {
+    session, objects: visible, marks, underlay, lines: [], snap: layers.snap, tool, frozen: write.busy,
+    selected, anchor, cursor, setCursor, select: setSelected, place, move: replace,
+  };
+  const scaleReady = session.calibration?.status === 'confirmed' && session.source;
+  return <section className="drawing-page" onKeyDown={key} aria-label="Drafting workspace">
+    <header className="page-title drawing-heading">
+      <div><h1>{session.floorName}</h1><p className="page-subtitle">{session.projectName} · {base ? `Revision ${base.number}` : 'New drawing'}</p></div>
+      <nav className="actions" aria-label="Drawing navigation">
+        <a href={`/projects/${projectId}`}>Project overview</a>
+        <a href={path + '/setup'}>Floor setup</a>
+        <a href={path + '/draft'} target="_blank" rel="noreferrer">Open in new window</a>
+      </nav>
+    </header>
+    <div className="drawing-toolbar">
+      <div className="drawing-tools" role="group" aria-label="Drawing tools">
+        {tools.map(([value, title]) => <button type="button" key={value} className="secondary"
+          aria-pressed={tool === value} disabled={write.busy} onClick={() => chooseTool(value)}>{title}</button>)}
+        <button type="button" className="secondary" disabled={!history.edits.length || write.busy} onClick={undo}>Undo</button>
+        <button type="button" className="secondary" disabled={!history.redo.length || write.busy} onClick={redo}>Redo</button>
+      </div>
+      <button type="button" className="drawing-save" disabled={!count || write.busy || Boolean(anchor)}
+        onClick={save}>{write.busy ? 'Saving…' : `Save revision${count ? ` (${count})` : ''}`}</button>
+    </div>
+    {!scaleReady && <p className="drawing-warning" role="status">The plan underlay requires a confirmed calibration. You can work directly in world millimetres.</p>}
+    {write.error && <div className="error drawing-feedback" role="alert">{write.error}{' '}
+      <button className="secondary" type="button" disabled={write.busy} onClick={() => {
+        if ((!history.edits.length && !anchor) || window.confirm('Discard unsaved edits and reload the latest revision?')) reload();
+      }}>Reload drawing</button></div>}
+    {feedback && <p className="error drawing-feedback" role="alert">{feedback}</p>}
+    {savedMessage && <p className="sr-only" role="status">{savedMessage}</p>}
+    <div className="drawing-layout" style={{ '--drawing-inspector-width': `${inspectorWidth}px` } as CSSProperties}>
+      <div className="drawing-workarea">
+        {scaleReady ? <PlanLineCanvas {...canvasProps} path={`${path}/calibration-lines?mappingVersion=${session.mapping.version}`} /> : <DrawingCanvas {...canvasProps} />}
+        <div className="drawing-status">
+          <span>{cursor ? `X ${cursor.x.toFixed(2)} · Y ${cursor.y.toFixed(2)} mm` : 'World coordinates in mm'}</span>
+          <span>{session.pendingCalibration ? 'Calibration pending save' : scaleReady ? 'Calibrated' : 'Unconfirmed calibration'}</span>
+          <span>{count} pending {count === 1 ? 'change' : 'changes'}</span>
+        </div>
+        {tool !== 'select' && tool !== 'pan' && <div className="drawing-placement">
+          <label>Drawing discipline<select value={discipline}
+            onChange={(event) => setDiscipline(disciplines.find((item) => item === event.target.value) ?? 'Plumbing')}>
+            {disciplines.map((name) => <option key={name}>{name}</option>)}
+          </select></label>
+          <span>{isLine(tool) ? anchor ? 'Pick the end point.' : 'Pick the start point.' : 'Pick a position on the drawing.'}</span>
+          {anchor && <button type="button" className="secondary" onClick={() => setAnchor(null)}>Cancel line</button>}
+          <details><summary>Enter coordinates</summary>
+            <form className="drawing-fields" onSubmit={(event) => {
+              event.preventDefault();
+              const data = new FormData(event.currentTarget);
+              place(editablePoint({ x: Number(data.get('x')), y: Number(data.get('y')) }));
+            }}>
+              <label>Place X (mm)<input name="x" type="number" required step="0.01" min={-maxCoordinateMm} max={maxCoordinateMm} /></label>
+              <label>Place Y (mm)<input name="y" type="number" required step="0.01" min={-maxCoordinateMm} max={maxCoordinateMm} /></label>
+              <button type="submit" className="secondary" disabled={write.busy}>Place point</button>
+            </form>
+          </details>
+        </div>}
+      </div>
+      <div className="drawing-side">
+        <DrawingInspector objects={objects} selected={active} choose={setSelected} replace={replace} remove={remove}
+          layers={layers} setLayers={setLayers} underlay={underlay} setUnderlay={setUnderlay} disabled={write.busy} />
+        <label className="drawing-inspector-width inline">Panel width<input type="range" min="320" max="600" step="20"
+          value={inspectorWidth} onChange={(event) => setInspectorWidth(event.target.valueAsNumber)} /></label>
+      </div>
+    </div>
+  </section>;
+}

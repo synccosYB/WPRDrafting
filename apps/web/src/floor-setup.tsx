@@ -27,7 +27,10 @@ export function FloorSetup({ projectId, floorId }: { projectId: string; floorId:
   return <>
     <header className="page-title">
       <div><h1>{setup.details.decisions?.floorName.value ?? setup.floor.name}</h1><p className="page-subtitle">Floor setup</p></div>
-      <a className="secondary-link" href={`/projects/${projectId}`}>Back to project</a>
+      <div className="actions">
+        <a className="secondary-link" href={`/projects/${projectId}`}>Back to project</a>
+        <a className="primary-link" href={path + '/draft'}>Open drawing</a>
+      </div>
     </header>
     <nav className="actions setup-steps" aria-label="Floor setup steps">
       {steps.map((label, index) => <button className={active === label ? '' : 'secondary'} type="button" key={label}

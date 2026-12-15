@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { useLoad, useWrite } from './api.ts';
 import type { Account } from './api.ts';
 import { dateFormat, LoadState } from './projects.tsx';
+import { SettingsTabs } from './settings-tabs.tsx';
 
 type User = Account & { canReviewDrawings: boolean; version: number; invited: boolean };
 type Change = { id: string; actor: string; oldValue: Record<string, unknown>; newValue: Record<string, unknown>; createdAt: string };
@@ -23,9 +24,7 @@ export function Settings({ actor }: { actor: Account }) {
   }
   return <>
     <div className="page-title"><h1>Settings</h1></div>
-    <nav aria-label="Settings tabs" className="actions settings-tabs">
-      <a href="/settings" aria-current="page">Users</a><a href="/settings/ai-usage">AI Usage</a>
-    </nav>
+    <SettingsTabs active="users" />
     <section className="panel">
       <h2>Invite a drafter</h2>
       <form onSubmit={invite} className="invite-form">

@@ -14,6 +14,8 @@ import { startAiWorker } from './ai-jobs.ts';
 import type { AiRuntime } from './ai-jobs.ts';
 import { registerDrawing } from './drawing.ts';
 import { registerWprRules } from './wpr-rules.ts';
+import { registerRuleValidation } from './rule-validation-routes.ts';
+import { startRuleValidationWorker } from './rule-validation-worker.ts';
 import type { PlanStorage } from './plan-storage.ts';
 
 type ServerOptions = {
@@ -31,7 +33,8 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
   if (accounts) {
     if (planStorage && ai) {
       const stop = startAiWorker(accounts.db, planStorage, ai, () => app.log.warn('The AI worker could not process its queue.'));
-      app.addHook('onClose', async () => { stop(); });
+      const stopValidation = startRuleValidationWorker(accounts.db, planStorage, ai, () => app.log.warn('The validation worker could not process its queue.'));
+      app.addHook('onClose', async () => { stop(); stopValidation(); });
     }
     app.register(async (api) => {
       await api.register(rateLimit, { global: false });
@@ -57,7 +60,8 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
       registerAiDrafting(api, accounts.db, runtime);
       registerAiUsage(api, accounts.db);
       registerDrawingReview(api, accounts.db);
-      registerWprRules(api, accounts.db);
+      registerWprRules(api, accounts.db, runtime);
+      registerRuleValidation(api, accounts.db, runtime);
       await registerPlans(api, accounts.db, planStorage);
     });
   }

@@ -1,0 +1,93 @@
+import { useState } from 'react';
+import { minimumValidationCases } from '../../../src/domain/rule-validation.ts';
+import type { RuleDiscipline, RuleVersionView, ValidationCaseView } from '../../../src/domain/wpr-rules.ts';
+import { useLoad, useWrite } from './api.ts';
+import { LoadState } from './projects.tsx';
+
+export function ValidationCases({ cases, reload }: { cases: ValidationCaseView[]; reload: () => void }) {
+  const projects = useLoad<{ projects: { id: string; name: string; code: string }[] }>('/rules/teaching-projects');
+  const [projectId, setProject] = useState('');
+  const [floorId, setFloor] = useState('');
+  const [notice, setNotice] = useState('');
+  const write = useWrite();
+  return <section className="panel">
+    <h2>Held-out validation cases</h2>
+    <p>Choose a saved baseline and a later correct reference on the same calibrated floor. Use a different floor and plan page for each case.</p>
+    <form className="form-stack" onSubmit={(event) => {
+      event.preventDefault();
+      const element = event.currentTarget;
+      const form = new FormData(element);
+      void write.run('/validation-cases', {
+        floorId, name: form.get('name'), prompt: form.get('prompt'),
+        baseline: Number(form.get('baseline')), reference: Number(form.get('reference')),
+      }, () => { element.reset(); setProject(''); setFloor(''); setNotice('Validation case saved.'); reload(); });
+    }}>
+      <label>Case name<input name="name" required maxLength={160} /></label>
+      {!projects.data ? <LoadState {...projects} /> : <label>Validation project
+        <select required value={projectId} onChange={(event) => { setProject(event.target.value); setFloor(''); }}>
+          <option value="">Choose project</option>
+          {projects.data.projects.map(({ id, name, code }) => <option key={id} value={id}>{name} · {code}</option>)}
+        </select>
+      </label>}
+      {projectId && <ValidationFloor key={projectId} projectId={projectId} floorId={floorId} setFloor={setFloor} />}
+      <label>Baseline revision number<input name="baseline" required type="number" min={1} step={1} /></label>
+      <label>Reference revision number<input name="reference" required type="number" min={2} step={1} /></label>
+      <label>Drafting prompt<textarea name="prompt" required maxLength={1000} rows={2} /></label>
+      <div className="actions"><button disabled={write.busy || !floorId}>Save validation case</button></div>
+      {write.error && <p className="error" role="alert">{write.error}</p>}
+      {notice && <p role="status">{notice}</p>}
+    </form>
+    {cases.length > 0 && <ul>{cases.map(({ id, name, available }) => <li key={id}>
+      {name}{available ? '' : ' · Used for teaching'}
+    </li>)}</ul>}
+  </section>;
+}
+
+function ValidationFloor({ projectId, floorId, setFloor }: { projectId: string; floorId: string; setFloor: (id: string) => void }) {
+  const floors = useLoad<{ id: string; name: string }[]>(`/projects/${projectId}/floors`);
+  if (!floors.data) return <LoadState {...floors} />;
+  return <>
+    <label>Validation floor<select required value={floorId} onChange={(event) => setFloor(event.target.value)}>
+      <option value="">Choose floor</option>
+      {floors.data.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+    </select></label>
+    {floorId && <a href={`/projects/${projectId}/floors/${floorId}/revisions`} target="_blank" rel="noreferrer">Open saved revisions</a>}
+  </>;
+}
+
+export function RuleValidationControls({ ruleId, discipline, version, cases, model, refresh }: {
+  ruleId: string; discipline: RuleDiscipline; version: RuleVersionView; cases: ValidationCaseView[]; model: string | null; refresh: () => void;
+}) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const write = useWrite();
+  const current = version.validation;
+  const running = current?.status === 'queued' || current?.status === 'running';
+  const available = cases.filter(({ available }) => available);
+  if (discipline !== 'Plumbing') return <p>Validation is available for plumbing fixture detection.</p>;
+  return <div className="form-stack">
+    <details>
+      <summary>Validate version {version.version}</summary>
+      <fieldset disabled={!model || running || write.busy}>
+        <legend>Choose at least three independent cases</legend>
+        {available.map(({ id, name }) => <label className="inline" key={id}>
+          <input type="checkbox" checked={selected.includes(id)} onChange={(event) =>
+            setSelected(event.target.checked ? [...selected, id] : selected.filter((caseId) => caseId !== id))} />{name}
+        </label>)}
+      </fieldset>
+      <div className="actions"><button className="secondary" type="button"
+        disabled={!model || running || write.busy || available.filter(({ id }) => selected.includes(id)).length < minimumValidationCases}
+        onClick={() => void write.run('/validations', { versionId: version.id, caseIds: selected }, refresh)}>Run validation</button></div>
+    </details>
+    {current && <>
+      <p>Validation {current.status} · {current.outcomes.length} of {current.caseIds.length} cases · {current.model}</p>
+      <ul>{current.outcomes.map(({ caseId, passed, message }) => <li key={caseId}>
+        {cases.find(({ id }) => id === caseId)?.name ?? 'Held-out case'} · {passed ? 'Passed' : 'Failed'} · {message}
+      </li>)}</ul>
+      <div className="actions">{running && <button type="button" className="secondary" onClick={refresh}>Refresh validation</button>}
+        {current.eligible && !version.active && <button type="button" disabled={write.busy}
+          onClick={() => void write.run(`/rules/${ruleId}/activate`, { validationId: current.id }, refresh)}>Activate version {version.version}</button>}
+      </div>
+    </>}
+    {write.error && <p className="error" role="alert">{write.error}</p>}
+  </div>;
+}

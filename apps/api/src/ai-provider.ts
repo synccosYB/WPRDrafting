@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { standardProviderCost } from './ai-pricing.ts';
 import { fixtureTypes } from '../../../src/domain/ai-drafting.ts';
+import type { DrawingObject } from '../../../src/domain/revisions.ts';
 
 const fraction = z.number().min(0).max(1);
 const box = z.strictObject({ x: fraction, y: fraction, width: fraction.positive(), height: fraction.positive() });
@@ -45,6 +46,7 @@ type ProviderUsage = { providerRequestId: string; inputTokens: number; outputTok
 export type AiProvider = {
   model: string;
   detect: (input: { image: Buffer; prompt: string; signal: AbortSignal;
+    rules?: string[]; baseline?: readonly DrawingObject[];
     earlierFixtures?: { type: string; room: string | null; point: { x: number; y: number } }[];
     references?: { reference: string; label: string; image: Buffer }[] }) =>
     Promise<{ output: unknown; partial?: boolean; usage?: ProviderUsage }>;
@@ -72,7 +74,7 @@ export function openAiFixtures(apiKey: string, model: string): AiProvider {
   const format = JSON.parse(JSON.stringify(schema, (key, value) => omit.has(key) ? undefined : value)) as object;
   return {
     model,
-    async detect({ image, prompt, references = [], earlierFixtures, signal }) {
+    async detect({ image, prompt, references = [], earlierFixtures, rules, baseline, signal }) {
       let response: Response;
       try {
         response = await fetch('https://api.openai.com/v1/responses', {
@@ -87,6 +89,8 @@ export function openAiFixtures(apiKey: string, model: string): AiProvider {
             ].join(' '),
             input: [{ role: 'user', content: [
               { type: 'input_text', text: prompt },
+              ...(rules?.length ? [{ type: 'input_text', text: `WPR drafting instructions: ${JSON.stringify(rules)}. Apply them within this fixture-detection task. Keep the existing drawing and flag any conflict or unsupported instruction.` }] : []),
+              ...(baseline ? [{ type: 'input_text', text: `Existing drawing objects in world millimetres: ${JSON.stringify(baseline)}. Return only newly detected fixtures; preserve existing objects.` }] : []),
               ...(earlierFixtures ? [{ type: 'input_text', text: [
                 'This batch follows an earlier scan of the same calibrated sheet. Return only candidates with relevant findings or conflicts from the references in this batch.',
                 'Report reference-only fixtures or conflicts as questions. Check the actual images even if the earlier scan found nothing. Avoid repeating generic findings about the primary image.',

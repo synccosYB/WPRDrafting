@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { ruleDisciplines } from '../../../src/domain/wpr-rules.ts';
-import type { WprRuleView } from '../../../src/domain/wpr-rules.ts';
+import type { ValidationCaseView, WprRuleView } from '../../../src/domain/wpr-rules.ts';
 import { useLoad, useWrite } from './api.ts';
 import { dateFormat, LoadState } from './projects.tsx';
 import { SettingsTabs } from './settings-tabs.tsx';
+import { RuleValidationControls, ValidationCases } from './rule-validation.tsx';
 
 function TeachingSheetPicker({ onSelect }: { onSelect: (id: string) => void }) {
   const result = useLoad<{ projects: { id: string; name: string; code: string }[] }>('/rules/teaching-projects');
@@ -51,7 +52,8 @@ function TeachingPagePicker({ projectId, setId, onSelect }: { projectId: string;
 }
 
 export function WprRules() {
-  const result = useLoad<{ rules: WprRuleView[] }>('/rules');
+  const result = useLoad<{ rules: WprRuleView[]; model: string | null }>('/rules');
+  const validationCases = useLoad<{ cases: ValidationCaseView[] }>('/validation-cases');
   const [ruleId, setRule] = useState('');
   const [sheetId, setSheet] = useState('');
   const [notice, setNotice] = useState('');
@@ -79,6 +81,7 @@ export function WprRules() {
             setSheet('');
             setNotice(`Draft version ${version} saved.`);
             result.reload();
+            validationCases.reload();
           });
         }}>
           <label>Rule<select value={ruleId} onChange={(event) => setRule(event.target.value)}>
@@ -98,18 +101,21 @@ export function WprRules() {
           {notice && <p role="status">{notice}</p>}
         </form>
       </section>
+      {validationCases.data ? <ValidationCases cases={validationCases.data.cases} reload={validationCases.reload} /> : <LoadState {...validationCases} />}
       <section className="panel">
         <h2>Rule versions</h2>
         {result.data.rules.length === 0 && <p>No drafting rules yet.</p>}
         {result.data.rules.map((item) => <details key={item.id}>
           <summary>{item.title} · {item.discipline}</summary>
-          <ol className="usage-list">{item.versions.map(({ version, instruction, source, createdAt }) => <li key={version}>
+          <ol className="usage-list">{item.versions.map((version) => <li key={version.id}>
             <div>
-              <strong>Version {version} · Draft</strong>
-              <p>{instruction}</p>
-              <a href={`/projects/${source.projectId}/plans?set=${source.planSetId}&page=${source.page}`} target="_blank" rel="noreferrer">{source.label}</a>
+              <strong>Version {version.version} · {version.active ? 'Active' : 'Draft'}</strong>
+              <p>{version.instruction}</p>
+              <a href={`/projects/${version.source.projectId}/plans?set=${version.source.planSetId}&page=${version.source.page}`} target="_blank" rel="noreferrer">{version.source.label}</a>
+              <RuleValidationControls ruleId={item.id} discipline={item.discipline} version={version}
+                cases={validationCases.data?.cases ?? []} model={result.data!.model} refresh={result.reload} />
             </div>
-            <small>{dateFormat.format(new Date(createdAt))}</small>
+            <small>{dateFormat.format(new Date(version.createdAt))}</small>
           </li>)}</ol>
         </details>)}
       </section>

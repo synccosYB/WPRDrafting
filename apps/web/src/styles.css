@@ -170,8 +170,8 @@ label.inline { min-height: 32px; }
   font-size: 12px;
   text-align: center;
 }
-.footer-brand { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 8px; border-radius: 4px; background: var(--navy); }
-.footer-brand img { display: block; width: 95px; height: auto; }
+.footer-brand { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 0; }
+.footer-brand img { display: block; width: 95px; height: auto; filter: brightness(.36) saturate(1.15); }
 .mobile-menu-button, .mobile-navigation { display: none; }
 
 .auth-page { min-height: 100dvh; display: grid; grid-template-rows: 1fr auto; }

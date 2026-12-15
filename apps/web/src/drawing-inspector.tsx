@@ -34,7 +34,7 @@ export function DrawingInspector({ objects, selected, choose, replace, remove, l
         </select></label>
         {selected && <ObjectDetails key={JSON.stringify(selected)} object={selected} replace={replace} remove={remove} disabled={disabled} />}
       </> : <>
-        <fieldset><legend>Disciplines</legend>
+        <fieldset className="drawing-inspector-grid"><legend>Disciplines</legend>
           {disciplines.map((discipline) => <label className="inline" key={discipline}>
             <input type="checkbox" checked={!layers.hidden.has(discipline)} onChange={(event) => {
               const hidden = new Set(layers.hidden);
@@ -84,7 +84,7 @@ function ObjectDetails({ object, replace, remove, disabled }: {
       const discipline = disciplines.find((choice) => choice === data.get('discipline')) ?? object.discipline;
       replace({ ...object, label: text('label'), material: text('material'), nominalSize: text('nominalSize'), discipline });
     }}>
-      <fieldset className="form-stack" disabled={disabled}>
+      <fieldset className="drawing-inspector-grid" disabled={disabled}>
         <legend>Object details</legend>
         <label>Label<input name="label" maxLength={180} defaultValue={object.label} /></label>
         <label>Discipline<select name="discipline" defaultValue={object.discipline}>

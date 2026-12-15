@@ -213,22 +213,30 @@ function Editor({ path, projectId, initial, reload }: {
     <header className="page-title drawing-heading">
       <div><h1>{session.floorName}</h1><p className="page-subtitle">{session.projectName} · {base ? `Revision ${base.number}` : 'New drawing'}</p></div>
       <nav className="actions" aria-label="Drawing navigation">
-        <a href={`/projects/${projectId}`}>Project overview</a>
+        <a href={`/projects/${projectId}`} aria-label="Project overview">Project</a>
         <a href={path + '/setup'}>Floor setup</a>
-        <a href={path + '/draft'} target="_blank" rel="noreferrer">Open in new window</a>
+        <a href={path + '/draft'} target="_blank" rel="noreferrer" aria-label="Open in new window">New window</a>
       </nav>
     </header>
     <div className="drawing-toolbar">
       <div className="drawing-tools" role="group" aria-label="Drawing tools">
-        {tools.map(([value, title]) => <button type="button" key={value} className="secondary"
-          aria-pressed={tool === value} disabled={write.busy} onClick={() => chooseTool(value)}>{title}</button>)}
+        <div className="drawing-tool-buttons">
+          {tools.map(([value, title]) => <button type="button" key={value} className="secondary"
+            aria-pressed={tool === value} disabled={write.busy} onClick={() => chooseTool(value)}>{title}</button>)}
+        </div>
+        <select className="drawing-tool-picker" aria-label="Drawing tool" value={tool} disabled={write.busy}
+          onChange={(event) => {
+            const choice = tools.find(([value]) => value === event.target.value);
+            if (choice) chooseTool(choice[0]);
+          }}>
+          {tools.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
+        </select>
         <button type="button" className="secondary" disabled={!history.edits.length || write.busy} onClick={undo}>Undo</button>
         <button type="button" className="secondary" disabled={!history.redo.length || write.busy} onClick={redo}>Redo</button>
       </div>
       <button type="button" className="drawing-save" disabled={!count || write.busy || Boolean(anchor)}
         onClick={save}>{write.busy ? 'Saving…' : `Save revision${count ? ` (${count})` : ''}`}</button>
     </div>
-    {!scaleReady && <p className="drawing-warning" role="status">The plan underlay requires a confirmed calibration. You can work directly in world millimetres.</p>}
     {write.error && <div className="error drawing-feedback" role="alert">{write.error}{' '}
       <button className="secondary" type="button" disabled={write.busy} onClick={() => {
         if ((!history.edits.length && !anchor) || window.confirm('Discard unsaved edits and reload the latest revision?')) reload();
@@ -240,7 +248,7 @@ function Editor({ path, projectId, initial, reload }: {
         {scaleReady ? <PlanLineCanvas {...canvasProps} path={`${path}/calibration-lines?mappingVersion=${session.mapping.version}`} /> : <DrawingCanvas {...canvasProps} />}
         <div className="drawing-status">
           <span>{cursor ? `X ${cursor.x.toFixed(2)} · Y ${cursor.y.toFixed(2)} mm` : 'World coordinates in mm'}</span>
-          <span>{session.pendingCalibration ? 'Calibration pending save' : scaleReady ? 'Calibrated' : 'Unconfirmed calibration'}</span>
+          <span>{session.pendingCalibration ? 'Calibration pending save' : scaleReady ? 'Calibrated' : <a href={path + '/setup'}>Unconfirmed calibration</a>}</span>
           <span>{count} pending {count === 1 ? 'change' : 'changes'}</span>
         </div>
         {tool !== 'select' && tool !== 'pan' && <div className="drawing-placement">

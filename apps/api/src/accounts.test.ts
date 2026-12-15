@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { aiJobs, aiUsage, floors } from './schema.ts';
+import { eq } from 'drizzle-orm';
+import { aiJobs, aiUsage, floors, planFiles, planSets, planSheets, wprRuleVersions } from './schema.ts';
 import type { DraftingPin } from '../../../src/domain/ai-drafting.ts';
 import { openDatabase } from './db.ts';
 import type { SendLink } from './mailer.ts';
@@ -97,6 +98,35 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
 
   const usageFloor = randomUUID();
   const [adminUser, drafterUser] = await Promise.all([get('/auth/session', adminCookie), get('/auth/session', drafterCookie)]);
+  const teachingFile = randomUUID(), teachingSet = randomUUID(), teachingSheet = randomUUID();
+  const teachingChecksum = 'a'.repeat(64);
+  await database.db.insert(planFiles).values({ id: teachingFile, projectId: inside.json().id, name: 'teaching.pdf',
+    size: 16, sha256: teachingChecksum, storageKey: teachingFile, uploadedBy: adminUser.json().id });
+  await database.db.insert(planSets).values({ id: teachingSet, projectId: inside.json().id, fileId: teachingFile, pageCount: 1 });
+  await database.db.insert(planSheets).values({ id: teachingSheet, planSetId: teachingSet, page: 1,
+    widthPoints: 612, heightPoints: 792, sheetNumber: 'P-101', readFromPlan: {} });
+  const teaching = { requestId: randomUUID(), sheetId: teachingSheet, instruction: 'Verify the riser tag from the plumbing plan.',
+    rule: { title: 'Riser evidence', discipline: 'Plumbing' } };
+  assert.equal((await get('/rules', drafterCookie)).statusCode, 403);
+  assert.equal((await get('/rules/teaching-projects', drafterCookie)).statusCode, 403);
+  assert.equal((await post('/teaching', teaching, drafterCookie)).statusCode, 403);
+  assert.equal((await post('/teaching', { ...teaching, sheetId: randomUUID() }, adminCookie)).statusCode, 404);
+  assert.equal((await get('/rules/teaching-projects', adminCookie)).json().projects[0].id, inside.json().id);
+  const draft = await post('/teaching', teaching, adminCookie);
+  assert.equal(draft.statusCode, 201, draft.body);
+  const ruleId = draft.json().ruleId as string;
+  assert.deepEqual((await post('/teaching', teaching, adminCookie)).json(), { ruleId, version: 1 });
+  assert.equal((await post('/teaching', { ...teaching, instruction: 'Different content' }, adminCookie)).statusCode, 409);
+  const update = { rule: { id: ruleId, expectedVersion: 1 }, sheetId: teachingSheet, instruction: 'Verify the tag and note conflicts.' };
+  const concurrent = await Promise.all([post('/teaching', update, adminCookie), post('/teaching', update, adminCookie)]);
+  assert.deepEqual(concurrent.map(({ statusCode }) => statusCode).sort(), [201, 409]);
+  await assert.rejects(database.db.update(wprRuleVersions).set({ instruction: 'Overwrite history' }).where(eq(wprRuleVersions.id, teaching.requestId)));
+  const history = (await get('/rules', adminCookie)).json().rules[0].versions;
+  assert.deepEqual(history.map(({ version }: { version: number }) => version), [2, 1]);
+  assert.equal(history[1].instruction, teaching.instruction);
+  assert.equal(history[0].source.checksum, teachingChecksum);
+  assert.equal(history[0].source.page, 1);
+
   await database.db.insert(floors).values({ id: usageFloor, projectId: inside.json().id, name: 'Usage test' });
   const request = { floorId: usageFloor, prompt: 'Fixture test', status: 'succeeded' as const,
     pin: { model: 'test-model' } as DraftingPin, result: { fixtures: [], questions: [] } };

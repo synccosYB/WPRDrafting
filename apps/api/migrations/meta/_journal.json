@@ -78,6 +78,13 @@
       "when": 1797292800010,
       "tag": "0010_ai_batch_queue",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797292800011,
+      "tag": "0011_wpr_rule_teaching",
+      "breakpoints": true
     }
   ]
 }

@@ -10,7 +10,7 @@ import { LoadState } from './projects.tsx';
 type Plan = { id: string; name: string; pageCount: number };
 type Sheet = {
   id: string; page: number; sheetNumber: string | null; title: string | null; purpose: SheetPurpose;
-  floorRange: string | null; readFromPlan: ReadFromPlan; reviewVersion: number; reviewedAt: string | null; floorId: string | null;
+  excludedFromDrafting: boolean; floorRange: string | null; readFromPlan: ReadFromPlan; reviewVersion: number; reviewedAt: string | null; floorId: string | null;
 };
 type PlanIndex = Plan & { sheets: Sheet[] };
 type QueuedFile = PlanUploadJob & { key: string; percent: number; result?: 'done' | 'retry' | 'invalid'; message: string };
@@ -112,7 +112,8 @@ export function PlanSets({ id }: { id: string }) {
           {index.data.planSets.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {plan.pageCount} pages</option>)}
         </select>
       </label>
-      {activeId && <SheetIndex path={`${path}/${activeId}`} projectPath={projectPath} selected={page} select={(number) => select(activeId, number)} />}
+      {activeId && <SheetIndex key={activeId} path={`${path}/${activeId}`} projectPath={projectPath}
+        selected={page} select={(number) => select(activeId, number)} />}
     </> : <p>No plan sets have been uploaded.</p>}
   </>;
 }
@@ -124,37 +125,78 @@ function SheetIndex({ path, projectPath, selected, select }: {
 }) {
   const index = useLoad<PlanIndex>(`${path}/sheets`);
   const [notice, setNotice] = useState('');
+  const [pending, setPending] = useState<Record<number, boolean>>({});
+  const writeScope = useWrite();
   if (!index.data) return <LoadState {...index} />;
-  const active = index.data.sheets.find(({ page }) => page === selected) ?? index.data.sheets[0];
-  if (!active) return <p>No sheets were found.</p>;
+  const { sheets } = index.data;
+  const active = sheets.find(({ page }) => page === selected) ?? sheets[0];
+  const included = (sheet: Sheet) => pending[sheet.page] ?? !sheet.excludedFromDrafting;
+  const editable = sheets.filter((sheet) => !sheet.floorId);
+  const selectedEditable = editable.filter(included).length;
+  const selectedCount = sheets.filter(included).length;
+  const changes = editable.flatMap((sheet) => {
+    const excluded = !included(sheet);
+    return excluded === sheet.excludedFromDrafting ? [] : [{ page: sheet.page, reviewVersion: sheet.reviewVersion, excluded }];
+  });
+
+  function saveDraftingSheets() {
+    if (!changes.length) return;
+    void writeScope.run(path + '/drafting-scope', { changes }, () => {
+      setPending({});
+      setNotice('Drafting sheets saved.');
+      index.reload();
+    });
+  }
 
   return <>
     {!!notice && <p role="status">{notice}</p>}
+    {writeScope.error && <p className="error" role="alert">{writeScope.error}</p>}
     <div className="sheet-workspace">
       <nav className="panel sheet-sidebar" aria-label="Sheet index">
-        <h2>Sheets <span className="subtle">{index.data.pageCount}</span></h2>
-        <ol className="sheet-list">
-          {index.data.sheets.map((sheet) => <li key={sheet.id}>
-            <button className="sheet-row" aria-current={active.page === sheet.page ? 'page' : undefined}
+        <h2>Sheets <span className="subtle">{sheets.length}</span></h2>
+        <div className="sheet-scope-controls">
+          <label className="inline"><input type="checkbox" checked={editable.length > 0 && selectedEditable === editable.length}
+            ref={(input) => { if (input) input.indeterminate = selectedEditable > 0 && selectedEditable < editable.length; }}
+            disabled={!editable.length || writeScope.busy} onChange={(event) => {
+              const checked = event.target.checked;
+              setPending(Object.fromEntries(editable.map(({ page }) => [page, checked])));
+            }} />Select all editable sheets</label>
+          <p className="subtle">{selectedCount} of {sheets.length} for drafting</p>
+          <button type="button" className="secondary" onClick={saveDraftingSheets} disabled={!changes.length || writeScope.busy}>
+            {writeScope.busy ? 'Saving…' : 'Save drafting selection'}
+          </button>
+        </div>
+        {sheets.length ? <ol className="sheet-list">
+          {sheets.map((sheet) => <li key={sheet.id} className="sheet-select-row">
+            <input type="checkbox" aria-label={`Use page ${sheet.page}${sheet.sheetNumber ? ` (${sheet.sheetNumber})` : ''} for drafting`}
+              title={sheet.floorId ? 'This sheet is linked to a floor.' : 'Use for drafting'}
+              checked={included(sheet)} disabled={Boolean(sheet.floorId) || writeScope.busy} onChange={(event) => {
+                const checked = event.target.checked;
+                setPending((current) => ({ ...current, [sheet.page]: checked }));
+              }} />
+            <button className="sheet-row" aria-current={active?.page === sheet.page ? 'page' : undefined}
               onClick={() => { select(sheet.page); setNotice(''); }}>
               <img src={imageUrl(path, sheet.page, 200)} loading="lazy" alt="" />
-              <span><strong>{sheet.sheetNumber || `Page ${sheet.page}`}</strong><small>{sheet.title || 'Title not found'}</small><small>{purposes[sheet.purpose]}</small></span>
+              <span><strong>{sheet.sheetNumber || `Page ${sheet.page}`}</strong><small>{sheet.title || 'Title not found'}</small>
+                <small>{purposes[sheet.purpose]}</small></span>
             </button>
           </li>)}
-        </ol>
+        </ol> : <p>No sheets were found.</p>}
       </nav>
-      <SheetReview key={active.id} path={path} sheet={active}
+      {active && <SheetReview key={active.id} path={path} sheet={active} scopeBusy={writeScope.busy} includeForDrafting={included(active)}
         drawingHref={active.floorId ? `${projectPath}/floors/${encodeURIComponent(active.floorId)}/draft` : undefined}
         onSaved={(floorCreated) => {
+          if (floorCreated) setPending((current) => ({ ...current, [active.page]: true }));
           setNotice(floorCreated ? 'Sheet review saved and linked to a drafting floor.' : 'Sheet review saved.');
           index.reload();
-        }} />
+        }} />}
     </div>
   </>;
 }
 
-function SheetReview({ path, sheet, drawingHref, onSaved }: {
-  path: string; sheet: Sheet; drawingHref?: string; onSaved: (floorCreated: boolean) => void;
+function SheetReview({ path, sheet, scopeBusy, includeForDrafting, drawingHref, onSaved }: {
+  path: string; sheet: Sheet; scopeBusy: boolean; includeForDrafting: boolean;
+  drawingHref?: string; onSaved: (floorCreated: boolean) => void;
 }) {
   const [purpose, setPurpose] = useState<SheetPurpose>(sheet.purpose);
   const [createFloor, setCreateFloor] = useState(false);
@@ -163,11 +205,12 @@ function SheetReview({ path, sheet, drawingHref, onSaved }: {
   const [previewError, setPreviewError] = useState(false);
   const [retry, setRetry] = useState(0);
   const write = useWrite();
+  const mayCreateFloor = includeForDrafting && !sheet.excludedFromDrafting && !sheet.floorId;
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const shouldCreate = createFloor && purpose === 'floor_plan' && !sheet.floorId;
+    const shouldCreate = createFloor && purpose === 'floor_plan' && mayCreateFloor;
     void write.run<{ floorId: string | null }>(`${path}/sheets/${sheet.page}`, {
       reviewVersion: sheet.reviewVersion, purpose, sheetNumber: form.get('sheetNumber'), title: form.get('title'),
       floorRange: form.get('floorRange'), createFloor: shouldCreate, floorName: form.get('floorName') ?? undefined,
@@ -220,13 +263,13 @@ function SheetReview({ path, sheet, drawingHref, onSaved }: {
           }}>{sheetPurposes.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>{source('purpose')}</div>
           <div><label>Floor or level range<input name="floorRange" defaultValue={sheet.floorRange ?? ''} maxLength={80} /></label>{source('floorRange')}</div>
         </div>
-        {sheet.floorId ? <p>A drafting floor already uses this sheet.</p> : <>
+        {sheet.floorId ? <p>This sheet is linked to a floor.</p> : !mayCreateFloor ? null : <>
           <label className="inline"><input type="checkbox" checked={createFloor} disabled={purpose !== 'floor_plan'}
             onChange={(event) => setCreateFloor(event.target.checked)} />Create a drafting floor from this sheet</label>
           {createFloor && <label>Floor name<input name="floorName" required maxLength={120} defaultValue={sheet.floorRange ?? ''} /></label>}
         </>}
         {write.error && <p className="error" role="alert">{write.error}</p>}
-        <button disabled={write.busy}>{write.busy ? 'Saving…' : 'Save sheet'}</button>
+        <button disabled={write.busy || scopeBusy}>{write.busy ? 'Saving…' : 'Save sheet'}</button>
       </form>
     </section>
   </div>;

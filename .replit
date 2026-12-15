@@ -2,8 +2,12 @@ modules = ["nodejs-22"]
 run = "npm run build && npm start"
 
 [deployment]
-build = "npm ci --include=dev && npm run build"
-run = "npm run db:migrate && npm start"
+deploymentTarget = "autoscale"
+build = ["sh", "-c", "npm ci --include=dev && npm run build"]
+run = ["sh", "-c", "npm run db:migrate && exec node dist/apps/api/src/main.js"]
+
+[deployment.database]
+replitManagedMigrations = false
 
 [[ports]]
 localPort = 3000

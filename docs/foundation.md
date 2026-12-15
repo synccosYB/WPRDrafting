@@ -14,6 +14,8 @@
 
 Set Node 22, run `npm ci && npm run build`, apply `npm run db:migrate` against the deployment database, and start with `npm start`. Pass the published checkout SHA as `RELEASE_COMMIT`. The server binds to `0.0.0.0` and uses `PORT` (default 3000).
 
+The Replit deployment uses the repository's numbered SQL migrations on startup. The migration lock serializes startup across instances. Replit-managed schema migrations are disabled so production applies the same SQL, including triggers, as local and CI databases.
+
 Move to a Reserved VM before enabling the in-process AI worker, which needs to run while the web app is idle.
 
 Set the platform-provided `DATABASE_URL`. Reserve `SESSION_SECRET` for sign-in and `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL` and storage credentials for their corresponding integrations. Foundation readiness checks the migrated database and reports storage and worker as pending. Enable checks when those services have app integrations.

@@ -3,7 +3,7 @@ import { dirname, join, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { AnnotationMode, getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { PDFPageProxy, TextItem } from 'pdfjs-dist/types/src/display/api.js';
-import type { FloorField, FloorSuggestions } from '../../../src/domain/floor-setup.ts';
+import type { FloorField, FloorSuggestion, FloorSuggestions } from '../../../src/domain/floor-setup.ts';
 import { maxPlanPages } from '../../../src/domain/plan-sheets.ts';
 import type { ReadFromPlan, SheetEvidence, SheetPurpose } from '../../../src/domain/plan-sheets.ts';
 
@@ -81,23 +81,79 @@ function readField(lines: Line[], pattern: RegExp, page: number, view: ReturnTyp
   if (new Set(matches.map(({ value }) => value.toUpperCase())).size !== 1) return undefined;
   const match = matches[0];
   if (!match) return undefined;
-  const { left, right, top, bottom, text } = match.line;
+  return evidenceFor(match.line, match.value, page, view);
+}
+
+function evidenceFor(line: Line, value: string, page: number, view: ReturnType<PDFPageProxy['getViewport']>): FloorSuggestion {
+  const { left, right, top, bottom, text } = line;
   const clamp = (value: number) => Math.min(1, Math.max(0, value));
   const x = clamp(left / view.width);
   const y = clamp(top / view.height);
   const box: SheetEvidence['box'] = [x, y, clamp(right / view.width) - x, clamp(bottom / view.height) - y];
-  return { value: match.value, evidence: { page, text, box } };
+  return { value, evidence: { page, text, box } };
 }
+
+const sheetCode = /^[A-Z]{1,5}-\d{2,6}(?:\.\d{1,3})?$/i;
+const floorLevel = "(?:\\d{1,2}(?:ST|ND|RD|TH)|FIRST|SECOND|THIRD|FOURTH|FIFTH|SIXTH|SEVENTH|EIGHTH|NINTH|TENTH|GROUND|TYPICAL|CELLAR|BASEMENT|ROOF|BH|PENTHOUSE|BULKHEAD)";
+const floorRangeInTitle = new RegExp(`\\b(${floorLevel}(?:\\s*(?:&|AND|TO|THRU|THROUGH|-)\\s*${floorLevel})*\\s+(?:FLOORS?|LEVELS?)|LEVEL\\s+\\d{1,2}|CELLAR|BASEMENT)\\b`, 'i');
 
 function purposeFromTitle(text?: string): SheetPurpose {
   if (!text) return 'unknown';
-  if (/\breflected ceiling\b|\bRCP\b/i.test(text)) return 'reflected_ceiling';
-  if (/\bfloor plans?\b/i.test(text)) return 'floor_plan';
-  if (/\bsections?\b/i.test(text)) return 'section';
+  if (/\b(?:reflected ceiling|RCP)\b/i.test(text)) return 'reflected_ceiling';
+  if (/\b(?:sections?|elevations?)\b/i.test(text)) return 'section';
   if (/\bdetails?\b/i.test(text)) return 'detail';
   if (/\bschedules?\b/i.test(text)) return 'schedule';
-  if (/\bcover sheet\b/i.test(text)) return 'cover';
+  if (/\b(?:cover(?: sheet)?|title sheet)\b/i.test(text)) return 'cover';
+  if (/\b(?:foundation|framing|zoning|site|demolition|life safety|egress|riser)\b/i.test(text)) return 'other';
+  if (/\bfloor plans?\b/i.test(text) ||
+      (floorRangeInTitle.test(text) && /\b(?:domestic water|sanitary|storm|plumbing|HVAC|mechanical|sprinkler|electrical)\b.*\bplans?\b/i.test(text))) return 'floor_plan';
+  if (/\b(?:general notes|legend|symbols|drawing index|sheet index|diagrams?)\b/i.test(text)) return 'other';
   return 'unknown';
+}
+
+function readTitleBlock(lines: Line[], page: number, view: ReturnType<PDFPageProxy['getViewport']>) {
+  const right = lines.filter((line) => line.left >= view.width * 0.89 && line.right <= view.width + 1)
+    .sort((a, b) => a.bottom - b.bottom);
+  const numbers = right.flatMap((line) => {
+    if (line.bottom < view.height * 0.83) return [];
+    const words = [...new Set(line.text.toUpperCase().split(/\s+/))];
+    const [value] = words;
+    return words.length === 1 && value && sheetCode.test(value) ? [evidenceFor(line, value, page, view)] : [];
+  });
+  const number = new Set(numbers.map(({ value }) => value)).size === 1 ? numbers[0] : undefined;
+  const labels = right.filter((line) => /^(?:drawing\s+|sheet\s+)?title\s*:?$/i.test(line.text));
+  const labelled = labels.flatMap((label) => right.filter((line) => line.top >= label.bottom - 2 &&
+    line.bottom > label.bottom && line.bottom - label.bottom <= view.height * 0.033 &&
+    /^[A-Z0-9][^:]{2,158}$/i.test(line.text) && !sheetCode.test(line.text)).slice(0, 1));
+  const titleLines = labelled;
+  if (!labels.length && number) {
+    const candidates = right.filter((line) => line.top > view.height * 0.45 && line.bottom < view.height * 0.83);
+    for (const [i, line] of candidates.entries()) {
+      const levelPrefix = /^(?:\d{1,2}(?:ST|ND|RD|TH)|FIRST|SECOND|THIRD|CELLAR|GROUND|BASEMENT|ROOF|TYPICAL|LEVEL)\b/i.test(line.text) &&
+        !/\b(?:plans?|sections?|details?|schedules?|elevations?)\b/i.test(line.text);
+      const group = [line];
+      if (levelPrefix) {
+        for (const next of candidates.slice(i + 1, i + 4)) {
+          const previous = group.at(-1)!;
+          if (next.top - previous.bottom > view.height * 0.012 || Math.abs(next.left - previous.left) > view.width * 0.045 ||
+              /[:#]/.test(next.text)) break;
+          group.push(next);
+          if (purposeFromTitle(group.map(({ text }) => text).join(' ')) !== 'unknown') break;
+        }
+      } else if (/^(?:fire sprinkler|sanitary(?: & storm)?|domestic water|HVAC)$/i.test(line.text)) {
+        const next = candidates[i + 1];
+        if (next && next.top - line.bottom <= view.height * 0.012 && /^plans?$/i.test(next.text)) group.push(next);
+      }
+      const text = group.map((part) => part.text).join(' ');
+      if (text.length > 160 || purposeFromTitle(text) === 'unknown') continue;
+      if (levelPrefix && group.length === 1) continue;
+      if (titleLines.some((candidate) => candidate.text.endsWith(` ${text}`) || candidate.text === text)) continue;
+      titleLines.push({ text, left: Math.min(...group.map((part) => part.left)), right: Math.max(...group.map((part) => part.right)),
+        top: line.top, bottom: group.at(-1)!.bottom });
+    }
+  }
+  const titleLine = new Set(titleLines.map(({ text }) => text.toUpperCase())).size === 1 ? titleLines[0] : undefined;
+  return { number, title: titleLine && evidenceFor(titleLine, titleLine.text, page, view) };
 }
 
 async function indexSheet(page: PDFPageProxy) {
@@ -115,10 +171,25 @@ async function indexSheet(page: PDFPageProxy) {
     values[field] = match.value;
     readFromPlan[field] = match.evidence;
   }
+  const block = readTitleBlock(lines, page.pageNumber, view);
+  for (const [field, match] of [['sheetNumber', block.number], ['title', block.title]] as const) {
+    if (!values[field] && match && !lines.some((line) => fields[field].test(line.text))) {
+      values[field] = match.value;
+      readFromPlan[field] = match.evidence;
+    }
+  }
+  const floorRange = values.title?.match(floorRangeInTitle)?.[1];
+  if (!values.floorRange && floorRange && readFromPlan.title && purposeFromTitle(values.title) === 'floor_plan') {
+    values.floorRange = floorRange;
+    readFromPlan.floorRange = readFromPlan.title;
+  }
   const setupEvidence: FloorSuggestions = {};
   for (const field of Object.keys(setupFields) as FloorField[]) {
     const match = readField(lines, setupFields[field], page.pageNumber, view);
     if (match) setupEvidence[field] = match;
+  }
+  if (!setupEvidence.sheetNumber && values.sheetNumber && readFromPlan.sheetNumber) {
+    setupEvidence.sheetNumber = { value: values.sheetNumber, evidence: readFromPlan.sheetNumber };
   }
   const purpose = purposeFromTitle(values.title);
   if (purpose !== 'unknown' && readFromPlan.title) readFromPlan.purpose = readFromPlan.title;

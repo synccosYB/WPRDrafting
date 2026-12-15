@@ -2,7 +2,7 @@
 
 Open a project and select **Plan Sets**. Upload one or more PDFs up to 100 MB and 200 pages per PDF. The app saves the upload in 4 MiB parts. If a transfer or indexing request fails, **Try again** continues using the parts already accepted. After reloading, choosing the same file restores upload progress in the same browser. The database keeps one plan file and sheet index for identical PDF bytes within each project.
 
-The sheet index records page dimensions, page number, and title-block text evidence. Explicit sheet number, title, and floor labels prefill the review. Pages without extractable or unambiguous title-block labels leave those fields blank; this milestone does not OCR scanned pages. Review and save each sheet. To create a linked drafting floor, set the purpose to **Floor plan** and enter its name. Floor calibration is the following milestone.
+The sheet index records page dimensions, page number, and title-block text evidence. Explicit sheet number, title, and floor labels prefill the review. The index also reads separate title labels, standalone sheet numbers, and supported multiline titles in the right title block. The floor range from a title describes its stated scope, which can differ from the views drawn on that page. Pages without extractable or unambiguous title-block labels leave those fields blank; this milestone does not OCR scanned pages. Review and save each sheet. To create a linked drafting floor, set the purpose to **Floor plan** and enter its name. Floor calibration is the following milestone.
 
 ## Replit setup
 

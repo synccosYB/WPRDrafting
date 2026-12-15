@@ -1,4 +1,5 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
+import { maxDrawingObjects, sameCalibration } from '../../../src/domain/drawing.ts';
 import { buildRevision, RevisionConflict } from '../../../src/domain/revisions.ts';
 import type { Edit } from '../../../src/domain/revisions.ts';
 import type { Database } from './db.ts';
@@ -8,6 +9,7 @@ type SaveRequest = Readonly<{
   requestId: string;
   baseRevision: number;
   mappingVersion: number;
+  setupCalibrationId?: number | null;
   edits: readonly Edit[];
 }>;
 
@@ -18,7 +20,7 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
   return db.transaction(async (tx) => {
     const payload = JSON.stringify({
       action: 'saveRevision', floorId: floorKey, baseRevision: request.baseRevision,
-      mappingVersion: request.mappingVersion, edits: request.edits,
+      mappingVersion: request.mappingVersion, setupCalibrationId: request.setupCalibrationId, edits: request.edits,
     });
     const [fingerprint] = (await tx.execute<{ hash: string }>(sql`
       select encode(sha256(convert_to((${payload}::jsonb)::text, 'UTF8')), 'hex') as hash
@@ -41,12 +43,16 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
     if (!floor) throw new RangeError('Floor was not found');
     const [previous] = await tx.select().from(floorRevisions)
       .where(eq(floorRevisions.floorId, floorKey)).orderBy(desc(floorRevisions.number)).limit(1);
-    const [verified] = await tx.select({ transform: floorCalibrations.transform }).from(floorCalibrations)
+    const [verified] = await tx.select({ id: floorCalibrations.id, transform: floorCalibrations.transform }).from(floorCalibrations)
       .where(and(eq(floorCalibrations.floorId, floorKey), eq(floorCalibrations.mappingVersion, floor.mappingVersion)))
       .orderBy(desc(floorCalibrations.id)).limit(1);
+    if (request.setupCalibrationId !== undefined && request.mappingVersion === floor.mappingVersion &&
+        request.setupCalibrationId !== (verified?.id ?? null)) {
+      throw new RevisionConflict('The floor calibration changed. Reload the drawing before saving your edits.');
+    }
     const edits = [...request.edits];
     if (verified && !edits.some(({ type }) => type === 'calibration') &&
-        (previous?.mappingVersion !== floor.mappingVersion || JSON.stringify(previous.transform) !== JSON.stringify(verified.transform))) {
+        (previous?.mappingVersion !== floor.mappingVersion || !sameCalibration(previous.transform, verified.transform))) {
       edits.push({ type: 'calibration', value: verified.transform });
     }
     const revision = buildRevision(previous ?? null, {
@@ -55,6 +61,9 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
       sourceVersion: floor.sourceVersion,
       sourceChecksum: floor.sourceChecksum,
     }, { ...request, edits });
+    if (revision.objects.length > maxDrawingObjects && revision.objects.length > (previous?.objects.length ?? 0)) {
+      throw new RangeError(`A drawing can contain at most ${maxDrawingObjects.toLocaleString('en-US')} objects.`);
+    }
     const [saved] = await tx.insert(floorRevisions).values({ ...revision, floorId: floorKey, savedBy: actor })
       .returning({ revisionId: floorRevisions.id, number: floorRevisions.number });
     if (!saved) throw new Error('Revision insert did not return a result');

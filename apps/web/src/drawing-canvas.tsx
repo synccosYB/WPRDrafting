@@ -1,0 +1,263 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent } from 'react';
+import { sheetToWorldRaw, worldToSheet } from '../../../src/domain/calibration.ts';
+import type { Point } from '../../../src/domain/calibration.ts';
+import { isLine } from '../../../src/domain/drawing.ts';
+import type { DraftSession } from '../../../src/domain/drawing.ts';
+import { snapToPlanLine } from '../../../src/domain/plan-lines.ts';
+import type { PlanLine } from '../../../src/domain/plan-lines.ts';
+import type { DrawingObject, Underlay } from '../../../src/domain/revisions.ts';
+import { editablePoint, fitView, hitObject, ink, markColor, objectEndpoint, toScreen, toWorld, translateObject, zoomAt } from './drawing-geometry.ts';
+import type { Mark, Size, Tool, View } from './drawing-geometry.ts';
+
+type ShapeMark = { object: DrawingObject; kind: Mark };
+type CanvasProps = {
+  session: DraftSession; objects: readonly DrawingObject[]; marks: readonly ShapeMark[]; underlay: Underlay;
+  lines: readonly PlanLine[]; snap: boolean; frozen: boolean;
+  tool: Tool; selected: string; anchor: Point | null; cursor: Point | null;
+  setCursor: (point: Point | null) => void; select: (id: string) => void;
+  place: (point: Point) => void; move: (object: DrawingObject) => void;
+};
+type Drag = {
+  pointer: number; start: Point; camera: View; moved: boolean;
+  type: 'pan' | 'object'; object?: DrawingObject; pointIndex?: number;
+};
+
+function shape(ctx: CanvasRenderingContext2D, object: DrawingObject, view: View, style?: { color: string; width: number }) {
+  const points = object.points.map((point) => toScreen(point, view));
+  const start = points[0];
+  if (!start) return;
+  const label = object.label || (object.kind === 'note' ? 'Note' : '');
+  ctx.strokeStyle = ctx.fillStyle = style?.color ?? (object.kind === 'note' ? '#16263a' : ink[object.discipline]);
+  ctx.lineWidth = style?.width ?? (object.kind === 'duct' ? 5 : 2.5);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  if (isLine(object.kind)) {
+    ctx.moveTo(start.x, start.y);
+    for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
+  } else if (object.kind === 'head') {
+    ctx.arc(start.x, start.y, 5, 0, Math.PI * 2);
+    ctx.moveTo(start.x - 8, start.y);
+    ctx.lineTo(start.x + 8, start.y);
+    ctx.moveTo(start.x, start.y - 8);
+    ctx.lineTo(start.x, start.y + 8);
+  } else if (object.kind === 'fixture') {
+    ctx.rect(start.x - 6, start.y - 6, 12, 12);
+  } else {
+    ctx.moveTo(start.x - 4, start.y);
+    ctx.lineTo(start.x + 4, start.y);
+  }
+  ctx.stroke();
+  if (label && !style) {
+    ctx.font = '12px Inter Variable, system-ui, sans-serif';
+    ctx.fillText(label, start.x + 9, start.y - 8);
+  }
+}
+
+function render(canvas: HTMLCanvasElement, size: Size, view: View, props: CanvasProps, image: HTMLImageElement | null, draft: DrawingObject | null) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx || !size.width || !size.height) return;
+  ctx.setTransform(canvas.width / size.width, 0, 0, canvas.height / size.height, 0, 0);
+  ctx.clearRect(0, 0, size.width, size.height);
+  const { source, calibration } = props.session;
+  if (source && calibration && props.underlay.visible && image) {
+    const { origin, rotation, handedness, scale } = calibration;
+    const cos = Math.cos(rotation) * scale;
+    const sin = Math.sin(rotation) * scale;
+    const offset = toScreen(origin, view);
+    ctx.save();
+    ctx.globalAlpha = props.underlay.opacity;
+    ctx.filter = 'grayscale(1)';
+    ctx.translate(offset.x, offset.y);
+    ctx.scale(view.scale, -view.scale);
+    ctx.transform(cos, sin, -sin * handedness, cos * handedness, 0, 0);
+    ctx.drawImage(image, 0, 0, source.widthPoints, source.heightPoints);
+    ctx.restore();
+  }
+  for (const { object, kind } of props.marks) {
+    if (object.id === draft?.id) continue;
+    ctx.setLineDash(kind === 'removed' ? [5, 4] : []);
+    ctx.globalAlpha = kind === 'removed' ? 0.85 : 0.65;
+    shape(ctx, object, view, { color: markColor[kind], width: kind === 'removed' ? 2 : 8 });
+  }
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+  for (const object of props.objects) {
+    const visible = draft?.id === object.id ? draft : object;
+    if (object.id === props.selected) shape(ctx, visible, view, { color: '#77b9e1', width: 7 });
+    shape(ctx, visible, view);
+    if (object.id === props.selected) {
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#17628b';
+      ctx.lineWidth = 1.5;
+      for (const point of visible.points) {
+        const screen = toScreen(point, view);
+        ctx.fillRect(screen.x - 3, screen.y - 3, 6, 6);
+        ctx.strokeRect(screen.x - 3, screen.y - 3, 6, 6);
+      }
+    }
+  }
+  if (props.anchor && props.cursor) {
+    const a = toScreen(props.anchor, view);
+    const b = toScreen(props.cursor, view);
+    ctx.strokeStyle = ctx.fillStyle = '#17628b';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = '12px Inter Variable, system-ui, sans-serif';
+    ctx.fillText(`${Math.hypot(props.cursor.x - props.anchor.x, props.cursor.y - props.anchor.y).toFixed(2)} mm`, b.x + 10, b.y - 10);
+  }
+}
+
+export function DrawingCanvas(props: CanvasProps) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const activeDrag = useRef<Drag | null>(null);
+  const [size, setSize] = useState<Size>({ width: 0, height: 0 });
+  const [camera, setCamera] = useState<View>();
+  const [dragPreview, setDragPreview] = useState<DrawingObject | null>(null);
+  const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const [imageError, setImageError] = useState(false);
+  const sourceUrl = props.session.source?.imageUrl;
+  const view = useMemo(() => camera ?? fitView(size, props.objects, props.session.source, props.session.calibration),
+    [camera, size, props.objects, props.session.source, props.session.calibration]);
+  const wheelView = useRef(view);
+  wheelView.current = view;
+
+  useEffect(() => {
+    const target = canvas.current;
+    if (!target) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+    });
+    observer.observe(target);
+    function zoom(event: WheelEvent) {
+      if (!target) return;
+      event.preventDefault();
+      const box = target.getBoundingClientRect();
+      const factor = Math.exp(-Math.max(-120, Math.min(120, event.deltaY)) * 0.007);
+      setCamera(zoomAt(wheelView.current, { x: event.clientX - box.left, y: event.clientY - box.top }, factor));
+    }
+    target.addEventListener('wheel', zoom, { passive: false });
+    return () => {
+      observer.disconnect();
+      target.removeEventListener('wheel', zoom);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!sourceUrl) return;
+    const picture = new Image();
+    picture.onload = () => { setImage(picture); setImageError(false); };
+    picture.onerror = () => { setImage(null); setImageError(true); };
+    picture.src = sourceUrl;
+    return () => { picture.onload = picture.onerror = null; };
+  }, [sourceUrl]);
+
+  useEffect(() => {
+    if (canvas.current) render(canvas.current, size, view, props, image, dragPreview);
+  });
+
+  function position(event: PointerEvent<HTMLCanvasElement>) {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+  }
+
+  function pick(point: Point, camera: View, exclude?: string) {
+    const world = toWorld(point, camera);
+    if (!props.snap) return editablePoint(world);
+    const radius = 9 / camera.scale;
+    const endpoint = objectEndpoint(world, exclude ? props.objects.filter(({ id }) => id !== exclude) : props.objects, radius);
+    if (endpoint) return endpoint;
+    const transform = props.session.calibration;
+    if (!transform || !props.underlay.visible || !props.lines.length) return editablePoint(world);
+    const source = props.session.source;
+    const raw = worldToSheet(world, transform);
+    const snapped = snapToPlanLine(raw, props.lines, radius / transform.scale);
+    return snapped !== raw && source && snapped.x >= 0 && snapped.y >= 0 &&
+      snapped.x <= source.widthPoints && snapped.y <= source.heightPoints ? editablePoint(sheetToWorldRaw(snapped, transform)) : editablePoint(world);
+  }
+
+  function start(event: PointerEvent<HTMLCanvasElement>) {
+    if ((event.button !== 0 && event.button !== 1) || activeDrag.current || props.frozen) return;
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
+    const point = position(event);
+    setCamera(view);
+    const selecting = event.button !== 1 && props.tool === 'select';
+    const world = toWorld(point, view);
+    const selected = selecting ? props.objects.find(({ id }) => id === props.selected) : undefined;
+    const index = selected?.points.findIndex((vertex) => Math.hypot(world.x - vertex.x, world.y - vertex.y) <= 7 / view.scale) ?? -1;
+    const hit = selecting ? (index >= 0 ? selected : hitObject(world, props.objects, 10 / view.scale)) : undefined;
+    if (hit) props.select(hit.id);
+    activeDrag.current = {
+      pointer: event.pointerId, start: point, camera: view, moved: false,
+      type: hit ? 'object' : 'pan', object: hit, pointIndex: index >= 0 ? index : undefined,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function moveObject(drag: Drag, point: Point) {
+    if (!drag.object) return null;
+    if (drag.pointIndex !== undefined) {
+      const next = pick(point, drag.camera, drag.object.id);
+      return { ...drag.object, points: drag.object.points.map((p, i) => i === drag.pointIndex ? next : p) };
+    }
+    return translateObject(drag.object, {
+      x: (point.x - drag.start.x) / drag.camera.scale, y: (drag.start.y - point.y) / drag.camera.scale,
+    });
+  }
+
+  function move(event: PointerEvent<HTMLCanvasElement>) {
+    const point = position(event);
+    const drag = activeDrag.current;
+    if (!drag || drag.pointer !== event.pointerId) {
+      props.setCursor(props.tool === 'select' || props.tool === 'pan' ? editablePoint(toWorld(point, view)) : pick(point, view));
+      return;
+    }
+    const dx = point.x - drag.start.x;
+    const dy = point.y - drag.start.y;
+    if (Math.hypot(dx, dy) > 4) drag.moved = true;
+    if (!drag.moved) return;
+    if (drag.type === 'pan') setCamera({ ...drag.camera, x: drag.camera.x + dx, y: drag.camera.y + dy });
+    else setDragPreview(moveObject(drag, point));
+  }
+
+  function finish(event: PointerEvent<HTMLCanvasElement>, cancelled = false) {
+    const drag = activeDrag.current;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    activeDrag.current = null;
+    setDragPreview(null);
+    if (cancelled || props.frozen) return;
+    const point = position(event);
+    if (drag.moved) {
+      const moved = moveObject(drag, point);
+      if (moved) props.move(moved);
+    } else if (props.tool === 'select' && !drag.object) {
+      props.select('');
+    } else if (event.button === 0 && props.tool !== 'pan' && props.tool !== 'select') {
+      props.place(pick(point, drag.camera));
+    }
+  }
+
+  return <div className="drawing-stage">
+    <canvas ref={canvas} tabIndex={0} role="img" aria-label="Drawing canvas" width={Math.round(size.width * Math.min(2, window.devicePixelRatio))}
+      height={Math.round(size.height * Math.min(2, window.devicePixelRatio))}
+      data-tool={props.tool} onPointerDown={start} onPointerMove={move} onPointerUp={(event) => finish(event)}
+      onPointerCancel={(event) => finish(event, true)} onLostPointerCapture={(event) => finish(event, true)}
+      onPointerLeave={() => props.setCursor(null)} />
+    <div className="drawing-zoom" role="group" aria-label="Canvas zoom">
+      <button className="secondary" type="button" aria-label="Zoom out"
+        onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 0.8))}>−</button>
+      <button className="secondary" type="button" aria-label="Zoom in"
+        onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 1.25))}>+</button>
+      <button className="secondary" type="button" onClick={() => setCamera(fitView(size, props.objects, props.session.source, props.session.calibration))}>Fit drawing</button>
+    </div>
+    {imageError && props.underlay.visible && <p className="drawing-underlay-error" role="status">The plan preview could not load. Drawing geometry is still available.</p>}
+  </div>;
+}

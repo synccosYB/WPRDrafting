@@ -170,8 +170,8 @@ label.inline { min-height: 32px; }
   font-size: 12px;
   text-align: center;
 }
-.footer-brand { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 8px; border-radius: 4px; background: var(--navy); }
-.footer-brand img { display: block; width: 95px; height: auto; }
+.footer-brand { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 0; }
+.footer-brand img { display: block; width: 95px; height: auto; filter: brightness(.36) saturate(1.15); }
 .mobile-menu-button, .mobile-navigation { display: none; }
 
 .auth-page { min-height: 100dvh; display: grid; grid-template-rows: 1fr auto; }
@@ -345,4 +345,89 @@ a.primary-link:hover { background: var(--navy-selected); }
 @media (max-width: 760px) {
   .sheet-workspace, .sheet-fields { grid-template-columns: minmax(0, 1fr); }
   .sheet-list { max-height: 208px; }
+}
+
+.setup-steps { margin-bottom: 16px; }
+.setup-panel { padding: 16px; min-width: 0; }
+.setup-panel > h2 { margin-bottom: 12px; }
+.setup-detail { border: 1px solid var(--line); padding: 10px; border-radius: var(--control-radius); display: grid; gap: 8px; }
+.setup-evidence { margin: 0; }
+.setup-evidence figcaption { margin-top: 6px; overflow-wrap: anywhere; }
+.setup-coordinates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.setup-point-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+.calibration-heading { justify-content: space-between; margin-bottom: 10px; }
+.calibration-preview { max-height: 65vh; }
+.calibration-preview img { cursor: crosshair; }
+.calibration-marker {
+  position: absolute; transform: translate(-50%, -50%); pointer-events: none; border-radius: 50%;
+  border: 2px solid white; color: white; background: var(--navy); width: 25px; height: 25px;
+  display: grid; place-items: center; font-size: 12px; font-weight: 700;
+}
+.setup-panel [aria-pressed="true"] { outline: 2px solid var(--blue); outline-offset: -2px; }
+.calibration-readout { color: var(--muted); font-variant-numeric: tabular-nums; }
+.floor-table-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; }
+.floor-create { padding: 0 16px 12px; align-items: end; }
+.setup-evidence-crop { position: relative; max-width: 520px; overflow: hidden; background: var(--subtle); border: 1px solid var(--line); }
+.setup-evidence-crop img { position: absolute; display: block; max-width: none; }
+
+.workspace main:has(.drawing-page) { max-width: none; }
+.drawing-heading { margin-bottom: 12px; }
+.drawing-toolbar {
+  display: flex; gap: 10px; align-items: center; justify-content: space-between;
+  border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--surface); padding: 8px;
+}
+.drawing-tools { display: flex; gap: 6px; overflow-x: auto; padding: 2px; }
+.drawing-toolbar button, .drawing-zoom button { white-space: nowrap; flex: none; }
+.drawing-tools button[aria-pressed="true"], .drawing-inspector-tabs [aria-pressed="true"] {
+  color: var(--blue); border-color: var(--blue); background: var(--subtle);
+}
+.drawing-layout { display: grid; grid-template-columns: minmax(0, 1fr) min(var(--drawing-inspector-width), 45%); gap: 12px; margin-top: 12px; }
+.drawing-workarea, .drawing-side, .drawing-inspector { min-width: 0; }
+.drawing-inspector-width { margin: 8px 0; }
+.drawing-inspector-width input, .drawing-inspector input[type="range"] { min-height: 24px; padding: 0; accent-color: var(--blue); }
+.drawing-stage {
+  position: relative; height: max(370px, calc(100dvh - 240px)); overflow: hidden; background: #ebf0f4;
+  border: 1px solid var(--line); border-radius: var(--control-radius);
+}
+.drawing-stage canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.drawing-stage canvas[data-tool="pan"] { cursor: grab; }
+.drawing-stage canvas[data-tool="select"] { cursor: default; }
+.drawing-stage canvas:focus-visible { outline-offset: -3px; }
+.drawing-zoom { position: absolute; bottom: 10px; right: 10px; display: flex; gap: 5px; max-width: calc(100% - 20px); }
+.drawing-zoom button { min-width: 34px; min-height: 34px; padding: 5px 8px; }
+.drawing-inspector {
+  align-self: start; overflow: hidden; border: 1px solid var(--line); background: var(--surface); border-radius: var(--control-radius);
+}
+.drawing-inspector-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line); }
+.drawing-inspector-tabs .inspector-toggle { margin-left: auto; }
+.drawing-inspector-body { padding: 12px; max-height: max(300px, calc(100dvh - 300px)); overflow-y: auto; }
+.drawing-inspector fieldset { min-width: 0; }
+.drawing-inspector legend { font-weight: 650; margin-bottom: 5px; }
+.drawing-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.drawing-fields button { justify-self: start; }
+.discipline-color { width: 9px; height: 9px; border-radius: 50%; }
+.drawing-status {
+  display: flex; gap: 3px 12px; flex-wrap: wrap; justify-content: space-between;
+  padding: 6px 2px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.drawing-placement {
+  display: flex; align-items: end; flex-wrap: wrap; gap: 10px; padding: 8px 0;
+}
+.drawing-placement details[open] { flex: 1 1 100%; }
+.drawing-placement summary, .drawing-inspector summary { cursor: pointer; }
+.drawing-warning, .drawing-feedback { padding: 8px 0; overflow-wrap: anywhere; }
+.drawing-underlay-error {
+  position: absolute; top: 8px; left: 8px; right: 8px; padding: 6px; background: var(--surface);
+}
+.drawing-coordinates { padding-left: 20px; font-variant-numeric: tabular-nums; }
+@media (max-width: 950px) {
+  .drawing-layout { grid-template-columns: minmax(0, 1fr); }
+  .drawing-inspector-body { max-height: 42dvh; }
+  .drawing-inspector-width { display: none; }
+}
+@media (max-width: 760px) {
+  .drawing-stage { height: max(310px, 51dvh); }
+  .drawing-toolbar { gap: 5px; padding: 5px; }
+  .drawing-save { padding-inline: 9px; }
+  .drawing-tools { scrollbar-width: thin; }
 }

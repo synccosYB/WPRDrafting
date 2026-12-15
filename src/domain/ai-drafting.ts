@@ -10,8 +10,25 @@ export type FixtureSuggestion = {
   uncertainty: string | null;
   box: { x: number; y: number; width: number; height: number };
   point: Point;
+  referenceEvidence?: { reference: string; evidence: string }[];
 };
-export type Detection = { fixtures: FixtureSuggestion[]; questions: string[] };
+export type DraftingReference = {
+  id: string;
+  setId: string;
+  page: number;
+  label: string;
+  storageKey: string;
+  checksum: string;
+};
+export type ReferenceScope = { total: number; fingerprint: string; sheets: DraftingReference[] };
+export type Detection = {
+  fixtures: FixtureSuggestion[];
+  questions: string[];
+  references?: {
+    selected: number;
+    sheets: { reference: string; label: string; href: string; sent: boolean }[];
+  };
+};
 export type DraftingPin = {
   baseRevision: number;
   mappingVersion: number;
@@ -24,6 +41,7 @@ export type DraftingPin = {
   calibration: Calibration;
   model: string;
   release: string;
+  referenceScope?: ReferenceScope;
 };
 export type FixtureReview = {
   fixtures: { index: number; type: FixtureType | null }[];

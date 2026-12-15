@@ -16,7 +16,6 @@ export function AiUsage({ admin = false }: { admin?: boolean }) {
     </nav>}
     {!data ? <LoadState {...usage} /> : <>
       <section className="panel" aria-label="Usage totals">
-        <p>Completed analyses are charged at model usage cost plus 30%.</p>
         <dl className="usage-totals">
           <div><dt>Analyses</dt><dd>{numbers.format(data.totals.analyses)}</dd></div>
           <div><dt>Recorded input tokens</dt><dd>{numbers.format(data.totals.inputTokens)}</dd></div>

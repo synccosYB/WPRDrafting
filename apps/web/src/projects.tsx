@@ -121,7 +121,11 @@ export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
   const { project, members, floors } = state.data;
   return <>
     <header className="page-title"><div><h1>{project.name}</h1><p className="page-subtitle">{project.code}</p></div>
-      {actor.role === 'admin' && <button onClick={() => setEdit(true)}>Edit project</button>}</header>
+      <div className="actions">
+        {actor.role === 'admin' && <button className="secondary" onClick={() => setEdit(true)}>Edit project</button>}
+        <a className="primary-link" href={`/projects/${id}/plans`}>Plan Sets</a>
+      </div>
+    </header>
     {edit && <ProjectForm initial={state.data} close={() => setEdit(false)} />}
     <section className="panel project-summary">
       <div><h2>Address</h2><p>{project.address || 'Not provided'}</p></div>

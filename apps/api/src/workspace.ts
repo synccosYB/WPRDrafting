@@ -2,6 +2,7 @@ import { and, asc, desc, eq, exists, ilike, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { createPasswordLink, email, name, publicUserFields, readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
+import type { Database } from './db.ts';
 import type { AccountOptions } from './accounts.ts';
 import { digest } from './password.ts';
 import { floors, permissionChanges, projectChangeReceipts, projectMembers, projects, sessions, userPermissions, users } from './schema.ts';
@@ -15,6 +16,12 @@ const projectInput = requestSchema.extend({
 const idParam = z.object({ id: uuid });
 const search = z.object({ q: z.string().trim().max(120).default(''), page: z.coerce.number().int().min(1).max(10000).default(1) });
 
+export function projectVisibility(db: Database, actor: Awaited<ReturnType<typeof requireUser>>) {
+  if (actor.role === 'admin') return undefined;
+  return exists(db.select({ id: projectMembers.id }).from(projectMembers)
+    .where(and(eq(projectMembers.projectId, projects.id), eq(projectMembers.userId, actor.id))));
+}
+
 export function registerWorkspace(app: FastifyInstance, { db, secret, sendLink }: AccountOptions) {
   async function setMembers(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], id: string, members: string[]) {
     if (members.length) {
@@ -26,17 +33,12 @@ export function registerWorkspace(app: FastifyInstance, { db, secret, sendLink }
     if (members.length) await tx.insert(projectMembers).values(members.map((userId) => ({ userId, projectId: id })));
   }
 
-  function access(actor: Awaited<ReturnType<typeof requireUser>>) {
-    if (actor.role === 'admin') return undefined;
-    return exists(db.select({ id: projectMembers.id }).from(projectMembers)
-      .where(and(eq(projectMembers.projectId, projects.id), eq(projectMembers.userId, actor.id))));
-  }
 
   app.get('/api/projects', async (request) => {
     const actor = await requireUser(db, request);
     const { q, page } = readInput(search, request.query);
     const pattern = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
-    const condition = and(access(actor), q ? or(ilike(projects.code, pattern), ilike(projects.name, pattern), ilike(projects.address, pattern)) : undefined);
+    const condition = and(projectVisibility(db, actor), q ? or(ilike(projects.code, pattern), ilike(projects.name, pattern), ilike(projects.address, pattern)) : undefined);
     const rows = await db.select({
       id: projects.id, name: projects.name, code: projects.code, address: projects.address,
       floorCount: sql<number>`(select count(*)::int from floors f where f.project_id = projects.id)`,
@@ -48,7 +50,7 @@ export function registerWorkspace(app: FastifyInstance, { db, secret, sendLink }
   app.get('/api/projects/:id', async (request) => {
     const actor = await requireUser(db, request);
     const { id } = readInput(idParam, request.params);
-    const [project] = await db.select().from(projects).where(and(eq(projects.id, id), access(actor)));
+    const [project] = await db.select().from(projects).where(and(eq(projects.id, id), projectVisibility(db, actor)));
     if (!project) throw new RequestError(404, 'Project was not found.');
     const [members, projectFloors] = await Promise.all([
       db.select({ id: users.id, name: users.name }).from(projectMembers)

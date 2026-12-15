@@ -2,6 +2,7 @@ import { userPermissions } from './schema.ts';
 import { openDatabase } from './db.ts';
 import { builtWebRoot, createServer } from './server.ts';
 import { resendMailer } from './mailer.ts';
+import { replitPlanStorage } from './plan-storage.ts';
 
 const database = process.env.DATABASE_URL ? openDatabase(process.env.DATABASE_URL) : undefined;
 const secret = process.env.SESSION_SECRET;
@@ -10,10 +11,12 @@ const mailKey = process.env.RESEND_API_KEY;
 const mailFrom = process.env.MAIL_FROM;
 const appOrigin = process.env.APP_ORIGIN;
 const sendLink = mailKey && mailFrom && appOrigin ? resendMailer({ apiKey: mailKey, from: mailFrom, origin: appOrigin }) : undefined;
+const bucketId = process.env.PLAN_STORAGE_BUCKET_ID;
 const app = createServer({
   commit: process.env.RELEASE_COMMIT ?? 'unknown',
   logger: true,
   webRoot: builtWebRoot,
+  planStorage: bucketId ? replitPlanStorage(bucketId) : undefined,
   accounts: database && secret && secret.length >= 32 ? {
     db: database.db, secret, setupToken, sendLink, secureCookies: process.env.NODE_ENV !== 'test',
   } : undefined,

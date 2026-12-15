@@ -1,0 +1,189 @@
+import multipart from '@fastify/multipart';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { maxPlanBytes, maxPlanPages, planChunkBytes, sheetPurposes } from '../../../src/domain/plan-sheets.ts';
+import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
+import type { Database } from './db.ts';
+import { digest } from './password.ts';
+import { renderPlanPage } from './plan-pdf.ts';
+import type { PlanStorage } from './plan-storage.ts';
+import { finishPlanUpload, planUploadStatus, savePlanChunk } from './plan-uploads.ts';
+import { floors, planFiles, planSets, planSheets, projects, sheetReviewReceipts } from './schema.ts';
+import { projectVisibility } from './workspace.ts';
+
+const route = '/api/projects/:projectId/plan-sets';
+const projectParams = z.object({ projectId: uuid });
+const setParams = projectParams.extend({ setId: uuid });
+const uploadParams = projectParams.extend({ uploadId: uuid });
+const pageParams = setParams.extend({ page: z.coerce.number().int().min(1).max(maxPlanPages) });
+const uploadMetadata = requestSchema.extend({
+  name: z.string().trim().min(1).max(240).refine((value) =>
+    /^[^/\\]+\.pdf$/i.test(value) && Array.from(value).every((character) => character.charCodeAt(0) >= 32),
+  'Use a PDF filename.'),
+  offset: z.coerce.number().int().min(0).max(maxPlanBytes),
+  total: z.coerce.number().int().min(1).max(maxPlanBytes),
+});
+const filenameValue = (limit: number) => z.string().trim().max(limit).nullable();
+const reviewInput = requestSchema.extend({
+  reviewVersion: z.number().int().min(0),
+  sheetNumber: filenameValue(40),
+  title: filenameValue(160),
+  floorRange: filenameValue(80),
+  purpose: z.enum(sheetPurposes.map(([key]) => key)),
+  createFloor: z.boolean().default(false),
+  floorName: z.string().trim().max(120).optional(),
+});
+
+export async function registerPlans(app: FastifyInstance, db: Database, storage?: PlanStorage) {
+  await app.register(multipart, { limits: { files: 1, fields: 4, parts: 6, fieldSize: 1024, fileSize: planChunkBytes + 1 } });
+
+  async function requireProject(request: FastifyRequest, projectId: string) {
+    const actor = await requireUser(db, request);
+    const [project] = await db.select({ id: projects.id }).from(projects)
+      .where(and(eq(projects.id, projectId), projectVisibility(db, actor)));
+    if (!project) throw new RequestError(404, 'Project was not found.');
+    return actor;
+  }
+  function requireStorage() {
+    if (!storage) throw new RequestError(503, 'Plan storage is unavailable. Ask an administrator to connect the plan storage bucket.');
+    return storage;
+  }
+
+  function setFile(projectId: string, setId: string) {
+    return db.select({ plan: planSets, file: planFiles }).from(planSets)
+      .innerJoin(planFiles, eq(planSets.fileId, planFiles.id))
+      .where(and(eq(planSets.id, setId), eq(planSets.projectId, projectId)));
+  }
+
+  app.get(route, async (request) => {
+    const { projectId } = readInput(projectParams, request.params);
+    await requireProject(request, projectId);
+    return { planSets: await db.select({
+      id: planSets.id, pageCount: planSets.pageCount, name: planFiles.name, createdAt: planSets.createdAt,
+    }).from(planSets).innerJoin(planFiles, eq(planSets.fileId, planFiles.id))
+      .where(eq(planSets.projectId, projectId)).orderBy(desc(planSets.createdAt), asc(planSets.id)) };
+  });
+
+  app.post(route, { bodyLimit: planChunkBytes + 16 * 1024 }, async (request, reply) => {
+    const { projectId } = readInput(projectParams, request.params);
+    const actor = await requireProject(request, projectId);
+    const store = requireStorage();
+    if (request.headers['x-wpr-request'] !== '1') throw new RequestError(400, 'Missing WPR request header.');
+    if (!request.isMultipart()) throw new RequestError(415, 'Upload the plan as a multipart PDF.');
+    const fields: Record<string, unknown> = Object.create(null);
+    let data: Buffer | undefined;
+    for await (const field of request.parts()) {
+      if (field.type === 'file') {
+        if (field.fieldname !== 'file') throw new RequestError(400, 'The PDF must be uploaded in the file field.');
+        data = await field.toBuffer();
+      } else {
+        if (field.valueTruncated) throw new RequestError(400, 'Upload metadata exceeds the supported length.');
+        fields[field.fieldname] = field.value;
+      }
+    }
+    if (!data?.length) throw new RequestError(400, 'Include a PDF chunk.');
+    const metadata = readInput(uploadMetadata, fields);
+    const result = await savePlanChunk(db, store, { ...metadata, projectId, actorId: actor.id, data });
+    return reply.code(202).send(result);
+  });
+
+  app.get(`${route}/uploads/:uploadId`, async (request) => {
+    const { projectId, uploadId } = readInput(uploadParams, request.params);
+    const actor = await requireProject(request, projectId);
+    return planUploadStatus(db, { projectId, actorId: actor.id, requestId: uploadId });
+  });
+
+  app.post(`${route}/uploads/:uploadId/finish`, async (request, reply) => {
+    const { projectId, uploadId } = readInput(uploadParams, request.params);
+    const actor = await requireProject(request, projectId);
+    const { requestId } = writeInput(requestSchema, request);
+    if (requestId !== uploadId) throw new RequestError(400, 'Use the original upload request ID to finish indexing.');
+    const { id, cleanupFailures } = await finishPlanUpload(db, requireStorage(), { projectId, actorId: actor.id, requestId });
+    if (cleanupFailures) request.log.warn({ cleanupFailures }, 'Some completed upload chunks could not be removed');
+    return reply.code(201).send({ id });
+  });
+
+  app.get(`${route}/:setId/sheets`, async (request) => {
+    const { projectId, setId } = readInput(setParams, request.params);
+    await requireProject(request, projectId);
+    const [set] = await setFile(projectId, setId);
+    if (!set) throw new RequestError(404, 'Plan set was not found.');
+    const sheets = await db.select({
+      ...sheetFields,
+      floorId: floors.id,
+    }).from(planSheets).leftJoin(floors, and(eq(floors.sourcePageId, planSheets.id), eq(floors.projectId, projectId)))
+      .where(eq(planSheets.planSetId, setId)).orderBy(asc(planSheets.page));
+    return { id: setId, name: set.file.name, pageCount: set.plan.pageCount, sheets };
+  });
+
+  app.get(`${route}/:setId/pages/:page/image`, async (request, reply) => {
+    const { projectId, setId, page } = readInput(pageParams, request.params);
+    await requireProject(request, projectId);
+    const { width } = readInput(z.object({ width: z.coerce.number().pipe(z.union([
+      z.literal(200), z.literal(800), z.literal(1400), z.literal(2000),
+    ])).default(800) }), request.query);
+    const [set] = await setFile(projectId, setId);
+    if (!set || page > set.plan.pageCount) throw new RequestError(404, 'Plan page was not found.');
+    const store = requireStorage();
+    const key = `plans/projects/${projectId}/previews/v1/${set.file.sha256}/${page}-${width}.png`;
+    let image = await store.read(key);
+    if (!image) {
+      const pdf = await store.read(set.file.storageKey);
+      if (!pdf) throw new RequestError(503, 'The original plan is temporarily unavailable.');
+      image = await renderPlanPage(pdf, page, width);
+      try { await store.write(key, image); } catch { request.log.warn('Could not cache a plan preview'); }
+    }
+    return reply.type('image/png').header('X-Content-Type-Options', 'nosniff').send(image);
+  });
+
+  app.post(`${route}/:setId/sheets/:page`, async (request) => {
+    const { projectId, setId, page } = readInput(pageParams, request.params);
+    const actor = await requireProject(request, projectId);
+    const input = writeInput(reviewInput, request);
+    if (input.createFloor && (input.purpose !== 'floor_plan' || !input.floorName)) {
+      throw new RequestError(400, 'To create a floor, select Floor plan and enter a floor name.');
+    }
+    const payloadHash = digest(JSON.stringify({ projectId, setId, page, ...input }));
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${actor.id + ':sheet:' + input.requestId}, 0))`);
+      const [receipt] = await tx.select().from(sheetReviewReceipts).where(and(
+        eq(sheetReviewReceipts.actorId, actor.id), eq(sheetReviewReceipts.requestId, input.requestId),
+      ));
+      if (receipt) {
+        if (receipt.payloadHash !== payloadHash) throw new RequestError(409, 'That request ID was already used.');
+        return receipt.result;
+      }
+      const [plan] = await tx.select({ version: planSets.indexVersion, checksum: planFiles.sha256 }).from(planSets)
+        .innerJoin(planFiles, eq(planFiles.id, planSets.fileId))
+        .where(and(eq(planSets.id, setId), eq(planSets.projectId, projectId)));
+      if (!plan) throw new RequestError(404, 'Plan set was not found.');
+      const [sheet] = await tx.select().from(planSheets)
+        .where(and(eq(planSheets.planSetId, setId), eq(planSheets.page, page))).for('update');
+      if (!sheet) throw new RequestError(404, 'Plan page was not found.');
+      if (sheet.reviewVersion !== input.reviewVersion) throw new RequestError(409, 'The sheet was updated by someone else. Reload it before saving.');
+      const reviewVersion = sheet.reviewVersion + 1;
+      await tx.update(planSheets).set({
+        sheetNumber: input.sheetNumber || null, title: input.title || null, purpose: input.purpose,
+        floorRange: input.floorRange || null, reviewedBy: actor.id, reviewedAt: new Date(), reviewVersion,
+      }).where(eq(planSheets.id, sheet.id));
+      let [floor] = await tx.select({ id: floors.id }).from(floors)
+        .where(and(eq(floors.projectId, projectId), eq(floors.sourcePageId, sheet.id)));
+      if (!floor && input.createFloor) {
+        [floor] = await tx.insert(floors).values({
+          projectId, name: input.floorName!, mappingVersion: 1,
+          sourcePageId: sheet.id, sourceVersion: plan.version, sourceChecksum: plan.checksum,
+        }).returning({ id: floors.id });
+      }
+      const result = { sheetId: sheet.id, reviewVersion, floorId: floor?.id ?? null };
+      await tx.insert(sheetReviewReceipts).values({ actorId: actor.id, requestId: input.requestId, payloadHash, result });
+      return result;
+    });
+  });
+}
+
+const sheetFields = {
+  id: planSheets.id, page: planSheets.page, widthPoints: planSheets.widthPoints, heightPoints: planSheets.heightPoints,
+  sheetNumber: planSheets.sheetNumber, title: planSheets.title, purpose: planSheets.purpose, floorRange: planSheets.floorRange,
+  readFromPlan: planSheets.readFromPlan, reviewedAt: planSheets.reviewedAt, reviewVersion: planSheets.reviewVersion,
+};

@@ -53,7 +53,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
     {data?.enabled && !data.ready && <p>Link a plan and confirm calibration before running fixture detection.</p>}
     {data?.enabled && data.ready && <form className="form-stack" onSubmit={(event) => { event.preventDefault(); run(prompt); }}>
       <label className="form-field">Instructions<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={1000} rows={2} required /></label>
-      <small>Model usage cost plus 30%. Your charge appears after the analysis. Failed or incomplete cross-checks are free.</small>
+      <small>Your charge appears in AI Usage after the analysis. Failed or incomplete cross-checks are free.</small>
       <button type="submit" disabled={write.busy || busy || active || Boolean(staged) || !prompt.trim()}>Detect plumbing fixtures</button>
     </form>}
     {data && data.jobs.length > 1 && <label>Analysis history<select value={current?.id} onChange={(event) => setSelected(event.target.value)}>

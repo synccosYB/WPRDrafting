@@ -112,14 +112,16 @@ export function PlanSets({ id }: { id: string }) {
           {index.data.planSets.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {plan.pageCount} pages</option>)}
         </select>
       </label>
-      {activeId && <SheetIndex path={`${path}/${activeId}`} selected={page} select={(number) => select(activeId, number)} />}
+      {activeId && <SheetIndex path={`${path}/${activeId}`} projectPath={projectPath} selected={page} select={(number) => select(activeId, number)} />}
     </> : <p>No plan sets have been uploaded.</p>}
   </>;
 }
 
 const imageUrl = (path: string, page: number, width: number) => `/api${path}/pages/${page}/image?width=${width}`;
 
-function SheetIndex({ path, selected, select }: { path: string; selected: number; select: (page: number) => void }) {
+function SheetIndex({ path, projectPath, selected, select }: {
+  path: string; projectPath: string; selected: number; select: (page: number) => void;
+}) {
   const index = useLoad<PlanIndex>(`${path}/sheets`);
   const [notice, setNotice] = useState('');
   if (!index.data) return <LoadState {...index} />;
@@ -141,15 +143,19 @@ function SheetIndex({ path, selected, select }: { path: string; selected: number
           </li>)}
         </ol>
       </nav>
-      <SheetReview key={active.id} path={path} sheet={active} onSaved={(floorCreated) => {
-        setNotice(floorCreated ? 'Sheet review saved and linked to a drafting floor.' : 'Sheet review saved.');
-        index.reload();
-      }} />
+      <SheetReview key={active.id} path={path} sheet={active}
+        drawingHref={active.floorId ? `${projectPath}/floors/${encodeURIComponent(active.floorId)}/draft` : undefined}
+        onSaved={(floorCreated) => {
+          setNotice(floorCreated ? 'Sheet review saved and linked to a drafting floor.' : 'Sheet review saved.');
+          index.reload();
+        }} />
     </div>
   </>;
 }
 
-function SheetReview({ path, sheet, onSaved }: { path: string; sheet: Sheet; onSaved: (floorCreated: boolean) => void }) {
+function SheetReview({ path, sheet, drawingHref, onSaved }: {
+  path: string; sheet: Sheet; drawingHref?: string; onSaved: (floorCreated: boolean) => void;
+}) {
   const [purpose, setPurpose] = useState<SheetPurpose>(sheet.purpose);
   const [createFloor, setCreateFloor] = useState(false);
   const [zoom, setZoom] = useState(0);
@@ -199,7 +205,10 @@ function SheetReview({ path, sheet, onSaved }: { path: string; sheet: Sheet; onS
       {evidence && <p className="evidence-text" role="status">Page {evidence.page} · {evidence.text}</p>}
     </section>
     <section className="panel">
-      <h2>Review sheet</h2>
+      <div className="page-title">
+        <h2>Review sheet</h2>
+        {drawingHref && <a className="primary-link" href={drawingHref}>Open drawing</a>}
+      </div>
       <form className="form-stack" onSubmit={save}>
         <div className="sheet-fields">
           <div><label>Sheet number<input name="sheetNumber" defaultValue={sheet.sheetNumber ?? ''} maxLength={40} /></label>{source('sheetNumber')}</div>

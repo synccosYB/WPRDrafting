@@ -9,7 +9,7 @@ export function fixtureModels(primary: string, reviewers = '') {
   return [...new Set([primary, ...reviewers.split(',')].map((model) => model.trim()).filter(Boolean))].slice(0, 3);
 }
 
-function sameLocation(a: FixtureSuggestion, b: FixtureSuggestion) {
+export function sameLocation(a: FixtureSuggestion, b: FixtureSuggestion) {
   const left = Math.max(a.box.x, b.box.x);
   const top = Math.max(a.box.y, b.box.y);
   const right = Math.min(a.box.x + a.box.width, b.box.x + b.box.width);

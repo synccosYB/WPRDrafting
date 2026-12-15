@@ -45,6 +45,7 @@ type ProviderUsage = { providerRequestId: string; inputTokens: number; outputTok
 export type AiProvider = {
   model: string;
   detect: (input: { image: Buffer; prompt: string; signal: AbortSignal;
+    earlierFixtures?: { type: string; room: string | null; point: { x: number; y: number } }[];
     references?: { reference: string; label: string; image: Buffer }[] }) =>
     Promise<{ output: unknown; partial?: boolean; usage?: ProviderUsage }>;
 };
@@ -71,7 +72,7 @@ export function openAiFixtures(apiKey: string, model: string): AiProvider {
   const format = JSON.parse(JSON.stringify(schema, (key, value) => omit.has(key) ? undefined : value)) as object;
   return {
     model,
-    async detect({ image, prompt, references = [], signal }) {
+    async detect({ image, prompt, references = [], earlierFixtures, signal }) {
       let response: Response;
       try {
         response = await fetch('https://api.openai.com/v1/responses', {
@@ -86,6 +87,11 @@ export function openAiFixtures(apiKey: string, model: string): AiProvider {
             ].join(' '),
             input: [{ role: 'user', content: [
               { type: 'input_text', text: prompt },
+              ...(earlierFixtures ? [{ type: 'input_text', text: [
+                'This batch follows an earlier scan of the same calibrated sheet. Return only candidates with relevant findings or conflicts from the references in this batch.',
+                'Report reference-only fixtures or conflicts as questions. Check the actual images even if the earlier scan found nothing. Avoid repeating generic findings about the primary image.',
+                `Earlier primary candidates (fractional sheet coordinates): ${JSON.stringify(earlierFixtures)}`,
+              ].join(' ') }] : []),
               { type: 'input_text', text: 'Primary image: calibrated floor sheet. All fixture coordinates belong to this image.' },
               { type: 'input_image', image_url: `data:image/png;base64,${image.toString('base64')}`, detail: 'high' },
               ...references.flatMap(({ reference, label, image }) => [

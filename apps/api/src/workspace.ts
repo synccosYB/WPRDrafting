@@ -59,7 +59,10 @@ export function registerWorkspace(app: FastifyInstance, { db, secret, sendLink }
       db.select({
         id: floors.id, name: floors.name, linkedSheet: floors.sourcePageId,
         number: sql<number | null>`(select max(r.number) from floor_revisions r where r.floor_id = floors.id)`,
-        calibrated: sql<boolean>`coalesce((select r.transform ->> 'status' = 'confirmed'
+        detailsConfirmed: sql<boolean>`exists(select 1 from floor_detail_confirmations d
+          where d.floor_id = floors.id and d.mapping_version = floors.mapping_version)`,
+        calibrated: sql<boolean>`exists(select 1 from floor_calibrations c
+          where c.floor_id = floors.id and c.mapping_version = floors.mapping_version) or coalesce((select r.transform ->> 'status' = 'confirmed'
           from floor_revisions r where r.floor_id = floors.id and r.mapping_version = floors.mapping_version
           order by r.number desc limit 1), false)`,
       }).from(floors).where(eq(floors.projectId, id)).orderBy(asc(floors.name)),

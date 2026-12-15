@@ -25,7 +25,11 @@ test('uploads a 50-page plan, reviews evidence and creates a drafting floor', as
   for (let i = 0; i < 50; i++) {
     const sheet = pdf.addPage([612, 792]);
     sheet.drawText(`SHEET NO: A-${101 + i}`, { x: 420, y: 80, size: 9 });
-    if (i === 0) sheet.drawText('TITLE: FIRST FLOOR PLAN', { x: 420, y: 48, size: 9 });
+    if (i === 0) {
+      sheet.drawLine({ start: { x: 50, y: 700 }, end: { x: 150, y: 700 }, thickness: 1 });
+      sheet.drawText('TITLE: FIRST FLOOR PLAN', { x: 420, y: 48, size: 9 });
+      sheet.drawText('SCALE: 1:100', { x: 420, y: 110, size: 9 });
+    }
   }
 
   await page.goto('/sign-in');
@@ -56,4 +60,35 @@ test('uploads a 50-page plan, reviews evidence and creates a drafting floor', as
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   await page.getByRole('link', { name: 'Project overview' }).click();
   await expect(page.getByRole('cell', { name: 'First floor', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Set up First floor' }).click();
+  await page.getByRole('button', { name: 'Continue to floor details' }).click();
+  await page.getByRole('button', { name: 'Show evidence' }).first().click();
+  await expect(page.getByText('Page 1 · SCALE: 1:100', { exact: true })).toBeVisible();
+  await page.getByLabel('Floor name decision').selectOption('corrected');
+  await page.getByLabel('Corrected floor name').fill('Level 1');
+  await page.getByLabel('Printed scale decision').selectOption('confirmed');
+  await page.getByLabel('Sheet number decision').selectOption('confirmed');
+  await page.getByLabel('Discipline decision').selectOption('unknown');
+  await page.getByLabel('Elevation and datum decision').selectOption('unknown');
+  await page.getByRole('button', { name: 'Confirm floor details' }).click();
+  await expect(page.getByRole('heading', { name: 'Calibration' })).toBeVisible();
+  await expect(page.getByLabel('Snap to PDF lines')).toBeEnabled();
+  await expect(page.getByLabel('Printed scale', { exact: true })).toHaveValue('1:100');
+  await page.getByLabel('Plan point A X').fill('0');
+  await page.getByLabel('Plan point A Y').fill('0');
+  await page.getByLabel('Plan point C X').fill('72');
+  await page.getByLabel('Plan point C Y').fill('36');
+  await page.getByLabel('C expected world position X').fill('2540.51');
+  await page.getByLabel('C expected world position Y').fill('-1270');
+  await expect(page.getByText(/Check failed/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Apply verified calibration' })).toBeDisabled();
+  await page.getByLabel('C expected world position X').fill('2540.50');
+  await expect(page.getByText(/Check passed/)).toBeVisible();
+  await page.getByRole('button', { name: 'Apply verified calibration' }).click();
+  await expect(page.getByText('Confirmed for this sheet', { exact: true })).toBeVisible();
+  expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await page.getByRole('button', { name: '1. Sheet' }).click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Unlink sheet' }).click();
+  await expect(page.getByRole('button', { name: '3. Calibration' })).toBeDisabled();
 });

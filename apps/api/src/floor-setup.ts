@@ -57,7 +57,7 @@ function reviewedSheets(db: Database | Transaction, projectId: string, ...filter
     .innerJoin(planSets, eq(planSets.id, planSheets.planSetId))
     .innerJoin(planFiles, eq(planFiles.id, planSets.fileId))
     .$dynamic()
-    .where(and(eq(planSets.projectId, projectId), eq(planFiles.projectId, projectId), isNotNull(planSheets.reviewedAt), ...filters));
+    .where(and(eq(planSets.projectId, projectId), eq(planFiles.projectId, projectId), isNotNull(planSheets.reviewedAt), eq(planSheets.excludedFromDrafting, false), ...filters));
 }
 type Sheet = Awaited<ReturnType<typeof reviewedSheets>>[number];
 

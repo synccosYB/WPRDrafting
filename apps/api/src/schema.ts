@@ -151,6 +151,7 @@ export const planSheets = pgTable('plan_sheets', {
   sheetNumber: text('sheet_number'),
   title: text(),
   purpose: text().notNull().default('unknown').$type<SheetPurpose>(),
+  excludedFromDrafting: boolean('excluded_from_drafting').notNull().default(false),
   floorRange: text('floor_range'),
   readFromPlan: jsonb('read_from_plan').notNull().$type<ReadFromPlan>(),
   setupEvidence: jsonb('setup_evidence').$type<FloorSuggestions>(),

@@ -491,3 +491,8 @@ a.primary-link:hover { background: var(--navy-selected); }
   overflow-wrap: anywhere;
 }
 .usage-list p { margin: .25rem 0; }
+
+.sheet-scope-controls { margin-bottom: 8px; }
+.sheet-scope-controls label { margin-bottom: 6px; }
+.sheet-select-row { display: flex; align-items: center; gap: 8px; }
+.sheet-select-row input[type="checkbox"] { flex: none; }

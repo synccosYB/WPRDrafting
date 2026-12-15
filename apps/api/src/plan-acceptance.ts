@@ -53,7 +53,7 @@ export async function saveAcceptance(db: Database, revision: SavedRevision, proj
       lte(floorCalibrations.createdAt, revision.createdAt))).orderBy(desc(floorCalibrations.id)).limit(1);
   const inputs = calibration?.inputs;
   const controls = inputs ? [inputs.sheetAnchor, inputs.check.sheet, ...(inputs.method === 'distance' ? [inputs.sheetEnd] : [])] : [];
-  const previousPoints: Point[] = [];
+  const previousPoints: { sheet: Point; expected: Point }[] = [];
   const previousSpans: { start: Point; end: Point }[] = [];
   const near = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y) < 0.01;
   for (const entry of input.checks) {
@@ -65,8 +65,10 @@ export async function saveAcceptance(db: Database, revision: SavedRevision, proj
       throw new RequestError(422, 'Use locations separate from the points used to set or verify calibration.');
     }
     if (entry.kind === 'point') {
-      if (previousPoints.some((p) => near(p, entry.sheet))) throw new RequestError(422, 'Each checkpoint must use a distinct plan location.');
-      previousPoints.push(entry.sheet);
+      if (previousPoints.some(({ sheet, expected }) => near(sheet, entry.sheet) || near(expected, entry.expected))) {
+        throw new RequestError(422, 'Each checkpoint needs a distinct plan location and expected position.');
+      }
+      previousPoints.push(entry);
     } else {
       if (near(entry.sheet, entry.end) || previousSpans.some(({ start, end }) =>
         (near(start, entry.sheet) && near(end, entry.end)) || (near(end, entry.sheet) && near(start, entry.end)))) {

@@ -341,6 +341,13 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
       headers, data: { requestId: randomUUID(), decision: 'approved' },
     });
     expect((await tryApproval()).status()).toBe(409);
+    const duplicate = await reviewPage.request.post(acceptancePath, {
+      headers, data: { requestId: randomUUID(), baseVersion: null, checks: [36, 108].map((x) => ({
+        kind: 'point', reference: 'Duplicate expected position', sheet: { x, y: 72 }, expected: { x: 1270, y: -2540 },
+      })) },
+    });
+    expect(duplicate.status()).toBe(422);
+    expect((await duplicate.json()).message).toContain('distinct plan location and expected position');
 
     const acceptance = reviewPage.getByRole('region', { name: 'Plan acceptance' });
     await acceptance.getByRole('button', { name: 'Record checks' }).click();

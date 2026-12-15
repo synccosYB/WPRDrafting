@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { RevisionReview, ReviewStatus } from '../../../src/domain/review.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
 import type { Database } from './db.ts';
+import { readAcceptance } from './plan-acceptance.ts';
 import { floorRevisions, floors, projects, reviewDecisions, reviewSubmissions, userPermissions, users } from './schema.ts';
 import { projectVisibility } from './workspace.ts';
 
@@ -18,7 +19,7 @@ export function decisionStatus(revisionId = floorRevisions.id) {
     where s.floor_revision_id = ${revisionId}), 'draft')`;
 }
 
-export async function getRevisionReview(db: Database, revision: { id: string; savedBy: string }, actor: Actor): Promise<RevisionReview> {
+export async function getRevisionReview(db: Database, revision: Pick<typeof floorRevisions.$inferSelect, 'id' | 'savedBy' | 'transform' | 'sourceChecksum'>, actor: Actor): Promise<RevisionReview> {
   const [row] = await db.select({
     id: reviewSubmissions.id, submittedBy: reviewSubmissions.submittedBy,
     decision: reviewDecisions.decision, reason: reviewDecisions.reason,
@@ -26,6 +27,7 @@ export async function getRevisionReview(db: Database, revision: { id: string; sa
     .where(eq(reviewSubmissions.floorRevisionId, revision.id));
   return {
     status: status(row?.id ?? null, row?.decision ?? null), submissionId: row?.id ?? null, reason: row?.reason ?? null,
+    acceptance: await readAcceptance(db, revision, Boolean(row?.decision)),
     canDecide: Boolean(row && !row.decision && actor.canReviewDrawings && actor.id !== row.submittedBy && actor.id !== revision.savedBy),
   };
 }
@@ -75,13 +77,13 @@ export function registerDrawingReview(app: FastifyInstance, db: Database) {
       const [account] = await tx.select({ active: users.active, role: users.role }).from(users).where(eq(users.id, actor.id)).for('update');
       const [permission] = await tx.select().from(userPermissions).where(eq(userPermissions.userId, actor.id));
       if (!account?.active || !permission?.canReviewDrawings) throw new RequestError(403, 'You do not have permission to review drawings.');
-      const [submission] = await tx.select({ savedBy: floorRevisions.savedBy, submittedBy: reviewSubmissions.submittedBy })
+      const [submission] = await tx.select({ revision: floorRevisions, submittedBy: reviewSubmissions.submittedBy })
         .from(reviewSubmissions).innerJoin(floorRevisions, eq(floorRevisions.id, reviewSubmissions.floorRevisionId))
         .innerJoin(floors, eq(floors.id, floorRevisions.floorId)).innerJoin(projects, eq(projects.id, floors.projectId))
         .where(and(eq(reviewSubmissions.id, submissionId), projectVisibility(db, { ...actor, role: account.role })))
         .for('update', { of: reviewSubmissions });
       if (!submission) throw new RequestError(404, 'Review submission was not found.');
-      if (submission.savedBy === actor.id || submission.submittedBy === actor.id) {
+      if (submission.revision.savedBy === actor.id || submission.submittedBy === actor.id) {
         throw new RequestError(403, 'A different reviewer must decide on this revision.');
       }
       const [previous] = await tx.select().from(reviewDecisions).where(eq(reviewDecisions.submissionId, submissionId));
@@ -89,6 +91,12 @@ export function registerDrawingReview(app: FastifyInstance, db: Database) {
         if (previous.id === requestId && previous.reviewerId === actor.id && previous.decision === decision &&
           previous.reason === (reason || null)) return { status: decision };
         throw new RequestError(409, 'This submission already has a decision.');
+      }
+      await tx.select({ id: floorRevisions.id }).from(floorRevisions)
+        .where(eq(floorRevisions.id, submission.revision.id)).for('update');
+      if (decision === 'approved') {
+        const acceptance = await readAcceptance(tx, submission.revision);
+        if (acceptance.blocker) throw new RequestError(409, acceptance.blocker);
       }
       const [created] = await tx.insert(reviewDecisions).values({ id: requestId, submissionId, reviewerId: actor.id, decision, reason: reason || null })
         .onConflictDoNothing().returning({ id: reviewDecisions.id });

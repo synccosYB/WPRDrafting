@@ -11,6 +11,7 @@ import { RevisionConflict } from '../../../src/domain/revisions.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
 import type { Database } from './db.ts';
 import { calibrationSource, linkedSheet } from './floor-setup.ts';
+import { acceptanceInput, saveAcceptance } from './plan-acceptance.ts';
 import { decisionStatus, getRevisionReview, submitRevision } from './drawing-review.ts';
 import { aiSaveInput } from './ai-jobs.ts';
 import type { AiRuntime } from './ai-jobs.ts';
@@ -159,6 +160,11 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
     const { revision, actor } = await authorizedRevision(request);
     const { requestId } = writeInput(requestSchema, request);
     return reply.code(201).send(await submitRevision(db, revision.id, actor.id, requestId));
+  });
+
+  app.post(route + '/revisions/:number/acceptance', { bodyLimit: 64 * 1024 }, async (request) => {
+    const { revision, actor, projectId } = await authorizedRevision(request);
+    return saveAcceptance(db, revision, projectId, actor.id, writeInput(acceptanceInput, request));
   });
 
   app.get(route + '/revisions/:number/output', async (request) => {

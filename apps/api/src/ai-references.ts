@@ -11,11 +11,19 @@ export const maxAiReferences = 4;
 export const maxAiImageBytes = 5 * 1024 * 1024;
 const maxAnalysisImageBytes = 24 * 1024 * 1024;
 
+const writtenStoreys = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+
+function storeys(label: string) {
+  return Array.from(label.toLowerCase().matchAll(
+    /\b(\d+)(?:st|nd|rd|th)\b|\b(?:floor|level)\s+(\d+)\b|\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b/g,
+  ), ([, ordinal, afterLevel, written]) => ordinal ?? afterLevel ?? String(writtenStoreys.indexOf(written!) + 1));
+}
+
 function referencePriority(sheet: { file: string; number: string | null; title: string | null; purpose: string }, storey?: string) {
   const plumbing = /\bplumbing\b/i.test(`${sheet.title ?? ''} ${sheet.file}`) ||
     /^(?:P|PL|PLBG)[\s.-]*\d/i.test(sheet.number ?? '') || /\bpl\s*[-.]?\.pdf$/i.test(sheet.file);
   const schedule = sheet.purpose === 'schedule' || /\bschedules?\b/i.test(sheet.title ?? '');
-  const sameStorey = storey && (sheet.title?.match(/\b\d+(?:st|nd|rd|th)\b/gi) ?? []).some((label) => label.toLowerCase() === storey);
+  const sameStorey = storey && storeys(sheet.title ?? '').includes(storey);
   if (plumbing && (schedule || sameStorey)) return 0;
   if (!plumbing && sameStorey && sheet.purpose === 'floor_plan') return 1;
   if (plumbing && sheet.purpose === 'floor_plan') return 2;
@@ -36,7 +44,7 @@ export async function getAiReferenceScope(db: Connection, projectId: string, pri
     .where(and(eq(planSets.projectId, projectId), eq(planFiles.projectId, projectId),
       eq(planSheets.excludedFromDrafting, false), ne(planSheets.id, primaryId)))
     .orderBy(asc(planFiles.name), asc(planSets.id), asc(planSheets.page));
-  const storey = /\b\d+(?:st|nd|rd|th)\b/i.exec(floorLabel)?.[0]?.toLowerCase();
+  const [storey] = storeys(floorLabel);
   rows.sort((a, b) => referencePriority(a, storey) - referencePriority(b, storey));
   const fingerprint = createHash('sha256').update('grouped-pdf-v1').update(JSON.stringify(rows)).digest('hex');
   return {

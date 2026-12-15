@@ -5,7 +5,9 @@ import { z } from 'zod';
 import { ruleDisciplines } from '../../../src/domain/wpr-rules.ts';
 import { RequestError, requestSchema, requireUser, uuid, writeInput } from './accounts.ts';
 import type { Database } from './db.ts';
-import { planFiles, planSets, planSheets, projects, wprRules, wprRuleVersions } from './schema.ts';
+import { planFiles, planSets, planSheets, projects, wprRules, wprRuleVersions, wprValidations } from './schema.ts';
+import { activeFixtureRules, eligibleValidation, lockRuleEvidence } from './active-wpr-rules.ts';
+import type { AiRuntime } from './ai-jobs.ts';
 
 const teachingInput = requestSchema.extend({
   instruction: z.string().trim().min(1).max(4000),
@@ -16,23 +18,35 @@ const teachingInput = requestSchema.extend({
   ]),
 });
 
-export function registerWprRules(app: FastifyInstance, db: Database) {
+export function registerWprRules(app: FastifyInstance, db: Database, runtime?: AiRuntime) {
   app.get('/api/rules', async (request) => {
     await requireUser(db, request, true);
-    const [rules, rows] = await Promise.all([
+    const [rules, rows, runs, active] = await Promise.all([
       db.select({ id: wprRules.id, title: wprRules.title, discipline: wprRules.discipline })
         .from(wprRules).orderBy(asc(wprRules.title), asc(wprRules.id)),
-      db.select({ ruleId: wprRuleVersions.ruleId, version: wprRuleVersions.version, instruction: wprRuleVersions.instruction,
+      db.select({ id: wprRuleVersions.id, ruleId: wprRuleVersions.ruleId, version: wprRuleVersions.version, instruction: wprRuleVersions.instruction,
         source: wprRuleVersions.source, createdAt: wprRuleVersions.createdAt })
         .from(wprRuleVersions).orderBy(desc(wprRuleVersions.version)),
+      db.selectDistinctOn([wprValidations.versionId], {
+        id: wprValidations.id, versionId: wprValidations.versionId, model: wprValidations.model,
+        status: wprValidations.status, caseIds: wprValidations.caseIds, outcomes: wprValidations.outcomes,
+        eligible: runtime ? sql<boolean>`(${eligibleValidation(runtime.provider.model)})` : sql<boolean>`false`,
+      }).from(wprValidations).orderBy(asc(wprValidations.versionId), desc(wprValidations.sequence)),
+      runtime ? activeFixtureRules(db, runtime.provider.model) : [],
     ]);
+    const runsByVersion = new Map(runs.map(({ versionId, ...run }) => [versionId, run]));
+    const activeVersions = new Set(active.map(({ id }) => id));
     const versions = new Map<string, Omit<typeof rows[number], 'ruleId'>[]>();
     for (const { ruleId, ...version } of rows) {
       const ruleVersions = versions.get(ruleId) ?? [];
       ruleVersions.push(version);
       versions.set(ruleId, ruleVersions);
     }
-    return { rules: rules.map((rule) => ({ ...rule, versions: versions.get(rule.id) ?? [] })) };
+    return { model: runtime?.provider.model ?? null, rules: rules.map((rule) => ({
+      ...rule, versions: (versions.get(rule.id) ?? []).map((version) => ({
+        ...version, validation: runsByVersion.get(version.id), active: activeVersions.has(version.id),
+      })),
+    })) };
   });
 
   app.get('/api/rules/teaching-projects', async (request) => {
@@ -48,6 +62,7 @@ export function registerWprRules(app: FastifyInstance, db: Database) {
     const hash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
     const result = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'teaching:' + input.requestId}, 0))`);
+      await lockRuleEvidence(tx);
       const [previous] = await tx.select().from(wprRuleVersions).where(eq(wprRuleVersions.id, input.requestId));
       if (previous) {
         if (previous.requestHash !== hash || previous.authoredBy !== actor.id) throw new RequestError(409, 'That request ID was already used.');

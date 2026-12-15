@@ -10,10 +10,32 @@ export type TeachingSheet = {
   indexVersion: number;
 };
 export type RuleVersionView = {
+  id: string;
   version: number;
   instruction: string;
   source: TeachingSheet;
   createdAt: string;
+  validation?: RuleValidationView;
+  active?: boolean;
+};
+
+export type ValidationCaseView = {
+  id: string;
+  name: string;
+  baselineId: string;
+  referenceId: string;
+  prompt: string;
+  available: boolean;
+};
+
+export type ValidationOutcome = { caseId: string; passed: boolean; message: string };
+export type RuleValidationView = {
+  id: string;
+  model: string;
+  status: 'queued' | 'running' | 'passed' | 'failed';
+  caseIds: string[];
+  outcomes: ValidationOutcome[];
+  eligible: boolean;
 };
 export type WprRuleView = {
   id: string;

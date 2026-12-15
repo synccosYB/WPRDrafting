@@ -6,7 +6,7 @@ import { bigint, boolean, check, doublePrecision, integer, jsonb, pgTable, prima
 import type { Revision } from '../../../src/domain/revisions.ts';
 import type { ReadFromPlan, SheetPurpose } from "../../../src/domain/plan-sheets.ts";
 import type { AiBatch } from './ai-batches.ts';
-import type { RuleDiscipline, TeachingSheet } from '../../../src/domain/wpr-rules.ts';
+import type { RuleDiscipline, TeachingSheet, ValidationOutcome } from '../../../src/domain/wpr-rules.ts';
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
@@ -293,3 +293,48 @@ export const wprRuleVersions = pgTable('wpr_rule_versions', {
   requestHash: text('request_hash').notNull(),
   createdAt: createdAt(),
 }, (table) => [unique().on(table.ruleId, table.version)]);
+
+export const wprValidationCases = pgTable('wpr_validation_cases', {
+  id: uuid().primaryKey(),
+  name: text().notNull(),
+  prompt: text().notNull(),
+  baselineId: uuid('baseline_id').notNull().references(() => floorRevisions.id),
+  referenceId: uuid('reference_id').notNull().references(() => floorRevisions.id),
+  sheetId: uuid('sheet_id').notNull().references(() => planSheets.id),
+  checksum: text().notNull(),
+  page: integer().notNull(),
+  authoredBy: uuid('authored_by').notNull().references(() => users.id),
+  requestHash: text('request_hash').notNull(),
+  createdAt: createdAt(),
+});
+
+export const wprValidations = pgTable('wpr_validations', {
+  id: uuid().primaryKey(),
+  sequence: bigint({ mode: 'number' }).generatedAlwaysAsIdentity().notNull(),
+  versionId: uuid('version_id').notNull().references(() => wprRuleVersions.id),
+  model: text().notNull(),
+  caseIds: jsonb('case_ids').$type<string[]>().notNull(),
+  outcomes: jsonb().$type<ValidationOutcome[]>().notNull().default([]),
+  status: text({ enum: ['queued', 'running', 'passed', 'failed'] }).notNull().default('queued'),
+  attempts: integer().notNull().default(0),
+  leaseUntil: timestamp('lease_until', { withTimezone: true }),
+  fencingToken: uuid('fencing_token'),
+  requestedBy: uuid('requested_by').notNull().references(() => users.id),
+  requestHash: text('request_hash').notNull(),
+  createdAt: createdAt(),
+});
+
+export const wprRuleActivations = pgTable('wpr_rule_activations', {
+  ruleId: uuid('rule_id').primaryKey().references(() => wprRules.id),
+  validationId: uuid('validation_id').notNull().references(() => wprValidations.id),
+  activatedBy: uuid('activated_by').notNull().references(() => users.id),
+  createdAt: createdAt(),
+});
+
+export const wprRuleActivationReceipts = pgTable('wpr_rule_activation_receipts', {
+  id: uuid().primaryKey(),
+  ruleId: uuid('rule_id').notNull().references(() => wprRules.id),
+  validationId: uuid('validation_id').notNull().references(() => wprValidations.id),
+  activatedBy: uuid('activated_by').notNull().references(() => users.id),
+  createdAt: createdAt(),
+});

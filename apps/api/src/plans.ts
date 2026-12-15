@@ -1,5 +1,5 @@
 import multipart from '@fastify/multipart';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { maxPlanBytes, maxPlanPages, planChunkBytes, sheetPurposes } from '../../../src/domain/plan-sheets.ts';
@@ -25,6 +25,15 @@ const uploadMetadata = requestSchema.extend({
   total: z.coerce.number().int().min(1).max(maxPlanBytes),
 });
 const filenameValue = (limit: number) => z.string().trim().max(limit).nullable();
+const scopeInput = requestSchema.extend({
+  changes: z.array(z.object({
+    page: z.number().int().min(1).max(maxPlanPages),
+    reviewVersion: z.number().int().nonnegative(),
+    excluded: z.boolean(),
+  })).min(1).max(maxPlanPages).refine((changes) => new Set(changes.map(({ page }) => page)).size === changes.length,
+    'Include each page only once.'),
+});
+
 const reviewInput = requestSchema.extend({
   reviewVersion: z.number().int().min(0),
   sheetNumber: filenameValue(40),
@@ -137,6 +146,37 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     return reply.type('image/png').header('X-Content-Type-Options', 'nosniff').send(image);
   });
 
+  app.post(`${route}/:setId/drafting-scope`, async (request) => {
+    const { projectId, setId } = readInput(setParams, request.params);
+    await requireProject(request, projectId);
+    const { changes } = writeInput(scopeInput, request);
+    const [set] = await setFile(projectId, setId);
+    if (!set) throw new RequestError(404, 'Plan set was not found.');
+    const byPage = new Map(changes.map((change) => [change.page, change]));
+    return db.transaction(async (tx) => {
+      const sheets = await tx.select().from(planSheets)
+        .where(and(eq(planSheets.planSetId, setId), inArray(planSheets.page, [...byPage.keys()])))
+        .orderBy(asc(planSheets.page)).for('update');
+      if (sheets.length !== changes.length) throw new RequestError(404, 'A selected plan page was not found.');
+      const changed = sheets.filter((sheet) => byPage.get(sheet.page)!.excluded !== sheet.excludedFromDrafting);
+      if (changed.some((sheet) => sheet.reviewVersion !== byPage.get(sheet.page)!.reviewVersion)) {
+        throw new RequestError(409, 'A sheet changed. Reload the sheet index before trying again.');
+      }
+      const excluding = changed.filter((sheet) => byPage.get(sheet.page)!.excluded);
+      if (excluding.length) {
+        const [linked] = await tx.select({ id: floors.id }).from(floors)
+          .where(and(eq(floors.projectId, projectId), inArray(floors.sourcePageId, excluding.map(({ id }) => id)))).limit(1);
+        if (linked) throw new RequestError(409, 'A selected change would exclude a sheet linked to a floor. Unlink that sheet first or keep it in drafting.');
+      }
+      for (const excludedFromDrafting of [true, false]) {
+        const ids = changed.filter((sheet) => byPage.get(sheet.page)!.excluded === excludedFromDrafting).map(({ id }) => id);
+        if (ids.length) await tx.update(planSheets).set({ excludedFromDrafting, reviewVersion: sql`${planSheets.reviewVersion} + 1` })
+          .where(inArray(planSheets.id, ids));
+      }
+      return { updated: changed.length };
+    });
+  });
+
   app.post(`${route}/:setId/sheets/:page`, async (request) => {
     const { projectId, setId, page } = readInput(pageParams, request.params);
     const actor = await requireProject(request, projectId);
@@ -161,6 +201,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       const [sheet] = await tx.select().from(planSheets)
         .where(and(eq(planSheets.planSetId, setId), eq(planSheets.page, page))).for('update');
       if (!sheet) throw new RequestError(404, 'Plan page was not found.');
+      if (input.createFloor && sheet.excludedFromDrafting) throw new RequestError(409, 'Include this sheet in drafting before creating a floor.');
       if (sheet.reviewVersion !== input.reviewVersion) throw new RequestError(409, 'The sheet was updated by someone else. Reload it before saving.');
       const reviewVersion = sheet.reviewVersion + 1;
       await tx.update(planSheets).set({
@@ -185,5 +226,5 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
 const sheetFields = {
   id: planSheets.id, page: planSheets.page, widthPoints: planSheets.widthPoints, heightPoints: planSheets.heightPoints,
   sheetNumber: planSheets.sheetNumber, title: planSheets.title, purpose: planSheets.purpose, floorRange: planSheets.floorRange,
-  readFromPlan: planSheets.readFromPlan, reviewedAt: planSheets.reviewedAt, reviewVersion: planSheets.reviewVersion,
+  excludedFromDrafting: planSheets.excludedFromDrafting, readFromPlan: planSheets.readFromPlan, reviewedAt: planSheets.reviewedAt, reviewVersion: planSheets.reviewVersion,
 };

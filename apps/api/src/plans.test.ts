@@ -200,6 +200,27 @@ test('resumes a partial 50-page PDF upload, deduplicates and reviews with projec
 
   const reviewed = await post(`${sheetUrl}/2`, { ...review, requestId: randomUUID(), createFloor: false, sheetNumber: 'A-102' });
   assert.equal(reviewed.statusCode, 200, reviewed.body);
+  const draftingScope = `${base}/${id}/drafting-scope`;
+  const excludeSecond = { page: 2, reviewVersion: reviewed.json().reviewVersion, excluded: true };
+  const excludeThird = { page: 3, reviewVersion: 0, excluded: true };
+  assert.equal((await post(draftingScope, { changes: [excludeThird, { page: 1, reviewVersion: filed.json().reviewVersion, excluded: true }] })).statusCode, 409);
+  assert.equal((await get(sheetUrl)).json().sheets[2].excludedFromDrafting, false);
+  assert.equal((await post(draftingScope, { changes: [excludeSecond, excludeThird] })).statusCode, 200);
+  assert.equal((await post(draftingScope, { changes: [excludeSecond, excludeThird] })).json().updated, 0);
+  const afterExclusion = (await get(sheetUrl)).json().sheets;
+  assert.equal(afterExclusion.length, 50);
+  assert.equal(afterExclusion[1].excludedFromDrafting, true);
+  assert.equal(afterExclusion[1].title, 'Reviewed plan');
+  assert.ok(afterExclusion[1].reviewedAt);
+  assert.equal(afterExclusion[2].reviewedAt, null);
+  const available = (await get(floorUrl + '/setup')).json().sheets as { id: string }[];
+  assert.equal(available.some(({ id }) => id === sheets[1].id), false);
+  assert.equal((await post(floorUrl + '/page', { sourcePageId: sheets[1].id, mappingVersion: 1 })).statusCode, 404);
+  assert.equal((await post(`${sheetUrl}/2`, { ...review, requestId: randomUUID(), reviewVersion: afterExclusion[1].reviewVersion })).statusCode, 409);
+  assert.equal((await post(draftingScope, { changes: [{ ...excludeSecond, excluded: false }] })).statusCode, 409);
+  assert.equal((await post(draftingScope, {
+    changes: [{ ...excludeSecond, excluded: false, reviewVersion: afterExclusion[1].reviewVersion }],
+  })).statusCode, 200);
   const changed = await post(floorUrl + '/page', { sourcePageId: sheets[1].id, mappingVersion: 1 });
   assert.equal(changed.statusCode, 200, changed.body);
   const setup = (await get(floorUrl + '/setup')).json();

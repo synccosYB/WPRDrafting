@@ -9,6 +9,7 @@ import { RevisionConflict } from '../../../src/domain/revisions.ts';
 import type { DrawingObject, Edit } from '../../../src/domain/revisions.ts';
 import { uuid } from './accounts.ts';
 import { AiProviderError, parseDetection } from './ai-provider.ts';
+import { activeFixtureRules, lockRuleEvidence } from './active-wpr-rules.ts';
 import { aiReferencesPerBatch, batchReferenceEntries, getAiReferenceScope, loadAiReferences, maxAiImageBytes } from './ai-references.ts';
 import { aiBatchProgress, combineAiBatches, combineAiUsage } from './ai-batches.ts';
 import type { AiBatch } from './ai-batches.ts';
@@ -56,10 +57,17 @@ export async function currentAiPin(db: Connection, floor: typeof floors.$inferSe
   const calibration = verified?.transform ?? (revision?.mappingVersion === floor.mappingVersion ? revision.transform : null);
   if (!plan || calibration?.status !== 'confirmed' || calibration.sourcePageId !== source.sourcePageId ||
     calibration.sourceVersion !== source.sourceVersion) return null;
+  const [scope, rules] = await Promise.all([
+    getAiReferenceScope(db, floor.projectId, source.sourcePageId, plan.floorRange ?? plan.title ?? floor.name),
+    activeFixtureRules(db, runtime.provider.model),
+  ]);
+  const ruleVersions = rules.map(({ id, validationId, instruction }) => ({ id, validationId, instruction }));
+  const fingerprint = rules.length ? createHash('sha256').update(scope.fingerprint)
+    .update(JSON.stringify(ruleVersions)).digest('hex') : scope.fingerprint;
   return {
     ...source, mappingVersion: floor.mappingVersion, baseRevision: revision?.number ?? 0, calibrationId: verified?.id ?? null,
     calibration, widthPoints: plan.widthPoints, heightPoints: plan.heightPoints, model: runtime.provider.model, release: runtime.release,
-    referenceScope: await getAiReferenceScope(db, floor.projectId, source.sourcePageId, plan.floorRange ?? plan.title ?? floor.name),
+    referenceScope: { ...scope, fingerprint }, ruleVersions,
   };
 }
 
@@ -88,6 +96,7 @@ export async function reviewedFixtures(tx: Transaction, floor: typeof floors.$in
   if (!job || job.status !== 'succeeded' || !job.result) throw new RevisionConflict('This fixture analysis is unavailable.');
   const [decision] = await tx.select({ id: aiDecisions.jobId }).from(aiDecisions).where(eq(aiDecisions.jobId, job.id));
   if (decision) throw new RevisionConflict('This fixture analysis has already been resolved.');
+  await lockRuleEvidence(tx);
   if (!sameAiPin(job.pin, await currentAiPin(tx, floor, runtime))) throw new RevisionConflict('The saved drawing, selected sheets, or AI model changed. Run a fresh analysis.');
   const choices = new Map(input.review.fixtures.map((choice) => [choice.index, choice.type]));
   const required = job.result.questions.length;
@@ -181,8 +190,12 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
       throw new AiProviderError('None of the reference sheets in this batch could be rendered.');
     }
     const earlierFixtures = earlier?.fixtures.map(({ type, room, point }) => ({ type, room, point }));
+    const rules = job.pin.ruleVersions?.map(({ instruction }) => instruction);
+    const [baseline] = rules?.length && job.pin.baseRevision
+      ? await db.select({ objects: floorRevisions.objects }).from(floorRevisions)
+        .where(and(eq(floorRevisions.floorId, floor.id), eq(floorRevisions.number, job.pin.baseRevision))) : [];
     const response = await runtime.provider.detect({ image, references: [...inputs.values()], earlierFixtures,
-      prompt: job.prompt, signal: AbortSignal.timeout(120_000) });
+      rules, baseline: rules?.length ? baseline?.objects ?? [] : undefined, prompt: job.prompt, signal: AbortSignal.timeout(120_000) });
     const output = parseDetection(response.output);
     for (const fixture of output.fixtures) {
       fixture.referenceEvidence = fixture.referenceEvidence?.filter(({ reference }) => inputs.has(reference)) ?? [];

@@ -85,6 +85,13 @@
       "when": 1797292800011,
       "tag": "0011_wpr_rule_teaching",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797292800012,
+      "tag": "0012_wpr_rule_validation",
+      "breakpoints": true
     }
   ]
 }

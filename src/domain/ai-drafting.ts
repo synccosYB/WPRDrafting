@@ -57,6 +57,7 @@ export type DraftingPin = {
   release: string;
   referenceScope?: ReferenceScope;
   referenceMode?: ReferenceMode;
+  ruleVersions?: { id: string; validationId: string; instruction: string }[];
 };
 export type FixtureReview = {
   fixtures: { index: number; type: FixtureType | null }[];

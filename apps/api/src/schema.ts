@@ -216,3 +216,19 @@ export const floorSetupReceipts = pgTable('floor_setup_receipts', {
   result: jsonb().notNull().$type<{ floorId: string; mappingVersion: number }>(),
   createdAt: createdAt(),
 }, (table) => [unique().on(table.actorId, table.requestId)]);
+
+export const reviewSubmissions = pgTable('review_submissions', {
+  id: uuid().primaryKey(),
+  floorRevisionId: uuid('floor_revision_id').notNull().unique().references(() => floorRevisions.id),
+  submittedBy: uuid('submitted_by').notNull().references(() => users.id),
+  createdAt: createdAt(),
+});
+
+export const reviewDecisions = pgTable('review_decisions', {
+  id: uuid().primaryKey(),
+  submissionId: uuid('submission_id').notNull().unique().references(() => reviewSubmissions.id),
+  reviewerId: uuid('reviewer_id').notNull().references(() => users.id),
+  decision: text({ enum: ['approved', 'rejected'] }).notNull(),
+  reason: text(),
+  createdAt: createdAt(),
+});

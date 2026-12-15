@@ -36,6 +36,13 @@
       "when": 1797292800004,
       "tag": "0004_floor_setup",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797292800005,
+      "tag": "0005_drawing_review",
+      "breakpoints": true
     }
   ]
 }

@@ -11,6 +11,7 @@ import { RevisionConflict } from '../../../src/domain/revisions.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
 import type { Database } from './db.ts';
 import { calibrationSource, linkedSheet } from './floor-setup.ts';
+import { decisionStatus, getRevisionReview, submitRevision } from './drawing-review.ts';
 import { drawingPdf } from './drawing-pdf.ts';
 import type { PlanStorage } from './plan-storage.ts';
 import { saveRevision } from './revision-store.ts';
@@ -97,6 +98,7 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
       savedBy: users.name,
       createdAt: floorRevisions.createdAt,
       objectCount: sql<number>`jsonb_array_length(${floorRevisions.objects})`,
+      reviewStatus: decisionStatus(),
       calibrated: sql<boolean>`coalesce(${floorRevisions.transform}->>'status' = 'confirmed', false)`,
     }).from(floorRevisions).innerJoin(users, eq(users.id, floorRevisions.savedBy))
       .where(eq(floorRevisions.floorId, floorId)).orderBy(desc(floorRevisions.number))
@@ -110,20 +112,20 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
   });
 
   async function authorizedRevision(request: FastifyRequest) {
-    const { floorId, project, projectId } = await access(request);
+    const { actor, floorId, project, projectId } = await access(request);
     const { number } = readInput(revisionNumber, request.params);
     const [revision] = await db.select().from(floorRevisions)
       .where(and(eq(floorRevisions.floorId, floorId), eq(floorRevisions.number, number)));
     if (!revision) throw new RequestError(404, 'Revision was not found.');
-    return { revision, floorId, project, projectId };
+    return { revision, floorId, project, projectId, actor };
   }
 
   app.get(route + '/revisions/:number', async (request) => (await authorizedRevision(request)).revision);
 
-  async function outputFor({ revision, floorId, project, projectId }: Awaited<ReturnType<typeof authorizedRevision>>) {
+  async function outputFor({ revision, floorId, project, projectId, actor }: Awaited<ReturnType<typeof authorizedRevision>>) {
     const transform = revision.transform;
     const checksum = revision.sourceChecksum;
-    const [underlay, details] = await Promise.all([
+    const [underlay, details, review] = await Promise.all([
       transform && checksum ? db.select({
         setId: planSets.id, sheet: planSheets, storageKey: planFiles.storageKey,
       }).from(planSheets).innerJoin(planSets, eq(planSets.id, planSheets.planSetId))
@@ -135,9 +137,10 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
         .where(and(eq(floorDetailConfirmations.floorId, floorId), eq(floorDetailConfirmations.mappingVersion, revision.mappingVersion),
           lte(floorDetailConfirmations.createdAt, revision.createdAt)))
         .orderBy(desc(floorDetailConfirmations.id)).limit(1).then(([row]) => row),
+      getRevisionReview(db, revision, actor),
     ]);
     const output: RevisionOutput = {
-      revision, projectName: project.name, floorName: details?.decisions.floorName?.value || project.floorName,
+      revision, review, projectName: project.name, floorName: details?.decisions.floorName?.value || project.floorName,
       sheetNumber: details?.decisions.sheetNumber?.value || underlay?.sheet.sheetNumber || null,
       takeoff: materialTakeoff(revision),
       source: underlay && transform ? {
@@ -148,6 +151,12 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
     };
     return { output, underlay };
   }
+
+  app.post(route + '/revisions/:number/submit', async (request, reply) => {
+    const { revision, actor } = await authorizedRevision(request);
+    const { requestId } = writeInput(requestSchema, request);
+    return reply.code(201).send(await submitRevision(db, revision.id, actor.id, requestId));
+  });
 
   app.get(route + '/revisions/:number/output', async (request) => {
     return (await outputFor(await authorizedRevision(request))).output;
@@ -174,10 +183,12 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
       if (error instanceof RangeError) throw new RequestError(422, error.message);
       throw error;
     }
-    const file = [filenamePart(saved.project.code, 'WPR'), filenamePart(output.floorName, 'Floor'), filenamePart(output.sheetNumber, 'Sheet'),
-      'R' + saved.revision.number, 'NOT-APPROVED', dayFormat.format(saved.revision.createdAt)].join('_') + '.pdf';
-    return reply.header('Content-Disposition', `attachment; filename="${file}"`).header('X-Content-Type-Options', 'nosniff')
-      .type('application/pdf').send(bytes);
+    const { preview } = readInput(z.object({ preview: z.literal('1').optional() }), request.query);
+    const filename = [filenamePart(saved.project.code, 'WPR'), filenamePart(output.floorName, 'Floor'), filenamePart(output.sheetNumber, 'Sheet'),
+      'R' + saved.revision.number, ...(output.review.status === 'approved' ? [] : ['NOT-APPROVED']),
+      dayFormat.format(saved.revision.createdAt)].join('_') + '.pdf';
+    return reply.header('Content-Disposition', `${preview ? 'inline' : 'attachment'}; filename="${filename}"`)
+      .header('X-Content-Type-Options', 'nosniff').type('application/pdf').send(bytes);
   });
 
   app.post(route + '/revisions', { bodyLimit: 8 * 1024 * 1024 }, async (request, reply) => {

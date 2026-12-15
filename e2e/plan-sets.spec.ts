@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import { openDatabase } from '../apps/api/src/db.ts';
 import { hashPassword } from '../apps/api/src/password.ts';
-import { projectMembers, projects, users } from '../apps/api/src/schema.ts';
+import { projectMembers, projects, userPermissions, users } from '../apps/api/src/schema.ts';
 
 import { readPlanLines } from '../apps/api/src/plan-pdf.ts';
 import { MM_PER_PDF_POINT } from '../src/domain/calibration.ts';
@@ -16,10 +16,14 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   const actor = randomUUID();
   const email = `plan-drafter-${actor}@example.invalid`;
   const password = 'Fixture plan reviewer passphrase';
+  const reviewer = randomUUID();
+  const reviewerEmail = `plan-reviewer-${reviewer}@example.invalid`;
   try {
     await db.insert(users).values({ id: actor, email, name: 'Plan Drafter', role: 'drafter', passwordHash: await hashPassword(password) });
     await db.insert(projects).values({ id, code: id, name: 'Plan review fixture' });
-    await db.insert(projectMembers).values({ projectId: id, userId: actor });
+    await db.insert(users).values({ id: reviewer, email: reviewerEmail, name: 'Independent Reviewer', role: 'drafter', passwordHash: await hashPassword(password) });
+    await db.insert(projectMembers).values([{ projectId: id, userId: actor }, { projectId: id, userId: reviewer }]);
+    await db.insert(userPermissions).values({ userId: reviewer, canReviewDrawings: true });
   } finally {
     await pool.end();
   }
@@ -240,4 +244,32 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   const expectedPaperMm = 1000.10 / 100;
   expect(lines.some(([ax, ay, bx, by]) => Math.abs(Math.hypot(bx - ax, by - ay) * MM_PER_PDF_POINT - expectedPaperMm) < 0.01)).toBe(true);
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+
+  await page.getByRole('button', { name: 'Submit for review' }).click();
+  await expect(page.getByRole('region', { name: 'Review status' })).toHaveText('In review');
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
+  const reviewerContext = await page.context().browser()!.newContext({
+    baseURL: new URL(page.url()).origin, viewport: page.viewportSize()!,
+  });
+  try {
+    const reviewPage = await reviewerContext.newPage();
+    await reviewPage.goto('/sign-in');
+    await reviewPage.getByLabel('Email').fill(reviewerEmail);
+    await reviewPage.getByLabel('Password', { exact: true }).fill(password);
+    await reviewPage.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(reviewPage.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+    await reviewPage.goto('/reviews');
+    await reviewPage.getByRole('link', { name: /Plan review fixture.*Revision 1/ }).click();
+    await expect(reviewPage.getByRole('heading', { name: 'Revision 1 · Read only' })).toBeVisible();
+    await reviewPage.getByRole('button', { name: 'Approve', exact: true }).click();
+    await expect(reviewPage.getByRole('region', { name: 'Review status' })).toHaveText('Approved');
+    const approved = await reviewPage.request.get(pdfPath!);
+    expect(approved.ok()).toBeTruthy();
+    expect(approved.headers()['content-disposition']).not.toContain('NOT-APPROVED');
+    const nextRevision = await reviewPage.request.get(pdfPath!.replace('/1/pdf', '/2/pdf'));
+    expect(nextRevision.headers()['content-disposition']).toContain('NOT-APPROVED');
+  } finally {
+    await reviewerContext.close();
+  }
+
 });

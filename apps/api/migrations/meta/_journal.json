@@ -71,6 +71,13 @@
       "when": 1797292800009,
       "tag": "0009_ai_reference_batches",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797292800010,
+      "tag": "0010_ai_batch_queue",
+      "breakpoints": true
     }
   ]
 }

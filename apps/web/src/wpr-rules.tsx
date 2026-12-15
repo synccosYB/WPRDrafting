@@ -76,6 +76,7 @@ export function WprRules() {
           }, ({ ruleId: savedRule, version }) => {
             element.reset();
             setRule(savedRule);
+            setSheet('');
             setNotice(`Draft version ${version} saved.`);
             result.reload();
           });

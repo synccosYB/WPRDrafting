@@ -1,0 +1,243 @@
+import { and, asc, desc, eq, exists, ilike, or, sql } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { createPasswordLink, email, name, publicUserFields, readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
+import type { AccountOptions } from './accounts.ts';
+import { digest } from './password.ts';
+import { floors, permissionChanges, projectChangeReceipts, projectMembers, projects, sessions, userPermissions, users } from './schema.ts';
+
+const projectInput = requestSchema.extend({
+  code: z.string().trim().min(1).max(40),
+  name,
+  address: z.string().trim().max(240).default(''),
+  members: z.array(uuid).max(100).default([]),
+});
+const idParam = z.object({ id: uuid });
+const search = z.object({ q: z.string().trim().max(120).default(''), page: z.coerce.number().int().min(1).max(10000).default(1) });
+
+export function registerWorkspace(app: FastifyInstance, { db, secret, sendLink }: AccountOptions) {
+  async function setMembers(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], id: string, members: string[]) {
+    if (members.length) {
+      const [active] = await tx.select({ count: sql<number>`count(*)::int` }).from(users)
+        .where(and(eq(users.active, true), or(...members.map((member) => eq(users.id, member)))));
+      if (active?.count !== members.length) throw new RequestError(400, 'Select active project members.');
+    }
+    await tx.delete(projectMembers).where(eq(projectMembers.projectId, id));
+    if (members.length) await tx.insert(projectMembers).values(members.map((userId) => ({ userId, projectId: id })));
+  }
+
+  function access(actor: Awaited<ReturnType<typeof requireUser>>) {
+    if (actor.role === 'admin') return undefined;
+    return exists(db.select({ id: projectMembers.id }).from(projectMembers)
+      .where(and(eq(projectMembers.projectId, projects.id), eq(projectMembers.userId, actor.id))));
+  }
+
+  app.get('/api/projects', async (request) => {
+    const actor = await requireUser(db, request);
+    const { q, page } = readInput(search, request.query);
+    const pattern = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+    const condition = and(access(actor), q ? or(ilike(projects.code, pattern), ilike(projects.name, pattern), ilike(projects.address, pattern)) : undefined);
+    const rows = await db.select({
+      id: projects.id, name: projects.name, code: projects.code, address: projects.address,
+      floorCount: sql<number>`(select count(*)::int from floors f where f.project_id = projects.id)`,
+      lastSaved: sql<string | null>`(select max(r.created_at) from floor_revisions r join floors f on f.id = r.floor_id where f.project_id = projects.id)`,
+    }).from(projects).where(condition).orderBy(asc(projects.code), asc(projects.id)).limit(26).offset((page - 1) * 25);
+    return { projects: rows.slice(0, 25), hasNext: rows.length > 25 };
+  });
+
+  app.get('/api/projects/:id', async (request) => {
+    const actor = await requireUser(db, request);
+    const { id } = readInput(idParam, request.params);
+    const [project] = await db.select().from(projects).where(and(eq(projects.id, id), access(actor)));
+    if (!project) throw new RequestError(404, 'Project was not found.');
+    const [members, projectFloors] = await Promise.all([
+      db.select({ id: users.id, name: users.name }).from(projectMembers)
+        .innerJoin(users, eq(users.id, projectMembers.userId))
+        .where(and(eq(projectMembers.projectId, id), eq(users.active, true))).orderBy(asc(users.name)),
+      db.select({
+        id: floors.id, name: floors.name, linkedSheet: floors.sourcePageId,
+        number: sql<number | null>`(select max(r.number) from floor_revisions r where r.floor_id = floors.id)`,
+        calibrated: sql<boolean>`coalesce((select r.transform ->> 'status' = 'confirmed'
+          from floor_revisions r where r.floor_id = floors.id and r.mapping_version = floors.mapping_version
+          order by r.number desc limit 1), false)`,
+      }).from(floors).where(eq(floors.projectId, id)).orderBy(asc(floors.name)),
+    ]);
+    return { project, members, floors: projectFloors };
+  });
+
+  app.post('/api/projects', async (request, reply) => {
+    await requireUser(db, request, true);
+    const input = writeInput(projectInput, request);
+    await db.transaction(async (tx) => {
+      const [created] = await tx.insert(projects).values({
+        id: input.requestId, code: input.code, name: input.name, address: input.address || null,
+      }).onConflictDoNothing().returning({ id: projects.id });
+      const memberIds = [...new Set(input.members)].sort();
+      if (!created) {
+        const [existing] = await tx.select().from(projects).where(eq(projects.id, input.requestId));
+        const assigned = await tx.select({ id: projectMembers.userId }).from(projectMembers)
+          .where(eq(projectMembers.projectId, input.requestId)).orderBy(asc(projectMembers.userId));
+        if (!existing || existing.code !== input.code || existing.name !== input.name ||
+            (existing.address ?? '') !== input.address || assigned.map(({ id }) => id).join() !== memberIds.join()) {
+          throw new RequestError(409, 'That project code or request ID is already in use.');
+        }
+        return;
+      }
+      await setMembers(tx, created.id, memberIds);
+    });
+    return reply.code(201).send({ id: input.requestId });
+  });
+
+  app.post('/api/projects/:id', async (request) => {
+    const actor = await requireUser(db, request, true);
+    const { id } = readInput(idParam, request.params);
+    const input = writeInput(projectInput, request);
+    const members = [...new Set(input.members)].sort();
+    const values = { code: input.code, name: input.name, address: input.address || null };
+    const payloadHash = digest(JSON.stringify({ id, ...values, members }));
+    await db.transaction(async (tx) => {
+      const [receipt] = await tx.insert(projectChangeReceipts).values({
+        actorId: actor.id, requestId: input.requestId, payloadHash,
+      }).onConflictDoNothing().returning({ id: projectChangeReceipts.id });
+      if (!receipt) {
+        const [prior] = await tx.select().from(projectChangeReceipts).where(and(
+          eq(projectChangeReceipts.actorId, actor.id), eq(projectChangeReceipts.requestId, input.requestId),
+        ));
+        if (prior?.payloadHash !== payloadHash) throw new RequestError(409, 'That request ID was already used.');
+        return;
+      }
+      const [project] = await tx.select({ id: projects.id }).from(projects).where(eq(projects.id, id)).for('update');
+      if (!project) throw new RequestError(404, 'Project was not found.');
+      const [duplicate] = await tx.select({ id: projects.id }).from(projects).where(eq(projects.code, input.code));
+      if (duplicate && duplicate.id !== id) throw new RequestError(409, 'That project code is already in use.');
+      await tx.update(projects).set(values).where(eq(projects.id, id));
+      await setMembers(tx, id, members);
+    }).catch((error: unknown) => {
+      if (error instanceof Error && (error.cause as { code?: string } | undefined)?.code === '23505') {
+        throw new RequestError(409, 'That project code is already in use.');
+      }
+      throw error;
+    });
+    return { id };
+  });
+
+  app.get('/api/users', async (request) => {
+    await requireUser(db, request, true);
+    return db.select({
+      ...publicUserFields,
+      canReviewDrawings: sql<boolean>`coalesce(${userPermissions.canReviewDrawings}, false)`,
+      version: sql<number>`coalesce(${userPermissions.version}, 0)`,
+      invited: sql<boolean>`${users.passwordHash} = '!'`,
+    }).from(users).leftJoin(userPermissions, eq(users.id, userPermissions.userId)).orderBy(asc(users.name), asc(users.id));
+  });
+
+  app.post('/api/users', async (request, reply) => {
+    await requireUser(db, request, true);
+    const input = writeInput(requestSchema.extend({ email, name }), request);
+    if (!sendLink) throw new RequestError(503, 'Invitation email is unavailable. Configure the mail sender and retry.');
+    const [account] = await db.insert(users).values({
+      id: input.requestId, email: input.email, name: input.name, role: 'drafter', passwordHash: '!',
+    }).onConflictDoNothing().returning({ id: users.id });
+    if (!account) {
+      const [pending] = await db.select().from(users).where(eq(users.id, input.requestId));
+      if (!pending?.active || pending.email !== input.email || pending.name !== input.name) {
+        throw new RequestError(409, 'An active user already has that email address.');
+      }
+      if (pending.passwordHash !== '!') return reply.code(201).send({ invited: true });
+    }
+    const token = await createPasswordLink(db, secret, 'invite', input.requestId, input.requestId);
+    try {
+      await sendLink({ to: input.email, kind: 'invite', requestId: input.requestId, token });
+    } catch {
+      throw new RequestError(503, 'The invitation could not be sent. Retry this invitation.');
+    }
+    return reply.code(201).send({ invited: true });
+  });
+
+  app.post('/api/users/:id/invite', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request) => {
+    await requireUser(db, request, true);
+    const { id } = readInput(idParam, request.params);
+    const { requestId } = writeInput(requestSchema, request);
+    if (!sendLink) throw new RequestError(503, 'Invitation email is unavailable. Configure the mail sender and retry.');
+    const [pending] = await db.select({ email: users.email }).from(users)
+      .where(and(eq(users.id, id), eq(users.active, true), eq(users.passwordHash, '!')));
+    if (!pending) throw new RequestError(409, 'This user does not have an active invitation.');
+    const token = await createPasswordLink(db, secret, 'invite', id, requestId);
+    try {
+      await sendLink({ to: pending.email, kind: 'invite', requestId, token });
+    } catch {
+      throw new RequestError(503, 'The invitation could not be sent. Try again.');
+    }
+    return { invited: true };
+  });
+
+  const userChange = requestSchema.extend({ role: z.enum(['drafter', 'admin']), active: z.boolean() });
+  const permissionChange = requestSchema.extend({ canReviewDrawings: z.boolean(), version: z.number().int().min(0) });
+
+  app.post('/api/users/:id', async (request) => {
+    const actor = await requireUser(db, request, true);
+    const { id } = readInput(idParam, request.params);
+    const { requestId, role, active } = writeInput(userChange, request);
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(818224445)`);
+      const [old] = await tx.select(publicUserFields).from(users).where(eq(users.id, id)).for('update');
+      if (!old) throw new RequestError(404, 'User was not found.');
+      const newValue = { role, active };
+      const [receipt] = await tx.select().from(permissionChanges).where(eq(permissionChanges.id, requestId));
+      if (receipt) {
+        const saved = receipt.newValue as Partial<typeof newValue>;
+        if (receipt.actorId !== actor.id || receipt.targetId !== id || saved.role !== role || saved.active !== active) {
+          throw new RequestError(409, 'That request ID was already used.');
+        }
+        return;
+      }
+      if (id === actor.id && (!active || role !== 'admin')) throw new RequestError(409, 'Ask another administrator to change your role or deactivate your account.');
+      await tx.update(users).set(newValue).where(eq(users.id, id));
+      if (!active) await tx.update(sessions).set({ expiresAt: new Date() }).where(eq(sessions.userId, id));
+      await tx.insert(permissionChanges).values({
+        id: requestId, targetId: id, actorId: actor.id, oldValue: { role: old.role, active: old.active }, newValue,
+      });
+    });
+    return { updated: true };
+  });
+
+  app.post('/api/users/:id/permissions', async (request) => {
+    const actor = await requireUser(db, request, true);
+    const { id } = readInput(idParam, request.params);
+    const input = writeInput(permissionChange, request);
+    const version = await db.transaction(async (tx) => {
+      const [target] = await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for('update');
+      if (!target) throw new RequestError(404, 'User was not found.');
+      const [receipt] = await tx.select().from(permissionChanges).where(eq(permissionChanges.id, input.requestId));
+      if (receipt) {
+        const saved = receipt.newValue as Partial<typeof input>;
+        if (receipt.actorId !== actor.id || receipt.targetId !== id ||
+            saved.canReviewDrawings !== input.canReviewDrawings || saved.version !== input.version + 1) {
+          throw new RequestError(409, 'That request ID was already used.');
+        }
+        return saved.version;
+      }
+      const [old] = await tx.select().from(userPermissions).where(eq(userPermissions.userId, id));
+      if ((old?.version ?? 0) !== input.version) throw new RequestError(409, 'The permission changed. Refresh and try again.');
+      const next = { canReviewDrawings: input.canReviewDrawings, version: input.version + 1 };
+      await tx.insert(userPermissions).values({ userId: id, ...next })
+        .onConflictDoUpdate({ target: userPermissions.userId, set: next });
+      await tx.insert(permissionChanges).values({
+        id: input.requestId, targetId: id, actorId: actor.id,
+        oldValue: { canReviewDrawings: old?.canReviewDrawings ?? false, version: input.version }, newValue: next,
+      });
+      return next.version;
+    });
+    return { version };
+  });
+
+  app.get('/api/users/:id/changes', async (request) => {
+    await requireUser(db, request, true);
+    const { id } = readInput(idParam, request.params);
+    return db.select({
+      id: permissionChanges.id, actor: users.name, oldValue: permissionChanges.oldValue,
+      newValue: permissionChanges.newValue, createdAt: permissionChanges.createdAt,
+    }).from(permissionChanges).innerJoin(users, eq(users.id, permissionChanges.actorId))
+      .where(eq(permissionChanges.targetId, id)).orderBy(desc(permissionChanges.createdAt)).limit(50);
+  });
+}

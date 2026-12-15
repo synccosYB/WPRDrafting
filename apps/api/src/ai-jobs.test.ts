@@ -36,12 +36,14 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   const storage = { async read(key: string) { return key === fileId ? bytes : null; }, async write() {}, async remove() {} };
   let calls = 0;
   let malformed = false;
+  let partial = false;
+  let priced = true;
   const runtime = { release: 'fixture', provider: { model: 'fixture', async detect() {
     calls++;
     return { output: { questions: [], fixtures: [{
       type: 'Sink', room: null, confidence: 'low', evidence: 'Oval symbol', uncertainty: null,
       box: { x: 0.1, y: 0.1, width: 0.1, height: 0.1 }, point: { x: malformed ? 1.5 : 0.15, y: 0.15 },
-    }] }, usage: { providerRequestId: 'fixture-response', inputTokens: 12, outputTokens: 8 } };
+    }] }, partial, usage: { providerRequestId: 'fixture-response', inputTokens: 12, outputTokens: 8, providerCostNanoUsd: priced ? 10_000_001 : null } };
   } } };
   const pin = await currentAiPin(db, floor!, runtime);
   assert.ok(pin);
@@ -53,8 +55,11 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   const [done] = await db.select().from(aiJobs).where(eq(aiJobs.id, id));
   assert.equal(done?.status, 'succeeded');
   assert.equal(done.attempts, 2);
+  assert.equal(done.chargeNanoUsd, 13_000_001);
+  assert.ok(done.completedAt);
   assert.ok(done.result?.questions[0]?.includes('Verify this fixture'));
-  assert.equal((await db.select().from(aiUsage).where(eq(aiUsage.jobId, id))).length, 1);
+  const [usage] = await db.select().from(aiUsage).where(eq(aiUsage.jobId, id));
+  assert.equal(usage?.providerCostNanoUsd, 10_000_001);
 
   malformed = true;
   const failedId = randomUUID();
@@ -63,7 +68,26 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   const [failed] = await db.select().from(aiJobs).where(eq(aiJobs.id, failedId));
   assert.equal(failed?.status, 'failed');
   assert.equal(failed.result, null);
+  assert.equal(failed.chargeNanoUsd, 0);
   assert.equal((await db.select().from(floorRevisions).where(eq(floorRevisions.floorId, floorId))).length, 0);
+
+  partial = true;
+  malformed = false;
+  const partialId = randomUUID();
+  await db.insert(aiJobs).values({ id: partialId, floorId, actorId, prompt: 'Detect fixtures', pin });
+  await runAiJob(db, storage, runtime);
+  const [partialResult] = await db.select().from(aiJobs).where(eq(aiJobs.id, partialId));
+  assert.equal(partialResult?.status, 'succeeded');
+  assert.equal(partialResult.chargeNanoUsd, 0);
+
+  partial = false;
+  priced = false;
+  const unpricedId = randomUUID();
+  await db.insert(aiJobs).values({ id: unpricedId, floorId, actorId, prompt: 'Detect fixtures', pin });
+  await runAiJob(db, storage, runtime);
+  const [unpricedResult] = await db.select().from(aiJobs).where(eq(aiJobs.id, unpricedId));
+  assert.equal(unpricedResult?.status, 'succeeded');
+  assert.equal(unpricedResult.chargeNanoUsd, null);
 
   await saveRevision(db, actorId, floorId, { requestId: randomUUID(), baseRevision: 0, mappingVersion: 1, edits: [] });
   await assert.rejects(saveRevision(db, actorId, floorId, {

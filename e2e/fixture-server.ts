@@ -14,7 +14,7 @@ const app = createServer({
   ai: { release: 'fixture', provider: { model: 'fixture-model', async detect() {
     return { output: { fixtures: [{ type: 'Sink', room: 'Bath', confidence: 'low', evidence: 'Oval symbol next to a wall',
       uncertainty: 'Type unclear', box: { x: 0.2, y: 0.3, width: 0.08, height: 0.08 }, point: { x: 0.24, y: 0.34 } }],
-      questions: ['Confirm the room label.'] } };
+      questions: ['Confirm the room label.'] }, usage: { providerRequestId: 'fixture', inputTokens: 120, outputTokens: 25, providerCostNanoUsd: 10_000_000 } };
   } } },
   webRoot: fileURLToPath(new URL('../dist/web/', import.meta.url)),
   accounts: { db, secret, secureCookies: false },

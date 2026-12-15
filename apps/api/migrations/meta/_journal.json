@@ -50,6 +50,13 @@
       "when": 1797292800006,
       "tag": "0006_ai_drafting",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797292800007,
+      "tag": "0007_ai_usage",
+      "breakpoints": true
     }
   ]
 }

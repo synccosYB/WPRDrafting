@@ -39,7 +39,17 @@ export type AiJobView = {
   result: Detection | null;
   decision: 'applied' | 'discarded' | null;
   stale: boolean;
+  model: string;
+  chargeNanoUsd: number | null;
   evidenceUrl: string;
   sheetAspect: number;
   usage: { inputTokens: number; outputTokens: number } | null;
+};
+
+export type AiUsageView = {
+  totals: { analyses: number; inputTokens: number; outputTokens: number; chargeNanoUsd: number; unpriced: number };
+  requests: {
+    id: string; date: string; project: string; user: string; model: string; status: 'succeeded' | 'failed';
+    inputTokens: number | null; outputTokens: number | null; complete: boolean | null; chargeNanoUsd: number | null;
+  }[];
 };

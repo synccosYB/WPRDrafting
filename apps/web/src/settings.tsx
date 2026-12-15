@@ -25,12 +25,12 @@ export function Settings({ actor }: { actor: Account }) {
     <div className="page-title"><h1>Settings</h1></div>
     <section className="panel">
       <h2>Invite a drafter</h2>
-      <form onSubmit={invite} className="form-stack">
+      <form onSubmit={invite} className="invite-form">
         <label>Name<input name="name" required maxLength={120} /></label>
         <label>Email<input name="email" type="email" required /></label>
         <button disabled={write.busy}>Send invitation</button>
         {write.error && <p className="error" role="alert">{write.error}</p>}
-        {invited && <p role="status">Invitation sent.</p>}
+        {invited && <p role="status" className="success-message">Invitation sent.</p>}
       </form>
     </section>
     <section className="panel">
@@ -47,9 +47,10 @@ function UserItem({ user, actor, reload }: { user: User; actor: Account; reload:
   const [resent, setResent] = useState(false);
   const userPath = `/users/${user.id}`;
   return <article className="user-row">
-    <div><strong>{user.name}</strong> <span>{user.invited ? 'Invitation pending' : user.active ? '' : 'Inactive'}</span><p>{user.email}</p></div>
-    <div className="actions">
-      <label>Role<select aria-label={`Role for ${user.name}`} value={user.role} disabled={write.busy || actor.id === user.id}
+    <div><strong>{user.name}</strong>{(!user.active || user.invited) && <> <span className="status-chip status-warning">
+      {user.active ? 'Invitation pending' : 'Inactive'}</span></>}<p>{user.email}</p></div>
+    <div className="actions user-actions">
+      <label className="user-role">Role<select aria-label={`Role for ${user.name}`} value={user.role} disabled={write.busy || actor.id === user.id}
         onChange={(event) => { void write.run(userPath, { role: event.target.value, active: user.active }, reload); }}>
         <option value="drafter">Drafter</option><option value="admin">Administrator</option>
       </select></label>
@@ -61,7 +62,7 @@ function UserItem({ user, actor, reload }: { user: User; actor: Account; reload:
       </button>}
       {user.invited && user.active && <button className="secondary" disabled={write.busy}
         onClick={() => { setResent(false); void write.run(`${userPath}/invite`, {}, () => setResent(true)); }}>Resend invitation</button>}
-      {resent && <span role="status">Invitation sent.</span>}
+      {resent && <span role="status" className="success-message">Invitation sent.</span>}
       <button className="secondary" onClick={() => setHistory(!history)} aria-expanded={history}>Change history</button>
     </div>
     {write.error && <p className="error" role="alert">{write.error}</p>}

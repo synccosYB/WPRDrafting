@@ -29,6 +29,13 @@
       "when": 1797292800003,
       "tag": "0003_plan_sets",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797292800004,
+      "tag": "0004_floor_setup",
+      "breakpoints": true
     }
   ]
 }

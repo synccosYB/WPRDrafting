@@ -111,11 +111,13 @@ function ProjectForm({ close, initial }: { close: () => void; initial?: ProjectD
 type ProjectDetails = {
   project: Project;
   members: { id: string; name: string }[];
-  floors: { id: string; name: string; linkedSheet: string | null; number: number | null; calibrated: boolean }[];
+  floors: { id: string; name: string; linkedSheet: string | null; number: number | null; calibrated: boolean; detailsConfirmed: boolean }[];
 };
 
 export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
   const [edit, setEdit] = useState(false);
+  const [createFloor, setCreateFloor] = useState(false);
+  const write = useWrite();
   const state = useLoad<ProjectDetails>(`/projects/${encodeURIComponent(id)}`);
   if (!state.data) return <LoadState {...state} />;
   const { project, members, floors } = state.data;
@@ -132,16 +134,29 @@ export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
       <div><h2>Members</h2><p>{members.map(({ name }) => name).join(', ') || 'Unassigned'}</p></div>
     </section>
     <section className="panel data-panel">
-      <h2 className="panel-heading">Floors</h2>
+      <div className="floor-table-heading"><h2>Floors</h2><button className="secondary"
+        onClick={() => setCreateFloor(!createFloor)}>{createFloor ? 'Cancel' : 'New floor'}</button></div>
+      {createFloor && <form className="actions floor-create" onSubmit={(event) => {
+        event.preventDefault();
+        const name = new FormData(event.currentTarget).get('name');
+        void write.run<{ floorId: string }>(`/projects/${id}/floors`, { name }, ({ floorId }) =>
+          window.location.assign(`/projects/${id}/floors/${floorId}/setup`));
+      }}>
+        <label>Floor name<input name="name" maxLength={120} required /></label>
+        <button disabled={write.busy}>Create floor</button>
+        {write.error && <p className="error" role="alert">{write.error}</p>}
+      </form>}
       {!floors.length ? <p className="empty-state">There are no floors yet. Add them after the architectural plan set is available.</p> :
         <table className="responsive-table" role="table"><thead role="rowgroup"><tr role="row">
-          <th role="columnheader">Floor</th><th role="columnheader">Setup</th><th role="columnheader">Latest revision</th>
+          <th role="columnheader">Floor</th><th role="columnheader">Setup</th><th role="columnheader">Latest revision</th><th role="columnheader">Action</th>
         </tr></thead>
           <tbody role="rowgroup">{floors.map((floor) => <tr role="row" key={floor.id}>
             <td role="cell" className="primary-cell">{floor.name}</td>
-            <td role="cell" data-label="Setup"><span className={`status-chip ${floor.calibrated ? 'status-success' : 'status-warning'}`}>
-              {!floor.linkedSheet ? 'Sheet missing' : floor.calibrated ? 'Ready' : 'Needs calibration'}</span></td>
+            <td role="cell" data-label="Setup"><span className={`status-chip ${floor.calibrated && floor.detailsConfirmed ? 'status-success' : 'status-warning'}`}>
+              {!floor.linkedSheet ? 'Sheet missing' : !floor.calibrated ? 'Needs calibration' : !floor.detailsConfirmed ? 'Needs review' : 'Ready'}</span></td>
             <td role="cell" data-label="Latest revision">{floor.number ?? '—'}</td>
+            <td role="cell" data-label="Action"><a href={`/projects/${id}/floors/${floor.id}/setup`}
+              aria-label={`Set up ${floor.name}`}>Set up</a></td>
           </tr>)}</tbody>
         </table>}
     </section>

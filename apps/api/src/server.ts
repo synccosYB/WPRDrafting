@@ -6,6 +6,7 @@ import { registerAccounts, RequestError } from './accounts.ts';
 import type { AccountOptions } from './accounts.ts';
 import { registerWorkspace } from './workspace.ts';
 import { registerPlans } from './plans.ts';
+import { registerFloorSetup } from './floor-setup.ts';
 import type { PlanStorage } from './plan-storage.ts';
 
 type ServerOptions = {
@@ -38,6 +39,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
       });
       registerAccounts(api, accounts);
       registerWorkspace(api, accounts);
+      registerFloorSetup(api, accounts.db, planStorage);
       await registerPlans(api, accounts.db, planStorage);
     });
   }
@@ -59,7 +61,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
   });
   if (webRoot) {
     app.register(fastifyStatic, { root: webRoot });
-    for (const route of ['/sign-in', '/setup', '/forgot', '/reset', '/projects', '/projects/:id', '/projects/:id/plans', '/settings']) {
+    for (const route of ['/sign-in', '/setup', '/forgot', '/reset', '/projects', '/projects/:id', '/projects/:id/plans', '/projects/:id/floors/:floorId/setup', '/settings']) {
       app.get(route, async (_request, reply) => reply.sendFile('index.html', { maxAge: 0 }));
     }
   }

@@ -1,3 +1,5 @@
+import type { Calibration } from "../../../src/domain/calibration.ts";
+import type { CalibrationCheck, FloorCalibrationInput, FloorDecisions, FloorSuggestions } from "../../../src/domain/floor-setup.ts";
 import { sql } from 'drizzle-orm';
 import { boolean, check, doublePrecision, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import type { Revision } from '../../../src/domain/revisions.ts';
@@ -150,6 +152,7 @@ export const planSheets = pgTable('plan_sheets', {
   purpose: text().notNull().default('unknown').$type<SheetPurpose>(),
   floorRange: text('floor_range'),
   readFromPlan: jsonb('read_from_plan').notNull().$type<ReadFromPlan>(),
+  setupEvidence: jsonb('setup_evidence').$type<FloorSuggestions>(),
   reviewedBy: uuid('reviewed_by').references(() => users.id),
   reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
   reviewVersion: integer('review_version').notNull().default(0),
@@ -181,3 +184,35 @@ export const planUploadChunks = pgTable('plan_upload_chunks', {
   offset: integer('byte_offset').notNull(),
   sha256: text().notNull(),
 }, (table) => [primaryKey({ columns: [table.uploadId, table.offset] })]);
+
+export const floorDetailConfirmations = pgTable('floor_detail_confirmations', {
+  id: integer().primaryKey().generatedAlwaysAsIdentity(),
+  floorId: uuid('floor_id').notNull().references(() => floors.id),
+  mappingVersion: integer('mapping_version').notNull(),
+  sourcePageId: uuid('source_page_id').notNull().references(() => planSheets.id),
+  decisions: jsonb().notNull().$type<FloorDecisions>(),
+  evidence: jsonb().notNull().$type<FloorSuggestions>(),
+  confirmedBy: uuid('confirmed_by').notNull().references(() => users.id),
+  createdAt: createdAt(),
+});
+
+export const floorCalibrations = pgTable('floor_calibrations', {
+  id: integer().primaryKey().generatedAlwaysAsIdentity(),
+  floorId: uuid('floor_id').notNull().references(() => floors.id),
+  mappingVersion: integer('mapping_version').notNull(),
+  sourcePageId: uuid('source_page_id').notNull().references(() => planSheets.id),
+  transform: jsonb().notNull().$type<Calibration>(),
+  inputs: jsonb().notNull().$type<FloorCalibrationInput>(),
+  verification: jsonb().notNull().$type<CalibrationCheck>(),
+  confirmedBy: uuid('confirmed_by').notNull().references(() => users.id),
+  createdAt: createdAt(),
+});
+
+export const floorSetupReceipts = pgTable('floor_setup_receipts', {
+  id: uuid().primaryKey().defaultRandom(),
+  actorId: uuid('actor_id').notNull().references(() => users.id),
+  requestId: uuid('request_id').notNull(),
+  payloadHash: text('payload_hash').notNull(),
+  result: jsonb().notNull().$type<{ floorId: string; mappingVersion: number }>(),
+  createdAt: createdAt(),
+}, (table) => [unique().on(table.actorId, table.requestId)]);

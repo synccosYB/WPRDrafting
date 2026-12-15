@@ -7,7 +7,8 @@ import { planChunkBytes } from '../../../src/domain/plan-sheets.ts';
 import { openDatabase } from './db.ts';
 import { hashPassword } from './password.ts';
 import type { PlanStorage } from './plan-storage.ts';
-import { floors, planFiles, planSets, projectMembers, projects, users } from './schema.ts';
+import { floorRevisions, floors, planFiles, planSets, planSheets, projectMembers, projects, users } from './schema.ts';
+import { saveRevision } from './revision-store.ts';
 import { createServer } from './server.ts';
 
 async function fixture() {
@@ -15,6 +16,13 @@ async function fixture() {
   for (let i = 1; i <= 50; i++) {
     const page = pdf.addPage([612, 792]);
     page.drawText(`SHEET NO: A-${100 + i}`, { x: 420, y: 72, size: 9 });
+    if (i === 1) {
+      page.drawLine({ start: { x: 50, y: 700 }, end: { x: 150, y: 700 }, thickness: 1 });
+      page.drawText('SCALE: 1:100', { x: 420, y: 120, size: 9 });
+      page.drawText('ELEVATION: 52.50 FT NAVD88', { x: 420, y: 100, size: 9 });
+      page.drawText('DISCIPLINE: PLUMBING', { x: 420, y: 145, size: 9 });
+      page.drawText('DISCIPLINE: MECHANICAL', { x: 420, y: 163, size: 9 });
+    }
     if (i < 50) {
       page.drawText(i === 2 ? 'TITLE: DOOR SCHEDULE' : 'TITLE: FIRST FLOOR PLAN', { x: 420, y: 53, size: 9 });
       page.drawText('LEVELS: LEVEL 1', { x: 420, y: 35, size: 9 });
@@ -142,4 +150,84 @@ test('resumes a partial 50-page PDF upload, deduplicates and reviews with projec
   assert.equal(floor?.sourcePageId, filed.json().sheetId);
   assert.equal(floor?.mappingVersion, 1);
   assert.equal(floor?.name, 'Level 1');
+  assert.ok(floor);
+  const collection = `/api/projects/${projectId}/floors`;
+  const floorUrl = `${collection}/${floor.id}`;
+  const get = (url: string) => app.inject({ url, headers: auth });
+  const post = (url: string, payload: object) => app.inject({
+    method: 'POST', url, headers: auth, payload: { requestId: randomUUID(), ...payload },
+  });
+  assert.equal((await get(`/api/projects/${hiddenId}/floors/${floor.id}/setup`)).statusCode, 404);
+  assert.equal((await post(floorUrl + '/page', { sourcePageId: sheets[1].id, mappingVersion: 1 })).statusCode, 404);
+
+  // Simulate a review from before the floor setup migration.
+  await db.update(planSheets).set({ setupEvidence: null }).where(eq(planSheets.id, floor.sourcePageId!));
+  const lines = await get(floorUrl + '/calibration-lines?mappingVersion=1');
+  assert.equal(lines.statusCode, 200, lines.body);
+  assert.deepEqual(lines.json(), [[50, 92, 150, 92]]);
+  assert.deepEqual((await get(floorUrl + '/calibration-lines?mappingVersion=1')).json(), lines.json());
+  const details = (await get(floorUrl + '/details')).json();
+  assert.equal(details.suggestions.scale.value, '1:100');
+  assert.equal(details.suggestions.elevation.value, '52.50 FT NAVD88');
+  assert.equal(details.suggestions.discipline, undefined);
+  assert.equal(details.suggestions.sheetNumber.evidence.text, 'SHEET NO: A-101');
+  const decisions = {
+    floorName: { choice: 'corrected', value: 'Ground' }, scale: { choice: 'confirmed' },
+    elevation: { choice: 'confirmed' }, sheetNumber: { choice: 'confirmed' }, discipline: { choice: 'unknown' },
+  };
+  const savedDetails = await post(floorUrl + '/details', { mappingVersion: 1, decisions });
+  assert.equal(savedDetails.statusCode, 200, savedDetails.body);
+  assert.deepEqual((await get(floorUrl + '/details')).json().decisions.discipline, { choice: 'unknown', value: null });
+  const pipe = { id: randomUUID(), kind: 'pipe', discipline: 'Plumbing', points: [{ x: 10, y: 20 }, { x: 1000, y: 1200 }] } as const;
+  await saveRevision(db, actorId, floor.id, {
+    requestId: randomUUID(), baseRevision: 0, mappingVersion: 1, edits: [{ type: 'add', object: pipe }],
+  });
+
+  const calibration = {
+    method: 'distance', sheetAnchor: { x: 50, y: 20 }, sheetEnd: { x: 150, y: 20 },
+    distanceMm: 1000, worldAnchor: { x: 500, y: 600 }, handedness: -1, rotationDegrees: 90,
+    check: { sheet: { x: 80, y: 40 }, expected: { x: 700, y: 900 } },
+  };
+  const failed = await post(floorUrl + '/calibration', { mappingVersion: 1,
+    calibration: { ...calibration, check: { ...calibration.check, expected: { x: 700.51, y: 900 } } } });
+  assert.equal(failed.statusCode, 422, failed.body);
+  assert.equal((await get(floorUrl + '/setup')).json().calibration, null);
+  const confirmed = await post(floorUrl + '/calibration', { mappingVersion: 1, calibration });
+  assert.equal(confirmed.statusCode, 200, confirmed.body);
+  assert.equal((await db.select().from(floorRevisions).where(eq(floorRevisions.floorId, floor.id))).length, 1);
+  const saved = await saveRevision(db, actorId, floor.id, { requestId: randomUUID(), baseRevision: 1, mappingVersion: 1, edits: [] });
+  assert.equal(saved.number, 2);
+
+  const reviewed = await post(`${sheetUrl}/2`, { ...review, requestId: randomUUID(), createFloor: false, sheetNumber: 'A-102' });
+  assert.equal(reviewed.statusCode, 200, reviewed.body);
+  const changed = await post(floorUrl + '/page', { sourcePageId: sheets[1].id, mappingVersion: 1 });
+  assert.equal(changed.statusCode, 200, changed.body);
+  const setup = (await get(floorUrl + '/setup')).json();
+  assert.equal(setup.floor.mappingVersion, 2);
+  assert.equal(setup.details.decisions, null);
+  assert.equal(setup.calibration, null);
+  assert.equal((await get(floorUrl + '/calibration-source?mappingVersion=1')).statusCode, 409);
+  assert.equal((await post(floorUrl + '/calibration', { mappingVersion: 1, calibration })).statusCode, 409);
+  const unlinked = await post(floorUrl + '/page', { sourcePageId: null, mappingVersion: 2 });
+  assert.equal(unlinked.json().mappingVersion, 3);
+  const nextRevision = await saveRevision(db, actorId, floor.id, {
+    requestId: randomUUID(), baseRevision: 2, mappingVersion: 3,
+    edits: [{ type: 'underlay', value: { visible: false, opacity: 0.35 } }],
+  });
+  const revisions = await db.select().from(floorRevisions).where(eq(floorRevisions.floorId, floor.id)).orderBy(floorRevisions.number);
+  assert.deepEqual(revisions.map(({ objects }) => objects), [[pipe], [pipe], [pipe]]);
+  assert.equal(revisions[1]?.transform?.status, 'confirmed');
+  assert.equal(revisions.find(({ id }) => id === nextRevision.revisionId)?.transform, null);
+
+  const recreated = await post(collection, { name: 'Second floor' });
+  assert.equal(recreated.statusCode, 201, recreated.body);
+  const secondFloor = `${collection}/${recreated.json().floorId}`;
+  assert.equal((await post(floorUrl + '/page', { sourcePageId: sheets[0].id, mappingVersion: 3 })).statusCode, 200);
+  assert.equal((await post(secondFloor + '/page', { sourcePageId: sheets[0].id, mappingVersion: 0 })).statusCode, 409);
+  const move = { requestId: randomUUID(), sourcePageId: sheets[0].id, mappingVersion: 0, moveFromFloorId: floor.id };
+  const moved = await post(secondFloor + '/page', move);
+  assert.equal(moved.statusCode, 200, moved.body);
+  assert.deepEqual((await post(secondFloor + '/page', move)).json(), moved.json());
+  assert.equal((await get(floorUrl + '/setup')).json().floor.sourcePageId, null);
+  assert.equal((await get(floorUrl + '/setup')).json().floor.mappingVersion, 5);
 });

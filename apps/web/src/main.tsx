@@ -5,6 +5,7 @@ import type { Account } from './api.ts';
 import { AuthPage } from './auth.tsx';
 import { AppFooter, Wordmark } from './brand.tsx';
 import { LoadState, ProjectHome, ProjectList } from './projects.tsx';
+import { FloorSetup } from './floor-setup.tsx';
 import { PlanSets } from './plans.tsx';
 import { Settings } from './settings.tsx';
 import '@fontsource-variable/inter/wght.css';
@@ -47,6 +48,7 @@ function Workspace({ path }: { path: string }) {
   const actor = session.data;
   const isSettings = path === '/settings';
   const projectId = path.startsWith('/projects/') ? path.split('/')[2] : undefined;
+  const floorId = /^\/projects\/[^/]+\/floors\/([^/]+)\/setup$/.exec(path)?.[1];
   const isPlans = Boolean(projectId && path.endsWith('/plans'));
   const browsingProjects = !isSettings && !projectId;
 
@@ -82,7 +84,7 @@ function Workspace({ path }: { path: string }) {
           <span className="menu-icon" aria-hidden="true"><i /><i /><i /></span>
         </button>
         <nav className="breadcrumb" aria-label="Breadcrumb">
-          {projectId ? <><a href="/projects">Projects</a><span aria-hidden="true">/</span><span aria-current="page">{isPlans ? 'Plan Sets' : 'Project overview'}</span></> :
+          {projectId ? <><a href="/projects">Projects</a><span aria-hidden="true">/</span><span aria-current="page">{isPlans ? 'Plan Sets' : floorId ? 'Floor setup' : 'Project overview'}</span></> :
             <span aria-current="page">{isSettings ? 'Settings' : 'Projects'}</span>}
         </nav>
       </div>
@@ -97,7 +99,7 @@ function Workspace({ path }: { path: string }) {
       {write.error && !navigationOpen && <p className="error" role="alert">{write.error}</p>}
       {isSettings ? actor.role === 'admin' ? <Settings actor={actor} /> :
         <p className="error" role="alert">Only administrators can open settings.</p> :
-        projectId ? (isPlans ? <PlanSets id={projectId} /> : <ProjectHome id={projectId} actor={actor} />) : <ProjectList actor={actor} query={search.query}
+        projectId ? (isPlans ? <PlanSets id={projectId} /> : floorId ? <FloorSetup projectId={projectId} floorId={floorId} /> : <ProjectHome id={projectId} actor={actor} />) : <ProjectList actor={actor} query={search.query}
           page={search.page} setPage={(page) => setSearch((value) => ({ ...value, page }))} />}
     </main>
     <AppFooter />

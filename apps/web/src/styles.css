@@ -445,3 +445,16 @@ a.primary-link:hover { background: var(--navy-selected); }
   select.drawing-tool-picker { display: block; flex: 1 1 90px; width: auto; min-width: 60px; }
   .drawing-toolbar button, select.drawing-tool-picker { min-height: 36px; }
 }
+
+.revision-panel { padding: 0; }
+.revision-panel .empty-state, .revision-pages { padding: 14px; }
+.revision-preview { padding: 14px; overflow-wrap: anywhere; }
+.revision-preview .page-title { margin-bottom: 8px; }
+.revision-preview .page-title h2 { margin: 0; }
+.revision-preview .drawing-stage { margin-top: 8px; height: clamp(280px, 58dvh, 620px); }
+.revision-takeoff { margin-top: 16px; }
+.revision-legend { padding: 4px 0; }
+.revision-added { color: var(--success); }
+.revision-changed { color: var(--warning); }
+.revision-removed { color: var(--danger); }
+.revision-history button[aria-pressed="true"] { background: var(--subtle); }

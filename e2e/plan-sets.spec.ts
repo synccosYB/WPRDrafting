@@ -5,6 +5,9 @@ import { openDatabase } from '../apps/api/src/db.ts';
 import { hashPassword } from '../apps/api/src/password.ts';
 import { projectMembers, projects, users } from '../apps/api/src/schema.ts';
 
+import { readPlanLines } from '../apps/api/src/plan-pdf.ts';
+import { MM_PER_PDF_POINT } from '../src/domain/calibration.ts';
+
 test('uploads, calibrates, drafts, saves and preserves the drawing after recalibration', async ({ page }) => {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('Run browser tests against the migrated test database');
@@ -213,4 +216,28 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Unlink sheet' }).click();
   await expect(page.getByRole('button', { name: '3. Calibration' })).toBeDisabled();
+
+  await page.getByRole('link', { name: 'Open drawing', exact: true }).click();
+  await page.getByRole('link', { name: 'Revisions', exact: true }).click();
+  await page.getByRole('button', { name: 'Revision 1', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Revision 1 · Read only' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Save revision/ })).toHaveCount(0);
+  await expect(page.getByRole('img', { name: 'Drawing canvas' })).toBeVisible();
+  await page.getByRole('button', { name: 'Compare with latest' }).click();
+  await expect(page.getByText('Revision 1 → 3', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Material takeoff' }).click();
+  await expect(page.getByText('1,000.10', { exact: true })).toBeVisible();
+  await expect(page.getByText('QA note', { exact: true })).toHaveCount(0);
+  const csvPath = await page.getByRole('link', { name: 'Download CSV' }).getAttribute('href');
+  const csv = await page.request.get(csvPath!);
+  expect(csv.ok()).toBeTruthy();
+  expect(await csv.text()).toContain('1000.10');
+  const pdfPath = await page.getByRole('link', { name: 'Download PDF' }).getAttribute('href');
+  const pdfDownload = await page.request.get(pdfPath!);
+  expect(pdfDownload.ok()).toBeTruthy();
+  expect(pdfDownload.headers()['content-disposition']).toMatch(/_R1_NOT-APPROVED_\d{4}-\d{2}-\d{2}\.pdf/);
+  const lines = await readPlanLines(await pdfDownload.body(), 1);
+  const expectedPaperMm = 1000.10 / 100;
+  expect(lines.some(([ax, ay, bx, by]) => Math.abs(Math.hypot(bx - ax, by - ay) * MM_PER_PDF_POINT - expectedPaperMm) < 0.01)).toBe(true);
+  expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });

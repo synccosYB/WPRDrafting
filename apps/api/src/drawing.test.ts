@@ -52,6 +52,16 @@ test('drawing endpoints authorize project access and serialize saves by differen
   assert.deepEqual(winningResult.revision.objects, [object]);
   assert.deepEqual((await post(won, input)).json(), winningResult);
   assert.equal((await get(outsider, '/revisions/1')).statusCode, 404);
+  assert.equal((await get(outsider, '/revisions')).statusCode, 404);
+  assert.equal((await get(outsider, '/revisions/1/pdf')).statusCode, 404);
+  assert.equal((await get(outsider, '/revisions/1/takeoff.csv')).statusCode, 404);
+  const uncalibrated = await get(won, '/revisions/1/pdf');
+  assert.equal(uncalibrated.statusCode, 409);
+  assert.equal(uncalibrated.json().message, 'Confirm the scale before exporting.');
+  const history = await get(won, '/revisions');
+  assert.equal(history.json().revisions[0].objectCount, 1);
+  assert.equal(history.json().revisions[0].calibrated, false);
+  assert.equal((await get(won, '/revisions/1/output')).json().takeoff[0].lengthMm, null);
   assert.deepEqual((await get(won, '/revisions/1')).json().objects, [object]);
   assert.equal((await get(won, '/revisions/2')).statusCode, 404);
 });

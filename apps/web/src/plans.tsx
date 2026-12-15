@@ -112,14 +112,17 @@ export function PlanSets({ id }: { id: string }) {
           {index.data.planSets.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {plan.pageCount} pages</option>)}
         </select>
       </label>
-      {activeId && <SheetIndex key={activeId} path={`${path}/${activeId}`} selected={page} select={(number) => select(activeId, number)} />}
+      {activeId && <SheetIndex key={activeId} path={`${path}/${activeId}`} projectPath={projectPath}
+        selected={page} select={(number) => select(activeId, number)} />}
     </> : <p>No plan sets have been uploaded.</p>}
   </>;
 }
 
 const imageUrl = (path: string, page: number, width: number) => `/api${path}/pages/${page}/image?width=${width}`;
 
-function SheetIndex({ path, selected, select }: { path: string; selected: number; select: (page: number) => void }) {
+function SheetIndex({ path, projectPath, selected, select }: {
+  path: string; projectPath: string; selected: number; select: (page: number) => void;
+}) {
   const index = useLoad<PlanIndex>(`${path}/sheets`);
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState<Record<number, boolean>>({});
@@ -181,6 +184,7 @@ function SheetIndex({ path, selected, select }: { path: string; selected: number
         </ol> : <p>No sheets were found.</p>}
       </nav>
       {active && <SheetReview key={active.id} path={path} sheet={active} scopeBusy={writeScope.busy} includeForDrafting={included(active)}
+        drawingHref={active.floorId ? `${projectPath}/floors/${encodeURIComponent(active.floorId)}/draft` : undefined}
         onSaved={(floorCreated) => {
           if (floorCreated) setPending((current) => ({ ...current, [active.page]: true }));
           setNotice(floorCreated ? 'Sheet review saved and linked to a drafting floor.' : 'Sheet review saved.');
@@ -190,8 +194,9 @@ function SheetIndex({ path, selected, select }: { path: string; selected: number
   </>;
 }
 
-function SheetReview({ path, sheet, scopeBusy, includeForDrafting, onSaved }: {
-  path: string; sheet: Sheet; scopeBusy: boolean; includeForDrafting: boolean; onSaved: (floorCreated: boolean) => void;
+function SheetReview({ path, sheet, scopeBusy, includeForDrafting, drawingHref, onSaved }: {
+  path: string; sheet: Sheet; scopeBusy: boolean; includeForDrafting: boolean;
+  drawingHref?: string; onSaved: (floorCreated: boolean) => void;
 }) {
   const [purpose, setPurpose] = useState<SheetPurpose>(sheet.purpose);
   const [createFloor, setCreateFloor] = useState(false);
@@ -243,7 +248,10 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, onSaved }: {
       {evidence && <p className="evidence-text" role="status">Page {evidence.page} · {evidence.text}</p>}
     </section>
     <section className="panel">
-      <h2>Review sheet</h2>
+      <div className="page-title">
+        <h2>Review sheet</h2>
+        {drawingHref && <a className="primary-link" href={drawingHref}>Open drawing</a>}
+      </div>
       <form className="form-stack" onSubmit={save}>
         <div className="sheet-fields">
           <div><label>Sheet number<input name="sheetNumber" defaultValue={sheet.sheetNumber ?? ''} maxLength={40} /></label>{source('sheetNumber')}</div>

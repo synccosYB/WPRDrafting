@@ -19,8 +19,15 @@ export type DraftingReference = {
   label: string;
   storageKey: string;
   checksum: string;
+  relevance?: 'recommended' | 'review' | 'unrelated';
 };
+export type ReferenceMode = 'recommended' | 'all';
 export type ReferenceScope = { total: number; fingerprint: string; sheets: DraftingReference[] };
+export type AiReferenceOptions = {
+  selected: number;
+  perBatch: number;
+  sheets: { label: string; href: string; relevance: NonNullable<DraftingReference['relevance']> }[];
+};
 export type ReferenceReview = {
   reference: string;
   label: string;
@@ -49,6 +56,7 @@ export type DraftingPin = {
   model: string;
   release: string;
   referenceScope?: ReferenceScope;
+  referenceMode?: ReferenceMode;
 };
 export type FixtureReview = {
   fixtures: { index: number; type: FixtureType | null }[];
@@ -70,6 +78,7 @@ export type AiJobView = {
   sheetAspect: number;
   usage: { inputTokens: number; outputTokens: number } | null;
   progress?: { batchesDone: number; batchesTotal: number; referencesReviewed: number; referencesTotal: number };
+  referenceMode?: ReferenceMode;
 };
 
 export type AiUsageView = {

@@ -6,6 +6,7 @@ import { PDFDocument } from 'pdf-lib';
 import type { Calibration } from '../../../src/domain/calibration.ts';
 import { currentAiPin, runAiJob, sameAiPin } from './ai-jobs.ts';
 import type { AiProvider } from './ai-provider.ts';
+import { selectAiReferenceMode } from './ai-references.ts';
 import { openDatabase } from './db.ts';
 import { aiDecisions, aiJobs, aiUsage, floorCalibrations, floorRevisions, floors, planFiles, planSets, planSheets, projects, users } from './schema.ts';
 import { saveRevision } from './revision-store.ts';
@@ -116,13 +117,18 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   assert.equal(unpricedResult?.status, 'succeeded');
   assert.equal(unpricedResult.chargeNanoUsd, null);
 
-  await db.insert(planSheets).values([3, 4, 5, 6].map((page) => ({
-    planSetId: plumbingSet, page, widthPoints: 792, heightPoints: 612, readFromPlan: {},
-  })));
+  await db.insert(planSheets).values([
+    { page: 3, sheetNumber: 'P-102', title: 'SECOND FLOOR SANITARY PLAN', purpose: 'floor_plan' as const },
+    { page: 4, sheetNumber: 'P-001', title: 'TITLE SHEET', purpose: 'cover' as const },
+    { page: 5, sheetNumber: 'P-301', title: 'SANITARY RISER DIAGRAM', purpose: 'other' as const },
+    { page: 6, sheetNumber: 'P-302', title: null, purpose: 'unknown' as const },
+  ].map((sheet) => ({ ...sheet, planSetId: plumbingSet, widthPoints: 792, heightPoints: 612, readFromPlan: {} })));
   const fullPin = await currentAiPin(db, floor!, runtime);
   assert.ok(fullPin);
   assert.equal(fullPin.referenceScope?.total, 6);
   assert.equal(fullPin.referenceScope?.sheets.length, 6);
+  assert.deepEqual(selectAiReferenceMode(fullPin, 'recommended')?.referenceScope?.sheets.map(({ page }) => page), [1, 2, 5]);
+  assert.equal(fullPin.referenceScope?.sheets.find(({ page }) => page === 6)?.relevance, 'review');
   const batchedId = randomUUID();
   priced = true;
   await db.insert(aiJobs).values({ id: batchedId, floorId, actorId, prompt: 'Check six references', pin: fullPin, status: 'batch_queued' });

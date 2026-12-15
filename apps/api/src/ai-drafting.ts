@@ -1,11 +1,11 @@
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { AiJobView } from '../../../src/domain/ai-drafting.ts';
+import type { AiJobView, AiReferenceOptions } from '../../../src/domain/ai-drafting.ts';
 import { RevisionConflict } from '../../../src/domain/revisions.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
 import { aiEvidenceUrl, currentAiPin, fixtureReview, reviewedFixtures, sameAiPin } from './ai-jobs.ts';
-import { aiReferencesPerBatch } from './ai-references.ts';
+import { aiReferenceHref, aiReferencesPerBatch, selectAiReferenceMode } from './ai-references.ts';
 import { aiBatchProgress } from './ai-batches.ts';
 import type { AiRuntime } from './ai-jobs.ts';
 import type { Database } from './db.ts';
@@ -18,6 +18,7 @@ const jobId = z.object({ jobId: uuid });
 const version = z.number().int().min(0).max(2147483647);
 const startInput = requestSchema.extend({
   prompt: z.string().trim().min(1).max(1000), baseRevision: version, mappingVersion: version, calibrationId: version.nullable(),
+  referenceMode: z.enum(['recommended', 'all']).default('all'),
 });
 
 export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?: AiRuntime) {
@@ -44,10 +45,17 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       decision, usage, model: job.pin.model, chargeNanoUsd: job.chargeNanoUsd, stale: !sameAiPin(job.pin, pin),
       sheetAspect: job.pin.widthPoints / job.pin.heightPoints,
       progress: aiBatchProgress(job.pin, job.batches),
+      referenceMode: job.pin.referenceMode ?? 'all',
       evidenceUrl: job.result ? await aiEvidenceUrl(db, floor.projectId, job.pin) : '',
     })));
-    return { enabled: Boolean(runtime), ready: pin !== null, jobs: result,
-      references: { selected: pin?.referenceScope?.total ?? 0, perBatch: aiReferencesPerBatch } };
+    const references: AiReferenceOptions = {
+      selected: pin?.referenceScope?.total ?? 0, perBatch: aiReferencesPerBatch,
+      sheets: pin?.referenceScope?.sheets.map((sheet) => ({
+        label: sheet.label, href: aiReferenceHref(floor.projectId, sheet),
+        relevance: sheet.relevance ?? 'review',
+      })) ?? [],
+    };
+    return { enabled: Boolean(runtime), ready: pin !== null, jobs: result, references };
   });
 
   app.post(path, { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }, async (request, reply) => {
@@ -61,12 +69,13 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       const matches = (pin: { baseRevision: number; mappingVersion: number; calibrationId: number | null }) =>
         pin.baseRevision === input.baseRevision && pin.mappingVersion === input.mappingVersion && pin.calibrationId === input.calibrationId;
       if (prior) {
-        if (prior.floorId !== floor.id || prior.actorId !== actor.id || prior.prompt !== input.prompt || !matches(prior.pin)) {
+        if (prior.floorId !== floor.id || prior.actorId !== actor.id || prior.prompt !== input.prompt ||
+          (prior.pin.referenceMode ?? 'all') !== input.referenceMode || !matches(prior.pin)) {
           throw new RequestError(409, 'This request ID is already used.');
         }
         return prior.id;
       }
-      const pin = await currentAiPin(tx, saved, runtime);
+      const pin = selectAiReferenceMode(await currentAiPin(tx, saved, runtime), input.referenceMode);
       if (!pin || !matches(pin)) throw new RequestError(409, 'Confirm plan calibration and reload the drawing before running AI.');
       const active = and(eq(aiJobs.floorId, floor.id), eq(aiJobs.actorId, actor.id),
         inArray(aiJobs.status, ['queued', 'running', 'batch_queued', 'batch_running']));

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { fixtureTypes } from '../../../src/domain/ai-drafting.ts';
-import type { AiJobView, FixtureReview, FixtureSuggestion, FixtureType } from '../../../src/domain/ai-drafting.ts';
+import type { AiJobView, AiReferenceOptions, FixtureReview, FixtureSuggestion, FixtureType, ReferenceMode } from '../../../src/domain/ai-drafting.ts';
 import { sheetToWorld } from '../../../src/domain/calibration.ts';
 import type { DraftSession } from '../../../src/domain/drawing.ts';
 import type { DrawingObject, Edit } from '../../../src/domain/revisions.ts';
@@ -9,7 +9,7 @@ import { api, useWrite } from './api.ts';
 
 type FixtureEdit = Extract<Edit, { type: 'add' | 'replace' }>;
 export type StagedFixtures = { jobId: string; review: FixtureReview; edits: FixtureEdit[] };
-type Jobs = { enabled: boolean; ready: boolean; jobs: AiJobView[]; references: { selected: number; perBatch: number } };
+type Jobs = { enabled: boolean; ready: boolean; jobs: AiJobView[]; references: AiReferenceOptions };
 
 export function AiDrafting({ path, session, busy, staged, onStage, setPreview }: {
   path: string; session: DraftSession; busy: boolean; staged: string | null;
@@ -21,6 +21,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
   const [error, setError] = useState('');
   const [prompt, setPrompt] = useState('Detect visible plumbing fixtures on this floor plan.');
   const [selected, setSelected] = useState('');
+  const [referenceMode, setReferenceMode] = useState<ReferenceMode>('recommended');
   const write = useWrite();
   useEffect(() => {
     const controller = new AbortController();
@@ -39,11 +40,15 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
   }, [url, refresh, session.revision?.number]);
   const current = data?.jobs.find((item) => item.id === selected) ?? data?.jobs[0];
   const active = data?.jobs.some(({ status, stale }) => !stale && (status === 'running' || status === 'queued'));
+  const recommended = data?.references.sheets.filter(({ relevance }) => relevance === 'recommended') ?? [];
+  const uncertain = data?.references.sheets.filter(({ relevance }) => relevance === 'review') ?? [];
+  const referenceCount = referenceMode === 'recommended' ? recommended.length : data?.references.selected ?? 0;
   const reload = () => setRefresh((value) => value + 1);
 
-  function run(text: string) {
+  function run(text: string, mode: ReferenceMode) {
     void write.run<{ id: string }>(url, {
       prompt: text, baseRevision: session.revision?.number ?? 0, mappingVersion: session.mapping.version, calibrationId: session.calibrationId,
+      referenceMode: mode,
     }, ({ id }) => { setSelected(id); reload(); });
   }
   return <section className="ai-drafting form-stack" aria-label="AI drafting">
@@ -51,13 +56,25 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
     {(!data && !error) && <p role="status">Loading analysis…</p>}
     {data && !data.enabled && <p>AI fixture detection is unavailable until a provider is configured.</p>}
     {data?.enabled && !data.ready && <p>Link a plan and confirm calibration before running fixture detection.</p>}
-    {data?.enabled && data.ready && <form className="form-stack" onSubmit={(event) => { event.preventDefault(); run(prompt); }}>
+    {data?.enabled && data.ready && <form className="form-stack" onSubmit={(event) => { event.preventDefault(); run(prompt, referenceMode); }}>
       <label className="form-field">Instructions<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={1000} rows={2} required /></label>
-      <small>{data.references.selected
-        ? `${data.references.selected} additional pages selected in Plan Sets.`
-        : 'No additional pages are selected in Plan Sets.'}
-        {data.references.selected > data.references.perBatch &&
-          ` AI will check them in ${Math.ceil(data.references.selected / data.references.perBatch)} batches.`}</small>
+      {data.references.selected > 0 && <>
+        <label className="form-field">Reference pages<select value={referenceMode}
+          onChange={(event) => setReferenceMode(event.target.value === 'all' ? 'all' : 'recommended')}>
+          <option value="recommended">Recommended for this floor ({recommended.length})</option>
+          <option value="all">All pages selected in Plan Sets ({data.references.selected})</option>
+        </select></label>
+        <details>
+          <summary>Review page recommendations</summary>
+          {recommended.length > 0 && <ReferenceLinks title="Recommended" sheets={recommended} />}
+          {uncertain.length > 0 && <ReferenceLinks title="Relevance needs review" sheets={uncertain} />}
+          <small>{data.references.selected - recommended.length - uncertain.length} pages match other floors, trades, or cover sheets.</small>
+        </details>
+      </>}
+      {referenceCount === 0 && <small>This run will use the calibrated floor sheet. Select all pages to include references outside the recommendation.</small>}
+      {referenceCount > data.references.perBatch && <small>
+        AI will check {referenceCount} reference pages in {Math.ceil(referenceCount / data.references.perBatch)} batches.
+      </small>}
       <small>Your charge appears in AI Usage after the analysis. Failed or incomplete cross-checks are free.</small>
       <button type="submit" disabled={write.busy || busy || active || Boolean(staged) || !prompt.trim()}>Detect plumbing fixtures</button>
     </form>}
@@ -82,12 +99,19 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
         <div className="actions">
           <button type="button" className="secondary" disabled={write.busy || busy || Boolean(staged)}
             onClick={() => void write.run(`${url}/${current.id}/discard`, {}, reload)}>Discard analysis</button>
-          {current.status === 'failed' && <button type="button" className="secondary" onClick={() => run(current.prompt)}
+          {current.status === 'failed' && <button type="button" className="secondary" onClick={() => run(current.prompt, current.referenceMode ?? 'all')}
             disabled={!data?.ready || write.busy || active || busy || Boolean(staged)}>Retry analysis</button>}
         </div>
       </>}
     </>}
   </section>;
+}
+
+function ReferenceLinks({ title, sheets }: { title: string; sheets: AiReferenceOptions['sheets'] }) {
+  return <div>
+    <p>{title} ({sheets.length})</p>
+    <ul>{sheets.map(({ href, label }) => <li key={href}><a href={href} target="_blank" rel="noreferrer">{label}</a></li>)}</ul>
+  </div>;
 }
 
 function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {

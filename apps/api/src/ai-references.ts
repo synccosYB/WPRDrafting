@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { and, asc, eq, ne } from 'drizzle-orm';
-import type { ReferenceScope } from '../../../src/domain/ai-drafting.ts';
+import type { DraftingPin, ReferenceMode, ReferenceScope } from '../../../src/domain/ai-drafting.ts';
 import type { Database } from './db.ts';
 import { renderAiPages } from './ai-pdf-renderer.ts';
 import type { PlanStorage } from './plan-storage.ts';
@@ -19,9 +19,15 @@ function storeys(label: string) {
   ), ([, ordinal, afterLevel, written]) => ordinal ?? afterLevel ?? String(writtenStoreys.indexOf(written!) + 1));
 }
 
-function referencePriority(sheet: { file: string; number: string | null; title: string | null; purpose: string }, storey?: string) {
-  const plumbing = /\bplumbing\b/i.test(`${sheet.title ?? ''} ${sheet.file}`) ||
+type IndexedSheet = { file: string; number: string | null; title: string | null; purpose: string };
+
+function isPlumbing(sheet: IndexedSheet) {
+  return /\bplumbing\b/i.test(`${sheet.title ?? ''} ${sheet.file}`) ||
     /^(?:P|PL|PLBG)[\s.-]*\d/i.test(sheet.number ?? '') || /\bpl\s*[-.]?\.pdf$/i.test(sheet.file);
+}
+
+function referencePriority(sheet: IndexedSheet, storey?: string) {
+  const plumbing = isPlumbing(sheet);
   const schedule = sheet.purpose === 'schedule' || /\bschedules?\b/i.test(sheet.title ?? '');
   const sameStorey = storey && storeys(sheet.title ?? '').includes(storey);
   if (plumbing && (schedule || sameStorey)) return 0;
@@ -30,6 +36,43 @@ function referencePriority(sheet: { file: string; number: string | null; title: 
   if (schedule || plumbing) return 3;
   if (sheet.purpose === 'floor_plan') return 4;
   return sheet.purpose === 'cover' ? 6 : 5;
+}
+
+function referenceRelevance(sheet: IndexedSheet, storey?: string) {
+  const title = sheet.title ?? '';
+  if (sheet.purpose === 'cover' || /\b(?:title sheet|cover sheet|drawing index|table of contents)\b/i.test(title)) return 'unrelated';
+  const plumbing = isPlumbing(sheet) || /\b(?:sanitary|domestic water)\b/i.test(title);
+  const floors = storeys(title);
+  const range = floors.length >= 2 && /\b(?:through|to|thru)\b|\d(?:st|nd|rd|th)\s*[-–]\s*\d/i.test(title);
+  const target = Number(storey);
+  const matches = Boolean(storey && (floors.includes(storey) ||
+    (range && target >= Math.min(...floors.map(Number)) && target <= Math.max(...floors.map(Number)))));
+  if (storey && floors.length && !matches) return 'unrelated';
+  if (storey && !floors.length && /\b(?:cellar|basement|roof)\b/i.test(title) && sheet.purpose === 'floor_plan') return 'unrelated';
+  if (plumbing) {
+    const projectReference = /\b(?:schedules?|risers?|legends?|abbreviations|details?|general notes|isometrics?)\b/i.test(title) ||
+      sheet.purpose === 'schedule' || sheet.purpose === 'detail';
+    return matches || projectReference ? 'recommended' : 'review';
+  }
+  const architectural = /^A[\s.-]*\d/i.test(sheet.number ?? '') || /\barch(?:itectural)?\b/i.test(sheet.file);
+  if (architectural && matches && sheet.purpose === 'floor_plan' && !/\b(?:life safety|egress|demolition)\b/i.test(title)) {
+    return 'recommended';
+  }
+  if (/^\s*(?:E|S|FO|Z|G|LS|SP)[\s.-]*\d/i.test(sheet.number ?? '') ||
+    /\b(?:zoning|energy compliance|structural|fire sprinkler|electrical)\b/i.test(title)) {
+    return 'unrelated';
+  }
+  return 'review';
+}
+
+export function selectAiReferenceMode(pin: DraftingPin | null, mode: ReferenceMode) {
+  if (!pin || !pin.referenceScope || mode === 'all') return pin;
+  const sheets = pin.referenceScope.sheets.filter(({ relevance }) => relevance === 'recommended');
+  return { ...pin, referenceMode: mode, referenceScope: { ...pin.referenceScope, sheets, total: sheets.length } };
+}
+
+export function aiReferenceHref(projectId: string, sheet: { setId: string; page: number }) {
+  return `/projects/${projectId}/plans?set=${sheet.setId}&page=${sheet.page}`;
 }
 
 export async function getAiReferenceScope(db: Connection, projectId: string, primaryId: string,
@@ -49,8 +92,10 @@ export async function getAiReferenceScope(db: Connection, projectId: string, pri
   const fingerprint = createHash('sha256').update('reference-batches-v2').update(JSON.stringify(rows)).digest('hex');
   return {
     total: rows.length, fingerprint,
-    sheets: rows.map(({ id, setId, page, file, number, title, storageKey, checksum }) => ({
-      id, setId, page, label: [file, `Page ${page}`, number, title].filter(Boolean).join(' · '), storageKey, checksum,
+    sheets: rows.map((sheet) => ({
+      id: sheet.id, setId: sheet.setId, page: sheet.page, storageKey: sheet.storageKey, checksum: sheet.checksum,
+      label: [sheet.file, `Page ${sheet.page}`, sheet.number, sheet.title].filter(Boolean).join(' · '),
+      relevance: referenceRelevance(sheet, storey),
     })),
   };
 }
@@ -58,7 +103,7 @@ export async function getAiReferenceScope(db: Connection, projectId: string, pri
 export function batchReferenceEntries(projectId: string, sheets: ReferenceScope['sheets'], offset: number) {
   return sheets.map((sheet, index) => ({
     reference: `R${offset + index + 1}`, label: sheet.label,
-    href: `/projects/${projectId}/plans?set=${sheet.setId}&page=${sheet.page}`, sent: false,
+    href: aiReferenceHref(projectId, sheet), sent: false,
   }));
 }
 

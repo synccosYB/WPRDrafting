@@ -12,3 +12,6 @@ replitManagedMigrations = false
 [[ports]]
 localPort = 3000
 externalPort = 80
+
+[objectStorage]
+defaultBucketID = "replit-objstore-ea31f457-a1c1-4ba1-a191-09a2f3a6e576"

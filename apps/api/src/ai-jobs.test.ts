@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { eq } from 'drizzle-orm';
+import { PDFDocument } from 'pdf-lib';
+import type { Calibration } from '../../../src/domain/calibration.ts';
+import { currentAiPin, runAiJob } from './ai-jobs.ts';
+import { openDatabase } from './db.ts';
+import { aiDecisions, aiJobs, aiUsage, floorCalibrations, floorRevisions, floors, planFiles, planSets, planSheets, projects, users } from './schema.ts';
+import { saveRevision } from './revision-store.ts';
+import { fromPrintedScale } from '../../../src/domain/calibration.ts';
+
+test('a worker reclaims an expired lease once and rejects malformed geometry without altering the drawing', async (t) => {
+  const databaseUrl = process.env.DATABASE_URL;
+  assert.ok(databaseUrl);
+  const { db, pool } = openDatabase(databaseUrl);
+  t.after(() => pool.end());
+  const actorId = randomUUID(), projectId = randomUUID(), fileId = randomUUID(), setId = randomUUID(), sheetId = randomUUID(), floorId = randomUUID();
+  const pdf = await PDFDocument.create();
+  pdf.addPage([612, 792]);
+  const bytes = Buffer.from(await pdf.save());
+  const checksum = createHash('sha256').update(bytes).digest('hex');
+  await db.insert(users).values({ id: actorId, email: `${actorId}@example.invalid`, name: 'QA Drafter', role: 'drafter', passwordHash: 'not used' });
+  await db.insert(projects).values({ id: projectId, code: projectId, name: 'AI fixture test' });
+  await db.insert(planFiles).values({ id: fileId, projectId, name: 'plan.pdf', size: bytes.length, sha256: checksum, storageKey: fileId, uploadedBy: actorId });
+  await db.insert(planSets).values({ id: setId, projectId, fileId, pageCount: 1 });
+  await db.insert(planSheets).values({ id: sheetId, planSetId: setId, page: 1, widthPoints: 612, heightPoints: 792, readFromPlan: {} });
+  const [floor] = await db.insert(floors).values({ id: floorId, projectId, name: 'Level 1', mappingVersion: 1,
+    sourcePageId: sheetId, sourceVersion: 1, sourceChecksum: checksum }).returning();
+  const calibration: Calibration = fromPrintedScale({ sourcePageId: sheetId, sourceVersion: 1, sheetAnchor: { x: 0, y: 0 },
+    worldAnchor: { x: 0, y: 0 }, rotation: 0, handedness: -1 }, 100, 'confirmed');
+  await db.insert(floorCalibrations).values({ floorId, mappingVersion: 1, sourcePageId: sheetId, confirmedBy: actorId, transform: calibration,
+    inputs: { method: 'printed', scaleText: '1:100', sheetAnchor: { x: 0, y: 0 }, worldAnchor: { x: 0, y: 0 }, rotationDegrees: 0,
+      handedness: -1, check: { sheet: { x: 72, y: 0 }, expected: { x: 2540, y: 0 } } },
+    verification: { actual: { x: 2540, y: 0 }, expected: { x: 2540, y: 0 }, errorMm: 0, passed: true } });
+  const storage = { async read(key: string) { return key === fileId ? bytes : null; }, async write() {}, async remove() {} };
+  let calls = 0;
+  let malformed = false;
+  const runtime = { release: 'fixture', provider: { model: 'fixture', async detect() {
+    calls++;
+    return { output: { questions: [], fixtures: [{
+      type: 'Sink', room: null, confidence: 'low', evidence: 'Oval symbol', uncertainty: null,
+      box: { x: 0.1, y: 0.1, width: 0.1, height: 0.1 }, point: { x: malformed ? 1.5 : 0.15, y: 0.15 },
+    }] }, usage: { providerRequestId: 'fixture-response', inputTokens: 12, outputTokens: 8 } };
+  } } };
+  const pin = await currentAiPin(db, floor!, runtime);
+  assert.ok(pin);
+  const id = randomUUID();
+  await db.insert(aiJobs).values({ id, floorId, actorId, prompt: 'Detect fixtures', pin, status: 'running', attempts: 1,
+    fencingToken: randomUUID(), leaseUntil: new Date(Date.now() - 5000) });
+  await Promise.all([runAiJob(db, storage, runtime), runAiJob(db, storage, runtime)]);
+  assert.equal(calls, 1);
+  const [done] = await db.select().from(aiJobs).where(eq(aiJobs.id, id));
+  assert.equal(done?.status, 'succeeded');
+  assert.equal(done.attempts, 2);
+  assert.ok(done.result?.questions[0]?.includes('Verify this fixture'));
+  assert.equal((await db.select().from(aiUsage).where(eq(aiUsage.jobId, id))).length, 1);
+
+  malformed = true;
+  const failedId = randomUUID();
+  await db.insert(aiJobs).values({ id: failedId, floorId, actorId, prompt: 'Detect fixtures', pin });
+  await runAiJob(db, storage, runtime);
+  const [failed] = await db.select().from(aiJobs).where(eq(aiJobs.id, failedId));
+  assert.equal(failed?.status, 'failed');
+  assert.equal(failed.result, null);
+  assert.equal((await db.select().from(floorRevisions).where(eq(floorRevisions.floorId, floorId))).length, 0);
+
+  await saveRevision(db, actorId, floorId, { requestId: randomUUID(), baseRevision: 0, mappingVersion: 1, edits: [] });
+  await assert.rejects(saveRevision(db, actorId, floorId, {
+    requestId: randomUUID(), baseRevision: 1, mappingVersion: 1, edits: [{ type: 'underlay', value: { visible: false, opacity: 0.5 } }],
+    aiReview: { jobId: id, review: { fixtures: [{ index: 0, type: 'Sink' }], questions: [{ index: 0, resolution: 'Checked' }], note: 'Reviewed' } },
+  }, runtime), /Run a fresh analysis/);
+  assert.equal((await db.select().from(aiDecisions).where(eq(aiDecisions.jobId, id))).length, 0);
+});

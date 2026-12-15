@@ -12,6 +12,7 @@ import type { Mark, Size, Tool, View } from './drawing-geometry.ts';
 
 type ShapeMark = { object: DrawingObject; kind: Mark };
 type CanvasProps = {
+  proposals?: readonly DrawingObject[];
   session: DraftSession; objects: readonly DrawingObject[]; marks: readonly ShapeMark[]; underlay: Underlay;
   lines: readonly PlanLine[]; snap: boolean; frozen: boolean; fitMarks?: boolean;
   tool: Tool; selected: string; anchor: Point | null; cursor: Point | null;
@@ -97,6 +98,22 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
         ctx.strokeRect(screen.x - 3, screen.y - 3, 6, 6);
       }
     }
+  }
+  if (props.proposals?.length) {
+    ctx.save();
+    ctx.globalAlpha = 0.75;
+    ctx.setLineDash([3, 3]);
+    for (const object of props.proposals) {
+      shape(ctx, object, view, { color: '#17628b', width: 2 });
+      const first = object.points[0];
+      if (first) {
+        const point = toScreen(first, view);
+        ctx.font = '11px Inter Variable, system-ui, sans-serif';
+        ctx.fillStyle = '#17628b';
+        ctx.fillText('AI', point.x + 9, point.y - 7);
+      }
+    }
+    ctx.restore();
   }
   if (props.anchor && props.cursor) {
     const a = toScreen(props.anchor, view);

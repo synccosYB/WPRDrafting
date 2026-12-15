@@ -1,9 +1,12 @@
+import type { FixtureReview } from '../../../src/domain/ai-drafting.ts';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { maxDrawingObjects, sameCalibration } from '../../../src/domain/drawing.ts';
 import { buildRevision, RevisionConflict } from '../../../src/domain/revisions.ts';
 import type { Edit } from '../../../src/domain/revisions.ts';
+import { matchesSeedEdits, reviewedFixtures } from './ai-jobs.ts';
+import type { AiRuntime } from './ai-jobs.ts';
 import type { Database } from './db.ts';
-import { floorCalibrations, floorRevisions, floors, requestReceipts } from './schema.ts';
+import { aiDecisions, floorCalibrations, floorRevisions, floors, requestReceipts } from './schema.ts';
 
 type SaveRequest = Readonly<{
   requestId: string;
@@ -11,16 +14,17 @@ type SaveRequest = Readonly<{
   mappingVersion: number;
   setupCalibrationId?: number | null;
   edits: readonly Edit[];
+  aiReview?: { jobId: string; review: FixtureReview };
 }>;
 
-export async function saveRevision(db: Database, actorId: string, floorId: string, request: SaveRequest) {
+export async function saveRevision(db: Database, actorId: string, floorId: string, request: SaveRequest, ai?: AiRuntime) {
   const actor = actorId.toLowerCase();
   const floorKey = floorId.toLowerCase();
   const requestId = request.requestId.toLowerCase();
   return db.transaction(async (tx) => {
     const payload = JSON.stringify({
       action: 'saveRevision', floorId: floorKey, baseRevision: request.baseRevision,
-      mappingVersion: request.mappingVersion, setupCalibrationId: request.setupCalibrationId, edits: request.edits,
+      mappingVersion: request.mappingVersion, setupCalibrationId: request.setupCalibrationId, edits: request.edits, aiReview: request.aiReview,
     });
     const [fingerprint] = (await tx.execute<{ hash: string }>(sql`
       select encode(sha256(convert_to((${payload}::jsonb)::text, 'UTF8')), 'hex') as hash
@@ -50,6 +54,10 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
         request.setupCalibrationId !== (verified?.id ?? null)) {
       throw new RevisionConflict('The floor calibration changed. Reload the drawing before saving your edits.');
     }
+    if (request.aiReview) {
+      const seed = await reviewedFixtures(tx, floor, actor, request.aiReview, ai);
+      if (!matchesSeedEdits(seed, request.edits)) throw new RangeError('The fixture edits do not match the reviewed analysis.');
+    }
     const edits = [...request.edits];
     if (verified && !edits.some(({ type }) => type === 'calibration') &&
         (previous?.mappingVersion !== floor.mappingVersion || !sameCalibration(previous.transform, verified.transform))) {
@@ -67,6 +75,9 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
     const [saved] = await tx.insert(floorRevisions).values({ ...revision, floorId: floorKey, savedBy: actor })
       .returning({ revisionId: floorRevisions.id, number: floorRevisions.number });
     if (!saved) throw new Error('Revision insert did not return a result');
+    if (request.aiReview) await tx.insert(aiDecisions).values({
+      jobId: request.aiReview.jobId, review: request.aiReview.review, decision: 'applied', revisionId: saved.revisionId,
+    });
     await tx.insert(requestReceipts).values({
       requestId, actorId: actor, payloadHash: fingerprint.hash, result: saved,
     });

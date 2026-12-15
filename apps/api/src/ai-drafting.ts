@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AiJobView } from '../../../src/domain/ai-drafting.ts';
@@ -65,6 +65,14 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       }
       const pin = await currentAiPin(tx, saved, runtime);
       if (!pin || !matches(pin)) throw new RequestError(409, 'Confirm plan calibration and reload the drawing before running AI.');
+      const active = and(eq(aiJobs.floorId, floor.id), eq(aiJobs.actorId, actor.id),
+        inArray(aiJobs.status, ['queued', 'running']));
+      const [pending] = await tx.select({ id: aiJobs.id, pin: aiJobs.pin }).from(aiJobs).where(active);
+      if (pending && !sameAiPin(pending.pin, pin)) {
+        await tx.update(aiJobs).set({ status: 'failed', completedAt: new Date(), chargeNanoUsd: 0, leaseUntil: null,
+          fencingToken: null, error: 'The drawing, selected sheets, or analysis configuration changed.' })
+          .where(and(active, eq(aiJobs.id, pending.id)));
+      }
       const [job] = await tx.insert(aiJobs).values({ id: input.requestId, floorId: floor.id, actorId: actor.id, prompt: input.prompt, pin })
         .onConflictDoNothing().returning({ id: aiJobs.id });
       if (!job) throw new RequestError(409, 'An analysis is already running, or this request ID has been used.');

@@ -38,7 +38,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
     return () => { controller.abort(); clearTimeout(timer); };
   }, [url, refresh, session.revision?.number]);
   const current = data?.jobs.find((item) => item.id === selected) ?? data?.jobs[0];
-  const active = data?.jobs.some(({ status }) => status === 'running' || status === 'queued');
+  const active = data?.jobs.some(({ status, stale }) => !stale && (status === 'running' || status === 'queued'));
   const reload = () => setRefresh((value) => value + 1);
 
   function run(text: string) {
@@ -67,6 +67,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
     {(error || write.error) && <p className="error" role="alert">{error || write.error}</p>}
     {current && <>
       <p role="status">{current.decision === 'applied' ? 'Saved with drawing' : current.decision === 'discarded' ? 'Discarded' :
+        current.stale && (current.status === 'queued' || current.status === 'running') ? 'Analysis is outdated. Start a fresh analysis.' :
         current.status === 'queued' ? 'Queued' : current.status === 'running' ? 'Analyzing plan…' :
           current.status === 'failed' ? current.error ?? 'Analysis failed.' : 'Analysis ready to review'}</p>
       <small>{current.model}{current.chargeNanoUsd != null && ` · ${formatAiCharge(current.chargeNanoUsd)} charged`}</small>

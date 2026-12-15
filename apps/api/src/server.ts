@@ -23,10 +23,9 @@ type ServerOptions = {
   accounts?: AccountOptions;
   planStorage?: PlanStorage;
   ai?: AiRuntime;
-  aiPriceCents?: number | null;
 };
 
-export function createServer({ commit, checkDatabase, logger = false, webRoot, accounts, planStorage, ai, aiPriceCents = ai?.priceCents ?? null }: ServerOptions) {
+export function createServer({ commit, checkDatabase, logger = false, webRoot, accounts, planStorage, ai }: ServerOptions) {
   const app = fastify({ logger, bodyLimit: 32 * 1024 });
   if (accounts) {
     if (planStorage && ai) {
@@ -55,7 +54,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
       const runtime = planStorage ? ai : undefined;
       registerDrawing(api, accounts.db, planStorage, runtime);
       registerAiDrafting(api, accounts.db, runtime);
-      registerAiUsage(api, accounts.db, aiPriceCents);
+      registerAiUsage(api, accounts.db);
       registerDrawingReview(api, accounts.db);
       await registerPlans(api, accounts.db, planStorage);
     });

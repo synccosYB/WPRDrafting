@@ -9,7 +9,7 @@ import { api, useWrite } from './api.ts';
 
 type FixtureEdit = Extract<Edit, { type: 'add' | 'replace' }>;
 export type StagedFixtures = { jobId: string; review: FixtureReview; edits: FixtureEdit[] };
-type Jobs = { enabled: boolean; ready: boolean; priceCents: number | null; jobs: AiJobView[] };
+type Jobs = { enabled: boolean; ready: boolean; jobs: AiJobView[] };
 
 export function AiDrafting({ path, session, busy, staged, onStage, setPreview }: {
   path: string; session: DraftSession; busy: boolean; staged: string | null;
@@ -43,7 +43,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
 
   function run(text: string) {
     void write.run<{ id: string }>(url, {
-      prompt: text, baseRevision: session.revision?.number ?? 0, mappingVersion: session.mapping.version, calibrationId: session.calibrationId, quotedPriceCents: data?.priceCents ?? null,
+      prompt: text, baseRevision: session.revision?.number ?? 0, mappingVersion: session.mapping.version, calibrationId: session.calibrationId,
     }, ({ id }) => { setSelected(id); reload(); });
   }
   return <section className="ai-drafting form-stack" aria-label="AI drafting">
@@ -53,8 +53,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
     {data?.enabled && !data.ready && <p>Link a plan and confirm calibration before running fixture detection.</p>}
     {data?.enabled && data.ready && <form className="form-stack" onSubmit={(event) => { event.preventDefault(); run(prompt); }}>
       <label className="form-field">Instructions<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={1000} rows={2} required /></label>
-      <small>{data.priceCents == null ? 'No charge for this analysis.' :
-        `${formatAiCharge(data.priceCents)} per completed analysis. Failed or incomplete cross-checks are free.`}</small>
+      <small>Model usage cost plus 30%. Your charge appears after the analysis. Failed or incomplete cross-checks are free.</small>
       <button type="submit" disabled={write.busy || busy || active || Boolean(staged) || !prompt.trim()}>Detect plumbing fixtures</button>
     </form>}
     {data && data.jobs.length > 1 && <label>Analysis history<select value={current?.id} onChange={(event) => setSelected(event.target.value)}>
@@ -65,7 +64,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
       <p role="status">{current.decision === 'applied' ? 'Saved with drawing' : current.decision === 'discarded' ? 'Discarded' :
         current.status === 'queued' ? 'Queued' : current.status === 'running' ? 'Analyzing plan…' :
           current.status === 'failed' ? current.error ?? 'Analysis failed.' : 'Analysis ready to review'}</p>
-      <small>{current.model}{current.chargeCents != null && ` · ${formatAiCharge(current.chargeCents)} charged`}</small>
+      <small>{current.model}{current.chargeNanoUsd != null && ` · ${formatAiCharge(current.chargeNanoUsd)} charged`}</small>
       {current.usage && <small>{current.usage.inputTokens.toLocaleString('en-US')} input tokens · {current.usage.outputTokens.toLocaleString('en-US')} output tokens</small>}
       {!current.decision && (current.status === 'succeeded' || current.status === 'failed') && <>
         {current.stale && <p>The saved drawing or plan changed. Run a fresh analysis to apply suggestions.</p>}

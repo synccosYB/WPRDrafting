@@ -15,7 +15,7 @@ const ids = z.object({ projectId: uuid, floorId: uuid });
 const jobId = z.object({ jobId: uuid });
 const version = z.number().int().min(0).max(2147483647);
 const startInput = requestSchema.extend({
-  prompt: z.string().trim().min(1).max(1000), baseRevision: version, mappingVersion: version, calibrationId: version.nullable(), quotedPriceCents: version.nullable().optional(),
+  prompt: z.string().trim().min(1).max(1000), baseRevision: version, mappingVersion: version, calibrationId: version.nullable(),
 });
 
 export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?: AiRuntime) {
@@ -38,11 +38,11 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
     const pin = await currentAiPin(db, floor, runtime);
     const result: AiJobView[] = await Promise.all(jobs.map(async ({ job, decision, usage }) => ({
       id: job.id, status: job.status, prompt: job.prompt, attempts: job.attempts, result: job.result, error: job.error,
-      decision, usage, model: job.pin.model, chargeCents: job.chargeCents, stale: !sameAiPin(job.pin, pin),
+      decision, usage, model: job.pin.model, chargeNanoUsd: job.chargeNanoUsd, stale: !sameAiPin(job.pin, pin),
       sheetAspect: job.pin.widthPoints / job.pin.heightPoints,
       evidenceUrl: job.result ? await aiEvidenceUrl(db, floor.projectId, job.pin) : '',
     })));
-    return { enabled: Boolean(runtime), ready: pin !== null, jobs: result, priceCents: runtime?.priceCents ?? null };
+    return { enabled: Boolean(runtime), ready: pin !== null, jobs: result };
   });
 
   app.post(path, { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }, async (request, reply) => {
@@ -61,13 +61,9 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
         }
         return prior.id;
       }
-      const priceCents = runtime.priceCents ?? null;
-      if (priceCents !== (input.quotedPriceCents ?? null)) {
-        throw new RequestError(409, 'The analysis price changed. Check the current price and try again.');
-      }
       const pin = await currentAiPin(tx, saved, runtime);
       if (!pin || !matches(pin)) throw new RequestError(409, 'Confirm plan calibration and reload the drawing before running AI.');
-      const [job] = await tx.insert(aiJobs).values({ id: input.requestId, floorId: floor.id, actorId: actor.id, prompt: input.prompt, pin, quotedPriceCents: priceCents })
+      const [job] = await tx.insert(aiJobs).values({ id: input.requestId, floorId: floor.id, actorId: actor.id, prompt: input.prompt, pin })
         .onConflictDoNothing().returning({ id: aiJobs.id });
       if (!job) throw new RequestError(409, 'An analysis is already running, or this request ID has been used.');
       return job.id;

@@ -11,7 +11,7 @@ const sink: FixtureSuggestion = { type: 'Sink', room: 'Kitchen', confidence: 'hi
 
 function model(name: string, ...fixtures: FixtureSuggestion[]): AiProvider {
   return { model: name, async detect() {
-    return { output: { fixtures, questions: [] }, usage: { providerRequestId: name, inputTokens: 30, outputTokens: 10 } };
+    return { output: { fixtures, questions: [] }, usage: { providerRequestId: name, inputTokens: 30, outputTokens: 10, providerCostNanoUsd: 2_050 } };
   } };
 }
 
@@ -21,7 +21,7 @@ test('configured models are distinct, limited, and corroborate the same fixture 
   const result = await consensus.detect(input);
   assert.equal(consensus.model, 'first + second + third');
   assert.deepEqual(parseDetection(result.output).fixtures, [sink]);
-  assert.deepEqual(result.usage, { providerRequestId: 'first, second, third', inputTokens: 90, outputTokens: 30, complete: true });
+  assert.deepEqual(result.usage, { providerRequestId: 'first, second, third', inputTokens: 90, outputTokens: 30, complete: true, providerCostNanoUsd: 6_150 });
 });
 
 test('conflicting types, unreadable labels and uncorroborated fixtures require review', async () => {
@@ -39,6 +39,7 @@ test('a missing cross-check is visible and all-provider failures surface for ret
   const partial = await crossCheckFixtures(model('first', sink), [offline]).detect(input);
   assert.equal(partial.partial, true);
   assert.equal(partial.usage?.complete, false);
+  assert.equal(partial.usage?.providerCostNanoUsd, null);
   assert.match(parseDetection(partial.output).questions[0] ?? '', /offline/);
   await assert.rejects(crossCheckFixtures(offline, [model('malformed', { ...sink, point: { x: 1, y: 1 } })]).detect(input),
     (error) => error instanceof AiProviderError && error.retryable);

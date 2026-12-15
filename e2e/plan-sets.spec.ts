@@ -219,7 +219,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
 
   await page.getByRole('button', { name: 'AI drafting', exact: true }).click();
   const detection = page.getByRole('button', { name: 'Detect plumbing fixtures', exact: true });
-  await expect(page.getByText(/\$1\.75 per completed analysis/)).toBeVisible();
+  await expect(page.getByText(/Model usage cost plus 30%/)).toBeVisible();
   await detection.click();
   await expect(page.getByText('Analysis ready to review', { exact: true })).toBeVisible({ timeout: 12000 });
   await expect(page.getByText('Type unclear', { exact: true })).toBeVisible();
@@ -309,7 +309,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   if (page.viewportSize()!.width <= 760) await page.getByRole('button', { name: 'Open workspace menu' }).click();
   await page.getByRole('link', { name: 'AI Usage', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'AI Usage' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Usage totals' })).toContainText('$3.50');
+  await expect(page.getByRole('region', { name: 'Usage totals' })).toContainText('$0.026');
   await expect(page.getByText('120 input · 25 output', { exact: true })).toHaveCount(2);
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });

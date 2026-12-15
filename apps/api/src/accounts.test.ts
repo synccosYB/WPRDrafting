@@ -22,7 +22,6 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   const delivered: Parameters<SendLink>[0][] = [];
   const app = createServer({
     commit: 'auth-test',
-    aiPriceCents: 250,
     checkDatabase: async () => {},
     accounts: {
       db: database.db, secret: 'local-auth-test-secret-at-least-32-bytes', setupToken: 'fixture-setup-token',
@@ -103,21 +102,20 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
     pin: { model: 'test-model' } as DraftingPin, result: { fixtures: [], questions: [] } };
   const billedJob = randomUUID();
   await database.db.insert(aiJobs).values([
-    { ...request, id: billedJob, actorId: drafterUser.json().id, quotedPriceCents: 175, chargeCents: 175 },
+    { ...request, id: billedJob, actorId: drafterUser.json().id, chargeNanoUsd: 13_000_000 },
     { ...request, id: randomUUID(), actorId: adminUser.json().id },
   ]);
   await database.db.insert(aiUsage).values({ jobId: billedJob, providerRequestId: 'redacted', inputTokens: 120, outputTokens: 60 });
   assert.equal((await get('/ai-usage')).statusCode, 401);
   assert.equal((await get('/settings/ai-usage', drafterCookie)).statusCode, 403);
   const own = (await get('/ai-usage', drafterCookie)).json();
-  assert.equal(own.priceCents, 250);
-  assert.deepEqual(own.totals, { analyses: 1, inputTokens: 120, outputTokens: 60, chargeCents: 175, unpriced: 0 });
+  assert.deepEqual(own.totals, { analyses: 1, inputTokens: 120, outputTokens: 60, chargeNanoUsd: 13_000_000, unpriced: 0 });
   assert.equal(own.requests[0].project, 'Assigned');
   assert.doesNotMatch(JSON.stringify(own), /redacted|Fixture test/);
   const all = (await get('/settings/ai-usage', adminCookie)).json();
   assert.equal(all.totals.analyses, 2);
   assert.equal(all.totals.unpriced, 1);
-  assert.equal(all.totals.chargeCents, 175);
+  assert.equal(all.totals.chargeNanoUsd, 13_000_000);
 
   const grant = { canReviewDrawings: true, version: 0, requestId: randomUUID() };
   const permission = await post(`/users/${inviteRequest}/permissions`, grant, adminCookie);
@@ -134,7 +132,7 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   assert.equal((await post('/auth/forgot', { email: worker.email })).statusCode, 200);
   const afterRemoval = (await get('/ai-usage', drafterCookie)).json();
   assert.equal(afterRemoval.requests[0].project, 'Project no longer accessible');
-  assert.equal(afterRemoval.totals.chargeCents, 175);
+  assert.equal(afterRemoval.totals.chargeNanoUsd, 13_000_000);
   const reset = delivered.at(-1)!;
   assert.equal(reset.kind, 'reset');
   const sentCount = delivered.length;

@@ -67,7 +67,7 @@ export function crossCheckFixtures(primary: AiProvider, reviewers: AiProvider[])
       const unavailable: string[] = [];
       const questions = new Set<string>();
       const receipts: string[] = [];
-      let inputTokens = 0, outputTokens = 0;
+      let inputTokens = 0, outputTokens = 0, providerCostNanoUsd = 0, pricedPasses = 0;
       for (const [index, result] of results.entries()) {
         const { model } = providers[index]!;
         if (result.status === 'rejected') {
@@ -81,6 +81,10 @@ export function crossCheckFixtures(primary: AiProvider, reviewers: AiProvider[])
           receipts.push(usage.providerRequestId);
           inputTokens += usage.inputTokens;
           outputTokens += usage.outputTokens;
+          if (usage.providerCostNanoUsd != null && usage.complete !== false) {
+            providerCostNanoUsd += usage.providerCostNanoUsd;
+            pricedPasses++;
+          }
         }
       }
       if (unavailable.length === providers.length) {
@@ -94,7 +98,9 @@ export function crossCheckFixtures(primary: AiProvider, reviewers: AiProvider[])
       return {
         output: { fixtures: locations.map((location) => reconcile(location, providers.length)), questions: [...questions] },
         partial: unavailable.length > 0,
-        usage: receipts.length ? { providerRequestId: receipts.join(', '), inputTokens, outputTokens, complete: receipts.length === providers.length } : undefined,
+        usage: receipts.length ? { providerRequestId: receipts.join(', '), inputTokens, outputTokens,
+          complete: receipts.length === providers.length,
+          providerCostNanoUsd: pricedPasses === providers.length ? providerCostNanoUsd : null } : undefined,
       };
     },
   };

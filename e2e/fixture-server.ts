@@ -11,6 +11,11 @@ const { db, pool } = openDatabase(url);
 const objects = new Map<string, Buffer>();
 const app = createServer({
   commit: process.env.RELEASE_COMMIT ?? 'local-test',
+  ai: { release: 'fixture', provider: { model: 'fixture-model', async detect() {
+    return { output: { fixtures: [{ type: 'Sink', room: 'Bath', confidence: 'low', evidence: 'Oval symbol next to a wall',
+      uncertainty: 'Type unclear', box: { x: 0.2, y: 0.3, width: 0.08, height: 0.08 }, point: { x: 0.24, y: 0.34 } }],
+      questions: ['Confirm the room label.'] } };
+  } } },
   webRoot: fileURLToPath(new URL('../dist/web/', import.meta.url)),
   accounts: { db, secret, secureCookies: false },
   planStorage: {

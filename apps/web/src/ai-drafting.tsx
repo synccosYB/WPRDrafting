@@ -1,0 +1,161 @@
+import { useEffect, useState } from 'react';
+import { fixtureTypes } from '../../../src/domain/ai-drafting.ts';
+import type { AiJobView, FixtureReview, FixtureSuggestion, FixtureType } from '../../../src/domain/ai-drafting.ts';
+import { sheetToWorld } from '../../../src/domain/calibration.ts';
+import type { DraftSession } from '../../../src/domain/drawing.ts';
+import type { DrawingObject, Edit } from '../../../src/domain/revisions.ts';
+import { api, useWrite } from './api.ts';
+
+type FixtureEdit = Extract<Edit, { type: 'add' | 'replace' }>;
+export type StagedFixtures = { jobId: string; review: FixtureReview; edits: FixtureEdit[] };
+type Jobs = { enabled: boolean; ready: boolean; jobs: AiJobView[] };
+
+export function AiDrafting({ path, session, busy, staged, onStage, setPreview }: {
+  path: string; session: DraftSession; busy: boolean; staged: string | null;
+  onStage: (review: StagedFixtures) => boolean; setPreview: (objects: DrawingObject[]) => void;
+}) {
+  const url = path + '/ai/jobs';
+  const [data, setData] = useState<Jobs>();
+  const [refresh, setRefresh] = useState(0);
+  const [error, setError] = useState('');
+  const [prompt, setPrompt] = useState('Detect visible plumbing fixtures on this floor plan.');
+  const [selected, setSelected] = useState('');
+  const write = useWrite();
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        const response = await api<Jobs>(url, { signal: controller.signal });
+        if (!controller.signal.aborted) { setData(response); setError(''); }
+      } catch (error) {
+        if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Analysis status is unavailable.');
+      }
+      if (!controller.signal.aborted) timer = setTimeout(() => void load(), 4000);
+    }
+    void load();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [url, refresh, session.revision?.number]);
+  const current = data?.jobs.find((item) => item.id === selected) ?? data?.jobs[0];
+  const active = data?.jobs.some(({ status }) => status === 'running' || status === 'queued');
+  const reload = () => setRefresh((value) => value + 1);
+
+  function run(text: string) {
+    void write.run<{ id: string }>(url, {
+      prompt: text, baseRevision: session.revision?.number ?? 0, mappingVersion: session.mapping.version, calibrationId: session.calibrationId,
+    }, ({ id }) => { setSelected(id); reload(); });
+  }
+  return <section className="ai-drafting form-stack" aria-label="AI drafting">
+    <h2>Fixture detection</h2>
+    {(!data && !error) && <p role="status">Loading analysis…</p>}
+    {data && !data.enabled && <p>AI fixture detection is unavailable until a provider is configured.</p>}
+    {data?.enabled && !data.ready && <p>Link a plan and confirm calibration before running fixture detection.</p>}
+    {data?.enabled && data.ready && <form className="form-stack" onSubmit={(event) => { event.preventDefault(); run(prompt); }}>
+      <label className="form-field">Instructions<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={1000} rows={2} required /></label>
+      <button type="submit" disabled={write.busy || busy || active || Boolean(staged) || !prompt.trim()}>Detect plumbing fixtures</button>
+    </form>}
+    {data && data.jobs.length > 1 && <label>Analysis history<select value={current?.id} onChange={(event) => setSelected(event.target.value)}>
+      {data.jobs.map((job, i) => <option key={job.id} value={job.id}>{data.jobs.length - i}. {job.decision ?? job.status} · {job.prompt.slice(0, 60)}</option>)}
+    </select></label>}
+    {(error || write.error) && <p className="error" role="alert">{error || write.error}</p>}
+    {current && <>
+      <p role="status">{current.decision === 'applied' ? 'Saved with drawing' : current.decision === 'discarded' ? 'Discarded' :
+        current.status === 'queued' ? 'Queued' : current.status === 'running' ? 'Analyzing plan…' :
+          current.status === 'failed' ? current.error ?? 'Analysis failed.' : 'Analysis ready to review'}</p>
+      {current.usage && <small>{current.usage.inputTokens.toLocaleString('en-US')} input tokens · {current.usage.outputTokens.toLocaleString('en-US')} output tokens</small>}
+      {!current.decision && (current.status === 'succeeded' || current.status === 'failed') && <>
+        {current.stale && <p>The saved drawing or plan changed. Run a fresh analysis to apply suggestions.</p>}
+        {current.result && <FixtureChoices key={current.id} job={current} url={url} session={session}
+          blocked={current.stale || busy || Boolean(staged)} setPreview={setPreview} onStage={onStage} />}
+        {current.id === staged && <p>Fixtures are staged as pending edits. Save the revision when you’re ready.</p>}
+        <div className="actions">
+          <button type="button" className="secondary" disabled={write.busy || busy || Boolean(staged)}
+            onClick={() => void write.run(`${url}/${current.id}/discard`, {}, reload)}>Discard analysis</button>
+          {current.status === 'failed' && <button type="button" className="secondary" onClick={() => run(current.prompt)}
+            disabled={!data?.ready || write.busy || active || busy || Boolean(staged)}>Retry analysis</button>}
+        </div>
+      </>}
+    </>}
+  </section>;
+}
+
+function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
+  job: AiJobView; url: string; session: DraftSession; blocked: boolean;
+  setPreview: (objects: DrawingObject[]) => void; onStage: (review: StagedFixtures) => boolean;
+}) {
+  const [choices, setChoices] = useState<Record<number, string>>({});
+  const [resolutions, setResolutions] = useState<Record<number, string>>({});
+  const [note, setNote] = useState('');
+  const [shown, setShown] = useState<number>();
+  const write = useWrite();
+  const { fixtures, questions } = job.result!;
+  const calibration = session.calibration;
+  const source = session.source;
+  useEffect(() => {
+    if (blocked || !calibration || !source) {
+      setPreview([]);
+      return;
+    }
+    const objects: DrawingObject[] = [];
+    for (const [index, fixture] of fixtures.entries()) {
+      if (choices[index] === 'exclude') continue;
+      const point = sheetToWorld({ x: fixture.point.x * source.widthPoints, y: fixture.point.y * source.heightPoints }, calibration);
+      if (Math.hypot(point.x, point.y) > 200_000) continue;
+      objects.push({ id: `${job.id}-${index}`, kind: 'fixture', discipline: 'Plumbing', points: [point],
+        label: choices[index] || fixture.type });
+    }
+    setPreview(objects);
+    return () => setPreview([]);
+  }, [blocked, calibration, choices, fixtures, job.id, setPreview, source]);
+  const canApply = fixtures.length > 0 && fixtures.every((_, i) => Boolean(choices[i])) &&
+    Object.values(choices).some((value) => value !== 'exclude') &&
+    questions.every((_, i) => Boolean(resolutions[i]?.trim())) && Boolean(note.trim());
+  return <div className="form-stack">
+    {questions.length > 0 && <fieldset><legend>Open questions</legend>
+      {questions.map((question, i) => <label key={i}>{question}
+        <input aria-label={`Resolve question ${i + 1}`} maxLength={500} placeholder="Answer or explain why you dismissed it"
+          disabled={blocked} value={resolutions[i] ?? ''}
+          onChange={(event) => setResolutions({ ...resolutions, [i]: event.target.value })} />
+      </label>)}
+    </fieldset>}
+    {fixtures.length === 0 && <p>No fixtures were detected. Check the plan before relying on this result.</p>}
+    {fixtures.map((fixture, i) => <fieldset key={i}>
+      <legend>{i + 1}. {fixture.type}{fixture.room ? ` · ${fixture.room}` : ''}</legend>
+      <p>{fixture.confidence} confidence · {fixture.evidence}</p>
+      {fixture.uncertainty && <p className="ai-uncertain">{fixture.uncertainty}</p>}
+      {job.evidenceUrl && <button type="button" className="secondary" aria-expanded={shown === i}
+        onClick={() => setShown(shown === i ? undefined : i)}>{shown === i ? 'Hide plan evidence' : 'Show plan evidence'}</button>}
+      {shown === i && <EvidenceCrop fixture={fixture} job={job} />}
+      <label>Fixture {i + 1} decision<select value={choices[i] ?? ''} disabled={blocked}
+        onChange={(event) => setChoices({ ...choices, [i]: event.target.value })}>
+        <option value="">Choose…</option>
+        <option value={fixture.type}>Keep {fixture.type}</option>
+        {fixtureTypes.filter((type) => type !== fixture.type).map((type) => <option key={type} value={type}>Change to {type}</option>)}
+        <option value="exclude">Exclude fixture</option>
+      </select></label>
+    </fieldset>)}
+    {fixtures.length > 0 && <>
+      <label className="form-field">Review note<textarea maxLength={500} rows={2} value={note} disabled={blocked}
+        onChange={(event) => setNote(event.target.value)} /></label>
+      <button type="button" disabled={blocked || write.busy || !canApply} onClick={() => {
+        const review: FixtureReview = {
+          fixtures: fixtures.map((_, index) => ({ index, type: choices[index] === 'exclude' ? null : choices[index] as FixtureType })),
+          questions: questions.map((_, index) => ({ index, resolution: resolutions[index]! })), note,
+        };
+        void write.run<{ edits: FixtureEdit[] }>(`${url}/${job.id}/stage`, { review },
+          ({ edits }) => { if (onStage({ jobId: job.id, review, edits })) setPreview([]); });
+      }}>Apply as pending edits</button>
+    </>}
+    {write.error && <p className="error" role="alert">{write.error}</p>}
+  </div>;
+}
+
+function EvidenceCrop({ fixture, job }: { fixture: FixtureSuggestion; job: AiJobView }) {
+  const { x, y, width, height } = fixture.box;
+  const aspectRatio = job.sheetAspect * width / height;
+  return <div className="ai-evidence" style={{ aspectRatio, width: `min(100%, ${200 * aspectRatio}px)` }}>
+    <img src={job.evidenceUrl} alt={`Plan crop for ${fixture.type}`} style={{
+      width: `${100 / width}%`, left: `${-100 * x / width}%`, top: `${-100 * y / height}%`,
+    }} />
+  </div>;
+}

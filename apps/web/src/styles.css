@@ -462,3 +462,12 @@ a.primary-link:hover { background: var(--navy-selected); }
 .revision-review textarea { width: 100%; resize: vertical; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--control-radius); }
 .revision-pdf { width: 100%; height: clamp(280px, 60vh, 650px); margin-top: 10px; border: 1px solid var(--line); }
 .floor-review-status { display: block; color: var(--muted); font-size: 12px; }
+
+.drawing-ai-toggle { margin-bottom: 6px; min-height: 30px; }
+.ai-drafting { margin-bottom: 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--surface); gap: 10px; }
+.ai-drafting .form-stack { gap: 8px; }
+.ai-drafting textarea { width: 100%; padding: 6px; font: inherit; border: 1px solid var(--line); border-radius: var(--control-radius); resize: vertical; }
+.ai-drafting p { overflow-wrap: anywhere; }
+.ai-uncertain { color: var(--warning); }
+.ai-evidence { position: relative; overflow: hidden; max-width: 100%; height: auto; max-height: 200px; }
+.ai-evidence img { position: absolute; display: block; max-width: none; }

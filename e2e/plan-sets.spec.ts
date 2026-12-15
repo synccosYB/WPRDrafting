@@ -9,6 +9,7 @@ import { readPlanLines } from '../apps/api/src/plan-pdf.ts';
 import { MM_PER_PDF_POINT } from '../src/domain/calibration.ts';
 
 test('uploads, calibrates, drafts, saves and preserves the drawing after recalibration', async ({ page }) => {
+  test.setTimeout(55000);
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('Run browser tests against the migrated test database');
   const { db, pool } = openDatabase(url);
@@ -216,6 +217,38 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(competitor.getByRole('button', { name: 'Save revision (1)' })).toBeEnabled();
   await competitor.close();
 
+  await page.getByRole('button', { name: 'AI drafting', exact: true }).click();
+  const detection = page.getByRole('button', { name: 'Detect plumbing fixtures', exact: true });
+  await detection.click();
+  await expect(page.getByText('Analysis ready to review', { exact: true })).toBeVisible({ timeout: 12000 });
+  await expect(page.getByText('Type unclear', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Show plan evidence', exact: true }).click();
+  await expect(page.getByRole('img', { name: 'Plan crop for Sink', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Discard analysis', exact: true }).click();
+  await expect(page.getByText('Discarded', { exact: true })).toBeVisible();
+  expect((await page.request.get(revisionUrl + '4')).status()).toBe(404);
+
+  await detection.click();
+  await expect(page.getByText('Analysis ready to review', { exact: true })).toBeVisible({ timeout: 12000 });
+  const apply = page.getByRole('button', { name: 'Apply as pending edits', exact: true });
+  await page.getByLabel('Fixture 1 decision').selectOption({ label: 'Change to Floor drain' });
+  await page.getByLabel('Review note').fill('Drafter checked the original plan.');
+  await expect(apply).toBeDisabled();
+  await page.getByLabel('Resolve question 1').fill('Room confirmed as Bath.');
+  await page.getByLabel('Resolve question 2').fill('Plan tag confirms drain.');
+  await apply.click();
+  await expect(page.getByText('Fixtures are staged as pending edits. Save the revision when you’re ready.')).toBeVisible();
+  expect((await page.request.get(revisionUrl + '4')).status()).toBe(404);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(save).toBeDisabled();
+  await page.getByRole('button', { name: 'Redo', exact: true }).click();
+  await save.click();
+  await expect(page.getByText('Plan review fixture · Revision 4')).toBeVisible();
+  const withFixtures = await (await page.request.get(revisionUrl + '4')).json();
+  expect(withFixtures.objects.at(-1)).toMatchObject({ kind: 'fixture', label: 'Floor drain' });
+  await expect(page.getByText('Saved with drawing', { exact: true })).toBeVisible();
+
+
   await page.getByRole('link', { name: 'Floor setup', exact: true }).click();
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Unlink sheet' }).click();
@@ -228,7 +261,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByRole('button', { name: /^Save revision/ })).toHaveCount(0);
   await expect(page.getByRole('img', { name: 'Drawing canvas' })).toBeVisible();
   await page.getByRole('button', { name: 'Compare with latest' }).click();
-  await expect(page.getByText('Revision 1 → 3', { exact: true })).toBeVisible();
+  await expect(page.getByText('Revision 1 → 4', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Material takeoff' }).click();
   await expect(page.getByText('1,000.10', { exact: true })).toBeVisible();
   await expect(page.getByText('QA note', { exact: true })).toHaveCount(0);

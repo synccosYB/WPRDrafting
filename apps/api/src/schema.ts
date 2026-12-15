@@ -1,3 +1,4 @@
+import type { Detection, DraftingPin, FixtureReview } from '../../../src/domain/ai-drafting.ts';
 import type { Calibration } from "../../../src/domain/calibration.ts";
 import type { CalibrationCheck, FloorCalibrationInput, FloorDecisions, FloorSuggestions } from "../../../src/domain/floor-setup.ts";
 import { sql } from 'drizzle-orm';
@@ -230,5 +231,37 @@ export const reviewDecisions = pgTable('review_decisions', {
   reviewerId: uuid('reviewer_id').notNull().references(() => users.id),
   decision: text({ enum: ['approved', 'rejected'] }).notNull(),
   reason: text(),
+  createdAt: createdAt(),
+});
+
+export const aiJobs = pgTable('ai_jobs', {
+  id: uuid().primaryKey(),
+  floorId: uuid('floor_id').notNull().references(() => floors.id),
+  actorId: uuid('actor_id').notNull().references(() => users.id),
+  prompt: text().notNull(),
+  pin: jsonb().$type<DraftingPin>().notNull(),
+  status: text({ enum: ['queued', 'running', 'succeeded', 'failed'] }).notNull().default('queued'),
+  attempts: integer().notNull().default(0),
+  availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
+  leaseUntil: timestamp('lease_until', { withTimezone: true }),
+  fencingToken: uuid('fencing_token'),
+  result: jsonb().$type<Detection>(),
+  error: text(),
+  createdAt: createdAt(),
+});
+
+export const aiDecisions = pgTable('ai_decisions', {
+  jobId: uuid('job_id').primaryKey().references(() => aiJobs.id),
+  decision: text({ enum: ['applied', 'discarded'] }).notNull(),
+  review: jsonb().$type<FixtureReview>(),
+  revisionId: uuid('revision_id').references(() => floorRevisions.id),
+  createdAt: createdAt(),
+});
+
+export const aiUsage = pgTable('ai_usage', {
+  jobId: uuid('job_id').primaryKey().references(() => aiJobs.id),
+  providerRequestId: text('provider_request_id').notNull(),
+  inputTokens: integer('input_tokens').notNull(),
+  outputTokens: integer('output_tokens').notNull(),
   createdAt: createdAt(),
 });

@@ -376,7 +376,7 @@ a.primary-link:hover { background: var(--navy-selected); }
   display: flex; gap: 10px; align-items: center; justify-content: space-between;
   border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--surface); padding: 8px;
 }
-.drawing-tools { display: flex; gap: 6px; overflow-x: auto; padding: 2px; }
+.drawing-tools { display: flex; flex-wrap: wrap; min-width: 0; gap: 6px; padding: 2px; }
 .drawing-toolbar button, .drawing-zoom button { white-space: nowrap; flex: none; }
 .drawing-tools button[aria-pressed="true"], .drawing-inspector-tabs [aria-pressed="true"] {
   color: var(--blue); border-color: var(--blue); background: var(--subtle);
@@ -429,5 +429,7 @@ a.primary-link:hover { background: var(--navy-selected); }
   .drawing-stage { height: max(310px, 51dvh); }
   .drawing-toolbar { gap: 5px; padding: 5px; }
   .drawing-save { padding-inline: 9px; }
-  .drawing-tools { scrollbar-width: thin; }
+  .drawing-tools { gap: 4px; }
+  .drawing-tools button { min-height: 34px; padding: 4px 7px; font-size: 12px; }
+  .drawing-save { align-self: flex-start; }
 }

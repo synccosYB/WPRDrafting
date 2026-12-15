@@ -239,19 +239,40 @@ export function readPlanLines(bytes: Buffer, number: number) {
   return readPage(bytes, number, readPageLines);
 }
 
-export async function renderPlanPage(bytes: Buffer, number: number, width: number) {
-  const loading = load(bytes);
+async function renderPageImage(page: PDFPageProxy, width: number) {
+  const original = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: width / Math.max(original.width, original.height) });
+  const canvas = createCanvas(Math.max(1, Math.ceil(viewport.width)), Math.max(1, Math.ceil(viewport.height)));
   try {
-    const pdf = await loading.promise;
-    const page = await pdf.getPage(number);
-    const original = page.getViewport({ scale: 1 });
-    const viewport = page.getViewport({ scale: width / Math.max(original.width, original.height) });
-    const canvas = createCanvas(Math.max(1, Math.ceil(viewport.width)), Math.max(1, Math.ceil(viewport.height)));
     await page.render({
       canvas: null, canvasContext: canvas.getContext('2d') as unknown as CanvasRenderingContext2D,
       viewport, annotationMode: AnnotationMode.DISABLE, background: '#ffffff',
     }).promise;
     return canvas.toBuffer('image/png');
+  } finally {
+    canvas.width = 1;
+    canvas.height = 1;
+    page.cleanup();
+  }
+}
+
+export function renderPlanPage(bytes: Buffer, number: number, width: number) {
+  return readPage(bytes, number, (page) => renderPageImage(page, width));
+}
+
+export async function* renderPlanPages(bytes: Buffer, numbers: number[], width: number) {
+  const loading = load(bytes);
+  try {
+    const pdf = await loading.promise;
+    for (const number of numbers) {
+      let image: Buffer | null;
+      try {
+        image = await renderPageImage(await pdf.getPage(number), width);
+      } catch {
+        image = null;
+      }
+      yield { number, image };
+    }
   } finally {
     await loading.destroy();
   }

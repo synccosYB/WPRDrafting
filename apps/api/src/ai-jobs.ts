@@ -32,6 +32,7 @@ export const aiSaveInput = z.strictObject({ jobId: uuid, review: fixtureReview }
 async function getPlan(db: Connection, projectId: string, pin: Pick<DraftingPin, 'sourcePageId' | 'sourceVersion' | 'checksum'>) {
   const [plan] = await db.select({
     setId: planSets.id, page: planSheets.page, widthPoints: planSheets.widthPoints, heightPoints: planSheets.heightPoints, key: planFiles.storageKey,
+    floorRange: planSheets.floorRange, title: planSheets.title,
   }).from(planSheets).innerJoin(planSets, eq(planSets.id, planSheets.planSetId))
     .innerJoin(planFiles, eq(planFiles.id, planSets.fileId)).where(and(
       eq(planSets.projectId, projectId), eq(planFiles.projectId, projectId),
@@ -56,7 +57,7 @@ export async function currentAiPin(db: Connection, floor: typeof floors.$inferSe
   return {
     ...source, mappingVersion: floor.mappingVersion, baseRevision: revision?.number ?? 0, calibrationId: verified?.id ?? null,
     calibration, widthPoints: plan.widthPoints, heightPoints: plan.heightPoints, model: runtime.provider.model, release: runtime.release,
-    referenceScope: await getAiReferenceScope(db, floor.projectId, source.sourcePageId),
+    referenceScope: await getAiReferenceScope(db, floor.projectId, source.sourcePageId, plan.floorRange ?? plan.title ?? floor.name),
   };
 }
 

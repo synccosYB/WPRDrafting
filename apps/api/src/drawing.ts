@@ -1,19 +1,33 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
+import { and, desc, eq, lte, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { worldPoint } from '../../../src/domain/calibration.ts';
 import { disciplines, drawingKinds, isLine, maxCoordinateMm, maxDrawingEdits, maxDrawingPoints, sameCalibration } from '../../../src/domain/drawing.ts';
 import type { DraftSession } from '../../../src/domain/drawing.ts';
+import { materialTakeoff, takeoffCsv } from '../../../src/domain/revision-output.ts';
+import type { RevisionOutput } from '../../../src/domain/revision-output.ts';
 import { RevisionConflict } from '../../../src/domain/revisions.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
 import type { Database } from './db.ts';
 import { calibrationSource, linkedSheet } from './floor-setup.ts';
+import { drawingPdf } from './drawing-pdf.ts';
+import type { PlanStorage } from './plan-storage.ts';
 import { saveRevision } from './revision-store.ts';
-import { floorCalibrations, floorDetailConfirmations, floorRevisions, floors, projects } from './schema.ts';
+import { floorCalibrations, floorDetailConfirmations, floorRevisions, floors, planFiles, planSets, planSheets, projects, users } from './schema.ts';
 import { projectVisibility } from './workspace.ts';
 
 const route = '/api/projects/:projectId/floors/:floorId';
 const params = z.object({ projectId: uuid, floorId: uuid });
+const revisionNumber = z.object({ number: z.coerce.number().int().positive().max(2147483647) });
+const revisionPage = z.object({ page: z.coerce.number().int().positive().max(1_000_000).default(1) });
+const revisionPageSize = 50;
+const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
+
+function filenamePart(value: string | null, fallback: string) {
+  return value?.normalize('NFKD').replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || fallback;
+}
+
 const version = z.number().int().nonnegative().max(2147483647);
 const axis = z.number().min(-maxCoordinateMm).max(maxCoordinateMm);
 const object = z.object({
@@ -36,11 +50,11 @@ const saveInput = requestSchema.extend({
   ])).max(maxDrawingEdits),
 });
 
-export function registerDrawing(app: FastifyInstance, db: Database) {
+export function registerDrawing(app: FastifyInstance, db: Database, planStorage?: PlanStorage) {
   async function access(request: FastifyRequest) {
     const { projectId, floorId } = readInput(params, request.params);
     const actor = await requireUser(db, request);
-    const [project] = await db.select({ name: projects.name }).from(projects)
+    const [project] = await db.select({ name: projects.name, code: projects.code, floorName: floors.name }).from(projects)
       .innerJoin(floors, eq(floors.projectId, projects.id)).where(and(
         eq(projects.id, projectId), eq(floors.id, floorId), projectVisibility(db, actor),
       ));
@@ -75,12 +89,95 @@ export function registerDrawing(app: FastifyInstance, db: Database) {
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
-  app.get(route + '/revisions/:number', async (request) => {
-    const { floorId } = await access(request);
-    const { number } = readInput(z.object({ number: z.coerce.number().int().positive().max(2147483647) }), request.params);
-    const [revision] = await db.select().from(floorRevisions).where(and(eq(floorRevisions.floorId, floorId), eq(floorRevisions.number, number)));
+  app.get(route + '/revisions', async (request) => {
+    const { floorId, project } = await access(request);
+    const { page } = readInput(revisionPage, request.query);
+    const rows = await db.select({
+      number: floorRevisions.number,
+      savedBy: users.name,
+      createdAt: floorRevisions.createdAt,
+      objectCount: sql<number>`jsonb_array_length(${floorRevisions.objects})`,
+      calibrated: sql<boolean>`coalesce(${floorRevisions.transform}->>'status' = 'confirmed', false)`,
+    }).from(floorRevisions).innerJoin(users, eq(users.id, floorRevisions.savedBy))
+      .where(eq(floorRevisions.floorId, floorId)).orderBy(desc(floorRevisions.number))
+      .offset((page - 1) * revisionPageSize).limit(revisionPageSize + 1);
+    const latest = page === 1 ? rows[0] : (await db.select({ number: floorRevisions.number }).from(floorRevisions)
+      .where(eq(floorRevisions.floorId, floorId)).orderBy(desc(floorRevisions.number)).limit(1))[0];
+    return {
+      projectName: project.name, floorName: project.floorName, page, latestNumber: latest?.number ?? null,
+      revisions: rows.slice(0, revisionPageSize), hasNext: rows.length > revisionPageSize,
+    };
+  });
+
+  async function authorizedRevision(request: FastifyRequest) {
+    const { floorId, project, projectId } = await access(request);
+    const { number } = readInput(revisionNumber, request.params);
+    const [revision] = await db.select().from(floorRevisions)
+      .where(and(eq(floorRevisions.floorId, floorId), eq(floorRevisions.number, number)));
     if (!revision) throw new RequestError(404, 'Revision was not found.');
-    return revision;
+    return { revision, floorId, project, projectId };
+  }
+
+  app.get(route + '/revisions/:number', async (request) => (await authorizedRevision(request)).revision);
+
+  async function outputFor({ revision, floorId, project, projectId }: Awaited<ReturnType<typeof authorizedRevision>>) {
+    const transform = revision.transform;
+    const checksum = revision.sourceChecksum;
+    const [underlay, details] = await Promise.all([
+      transform && checksum ? db.select({
+        setId: planSets.id, sheet: planSheets, storageKey: planFiles.storageKey,
+      }).from(planSheets).innerJoin(planSets, eq(planSets.id, planSheets.planSetId))
+        .innerJoin(planFiles, eq(planFiles.id, planSets.fileId)).where(and(
+          eq(planSets.projectId, projectId), eq(planFiles.projectId, projectId), eq(planSheets.id, transform.sourcePageId),
+          eq(planSets.indexVersion, transform.sourceVersion), eq(planFiles.sha256, checksum),
+        )).limit(1).then(([row]) => row) : undefined,
+      db.select({ decisions: floorDetailConfirmations.decisions }).from(floorDetailConfirmations)
+        .where(and(eq(floorDetailConfirmations.floorId, floorId), eq(floorDetailConfirmations.mappingVersion, revision.mappingVersion),
+          lte(floorDetailConfirmations.createdAt, revision.createdAt)))
+        .orderBy(desc(floorDetailConfirmations.id)).limit(1).then(([row]) => row),
+    ]);
+    const output: RevisionOutput = {
+      revision, projectName: project.name, floorName: details?.decisions.floorName?.value || project.floorName,
+      sheetNumber: details?.decisions.sheetNumber?.value || underlay?.sheet.sheetNumber || null,
+      takeoff: materialTakeoff(revision),
+      source: underlay && transform ? {
+        sourcePageId: transform.sourcePageId, sourceVersion: transform.sourceVersion,
+        widthPoints: underlay.sheet.widthPoints, heightPoints: underlay.sheet.heightPoints,
+        imageUrl: `/api/projects/${projectId}/plan-sets/${underlay.setId}/pages/${underlay.sheet.page}/image?width=2000`,
+      } : null,
+    };
+    return { output, underlay };
+  }
+
+  app.get(route + '/revisions/:number/output', async (request) => {
+    return (await outputFor(await authorizedRevision(request))).output;
+  });
+
+  app.get(route + '/revisions/:number/takeoff.csv', async (request, reply) => {
+    const { project, revision } = await authorizedRevision(request);
+    const file = `${filenamePart(project.code, 'WPR')}_R${revision.number}_takeoff.csv`;
+    return reply.header('Content-Disposition', `attachment; filename="${file}"`).header('X-Content-Type-Options', 'nosniff')
+      .type('text/csv; charset=utf-8').send(takeoffCsv(materialTakeoff(revision)));
+  });
+
+  app.get(route + '/revisions/:number/pdf', { config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const saved = await authorizedRevision(request);
+    if (saved.revision.transform?.status !== 'confirmed') throw new RequestError(409, 'Confirm the scale before exporting.');
+    const { output, underlay } = await outputFor(saved);
+    const original = underlay && planStorage && await planStorage.read(underlay.storageKey);
+    if (!original || !underlay || createHash('sha256').update(original).digest('hex') !== saved.revision.sourceChecksum) {
+      throw new RequestError(503, 'The original plan for this revision is unavailable.');
+    }
+    let bytes: Buffer;
+    try { bytes = await drawingPdf(output, original, underlay.sheet.page); }
+    catch (error) {
+      if (error instanceof RangeError) throw new RequestError(422, error.message);
+      throw error;
+    }
+    const file = [filenamePart(saved.project.code, 'WPR'), filenamePart(output.floorName, 'Floor'), filenamePart(output.sheetNumber, 'Sheet'),
+      'R' + saved.revision.number, 'NOT-APPROVED', dayFormat.format(saved.revision.createdAt)].join('_') + '.pdf';
+    return reply.header('Content-Disposition', `attachment; filename="${file}"`).header('X-Content-Type-Options', 'nosniff')
+      .type('application/pdf').send(bytes);
   });
 
   app.post(route + '/revisions', { bodyLimit: 8 * 1024 * 1024 }, async (request, reply) => {

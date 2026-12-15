@@ -5,6 +5,7 @@ import type { Account } from './api.ts';
 import { AuthPage } from './auth.tsx';
 import { AppFooter, Wordmark } from './brand.tsx';
 import { LoadState, ProjectHome, ProjectList } from './projects.tsx';
+import { RevisionHistory } from './revision-history.tsx';
 import { DrawingEditor } from './drawing-editor.tsx';
 import { FloorSetup } from './floor-setup.tsx';
 import { PlanSets } from './plans.tsx';
@@ -49,9 +50,10 @@ function Workspace({ path }: { path: string }) {
   const actor = session.data;
   const isSettings = path === '/settings';
   const projectId = path.startsWith('/projects/') ? path.split('/')[2] : undefined;
-  const floorRoute = /^\/projects\/[^/]+\/floors\/([^/]+)\/(setup|draft)$/.exec(path);
+  const floorRoute = /^\/projects\/[^/]+\/floors\/([^/]+)\/(setup|draft|revisions)$/.exec(path);
   const floorId = floorRoute?.[1];
   const isDraft = floorRoute?.[2] === 'draft';
+  const isRevisions = floorRoute?.[2] === 'revisions';
   const isPlans = Boolean(projectId && path.endsWith('/plans'));
   const browsingProjects = !isSettings && !projectId;
 
@@ -87,7 +89,7 @@ function Workspace({ path }: { path: string }) {
           <span className="menu-icon" aria-hidden="true"><i /><i /><i /></span>
         </button>
         <nav className="breadcrumb" aria-label="Breadcrumb">
-          {projectId ? <><a href="/projects">Projects</a><span aria-hidden="true">/</span><span aria-current="page">{isPlans ? 'Plan Sets' : floorId ? isDraft ? 'Drawing editor' : 'Floor setup' : 'Project overview'}</span></> :
+          {projectId ? <><a href="/projects">Projects</a><span aria-hidden="true">/</span><span aria-current="page">{isPlans ? 'Plan Sets' : floorId ? isDraft ? 'Drawing editor' : isRevisions ? 'Revisions & output' : 'Floor setup' : 'Project overview'}</span></> :
             <span aria-current="page">{isSettings ? 'Settings' : 'Projects'}</span>}
         </nav>
       </div>
@@ -102,7 +104,7 @@ function Workspace({ path }: { path: string }) {
       {write.error && !navigationOpen && <p className="error" role="alert">{write.error}</p>}
       {isSettings ? actor.role === 'admin' ? <Settings actor={actor} /> :
         <p className="error" role="alert">Only administrators can open settings.</p> :
-        projectId ? (isPlans ? <PlanSets id={projectId} /> : floorId ? (isDraft ? <DrawingEditor projectId={projectId} floorId={floorId} /> : <FloorSetup projectId={projectId} floorId={floorId} />) : <ProjectHome id={projectId} actor={actor} />) : <ProjectList actor={actor} query={search.query}
+        projectId ? (isPlans ? <PlanSets id={projectId} /> : floorId ? (isDraft ? <DrawingEditor projectId={projectId} floorId={floorId} /> : isRevisions ? <RevisionHistory projectId={projectId} floorId={floorId} /> : <FloorSetup projectId={projectId} floorId={floorId} />) : <ProjectHome id={projectId} actor={actor} />) : <ProjectList actor={actor} query={search.query}
           page={search.page} setPage={(page) => setSearch((value) => ({ ...value, page }))} />}
     </main>
     <AppFooter />

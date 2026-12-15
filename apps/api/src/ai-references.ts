@@ -46,7 +46,7 @@ export async function getAiReferenceScope(db: Connection, projectId: string, pri
     .orderBy(asc(planFiles.name), asc(planSets.id), asc(planSheets.page));
   const [storey] = storeys(floorLabel);
   rows.sort((a, b) => referencePriority(a, storey) - referencePriority(b, storey));
-  const fingerprint = createHash('sha256').update('reference-batches-v1').update(JSON.stringify(rows)).digest('hex');
+  const fingerprint = createHash('sha256').update('reference-batches-v2').update(JSON.stringify(rows)).digest('hex');
   return {
     total: rows.length, fingerprint,
     sheets: rows.map(({ id, setId, page, file, number, title, storageKey, checksum }) => ({

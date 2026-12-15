@@ -242,7 +242,7 @@ export const aiJobs = pgTable('ai_jobs', {
   actorId: uuid('actor_id').notNull().references(() => users.id),
   prompt: text().notNull(),
   pin: jsonb().$type<DraftingPin>().notNull(),
-  status: text({ enum: ['queued', 'running', 'succeeded', 'failed'] }).notNull().default('queued'),
+  status: text({ enum: ['queued', 'running', 'batch_queued', 'batch_running', 'succeeded', 'failed'] }).notNull().default('queued'),
   attempts: integer().notNull().default(0),
   availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
   leaseUntil: timestamp('lease_until', { withTimezone: true }),

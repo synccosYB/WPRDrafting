@@ -139,15 +139,15 @@ async function primaryAiImage(storage: PlanStorage, plan: { key: string; page: n
 export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRuntime) {
   // The lease and fence cover one batch. Previously committed batches survive an interrupted worker.
   const token = randomUUID();
-  const [candidate] = (await db.execute<{ id: string }>(sql`
+  const [candidate] = (await db.execute<{ id: string; exhausted: boolean }>(sql`
     with next_job as (
-      select id from ai_jobs where (status = 'queued' and available_at <= now())
-        or (status = 'running' and lease_until <= now())
+      select id, attempts from ai_jobs where (status = 'batch_queued' and available_at <= now())
+        or (status = 'batch_running' and lease_until <= now())
       order by available_at, created_at, id for update skip locked limit 1
     )
-    update ai_jobs as j set status = 'running', attempts = j.attempts + 1, fencing_token = ${token},
+    update ai_jobs as j set status = 'batch_running', attempts = least(j.attempts + 1, 3), fencing_token = ${token},
       lease_until = now() + interval '6 minutes', error = null
-    from next_job where j.id = next_job.id returning j.id
+    from next_job where j.id = next_job.id returning j.id, next_job.attempts >= 3 as exhausted
   `)).rows;
   if (!candidate) return false;
   const [row] = await db.select({ job: aiJobs, floor: floors }).from(aiJobs)
@@ -155,10 +155,14 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
   if (!row) return true;
 
   const { job, floor } = row;
-  const fence = and(eq(aiJobs.id, job.id), eq(aiJobs.fencingToken, token), eq(aiJobs.status, 'running'));
-  if (!sameAiPin(job.pin, await currentAiPin(db, floor, runtime))) {
+  const fence = and(eq(aiJobs.id, job.id), eq(aiJobs.fencingToken, token), eq(aiJobs.status, 'batch_running'));
+  const current = await currentAiPin(db, floor, runtime);
+  if (!sameAiPin(job.pin, current)) {
+    const reason = current?.referenceScope?.fingerprint !== job.pin.referenceScope?.fingerprint ? 'The selected sheet index changed.' :
+      current?.model !== job.pin.model || current.release !== job.pin.release ? 'The analysis configuration changed.' :
+        'The drawing or calibration changed.';
     await db.update(aiJobs).set({ status: 'failed', completedAt: new Date(), chargeNanoUsd: 0,
-      leaseUntil: null, fencingToken: null, error: 'The drawing or selected sheets changed. Run a fresh analysis.' }).where(fence);
+      leaseUntil: null, fencingToken: null, error: reason + ' Run a fresh analysis.' }).where(fence);
     return true;
   }
 
@@ -168,7 +172,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
   const earlier = job.batches.find(({ output }) => output)?.output;
   let batch: AiBatch;
   try {
-    if (job.attempts > 3) throw new AiProviderError('The batch timed out after three attempts.');
+    if (candidate.exhausted) throw new AiProviderError('The batch timed out after three attempts.');
     const plan = await getPlan(db, floor.projectId, job.pin);
     if (!plan) throw new AiProviderError('The calibrated floor sheet is unavailable.');
     const image = await primaryAiImage(storage, plan, job.pin.checksum);
@@ -189,7 +193,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
     };
   } catch (error) {
     if (error instanceof AiProviderError && error.retryable && job.attempts < 3) {
-      await db.update(aiJobs).set({ status: 'queued', availableAt: new Date(Date.now() + 10_000),
+      await db.update(aiJobs).set({ status: 'batch_queued', availableAt: new Date(Date.now() + 10_000),
         leaseUntil: null, fencingToken: null }).where(fence);
       return true;
     }
@@ -201,7 +205,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
   const batches = [...job.batches, batch];
   const progress = aiBatchProgress(job.pin, batches);
   if (progress.batchesDone < progress.batchesTotal) {
-    await db.update(aiJobs).set({ batches, status: 'queued', attempts: 0, availableAt: new Date(),
+    await db.update(aiJobs).set({ batches, status: 'batch_queued', attempts: 0, availableAt: new Date(),
       leaseUntil: null, fencingToken: null }).where(fence);
     return true;
   }

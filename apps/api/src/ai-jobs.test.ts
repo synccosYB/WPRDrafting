@@ -71,7 +71,7 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   const pin = await currentAiPin(db, floor!, runtime);
   assert.ok(pin);
   const id = randomUUID();
-  await db.insert(aiJobs).values({ id, floorId, actorId, prompt: 'Detect fixtures', pin, status: 'running', attempts: 1,
+  await db.insert(aiJobs).values({ id, floorId, actorId, prompt: 'Detect fixtures', pin, status: 'batch_running', attempts: 1,
     fencingToken: randomUUID(), leaseUntil: new Date(Date.now() - 5000) });
   await Promise.all([runAiJob(db, storage, runtime), runAiJob(db, storage, runtime)]);
   assert.equal(calls, 1);
@@ -90,7 +90,7 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
 
   malformed = true;
   const failedId = randomUUID();
-  await db.insert(aiJobs).values({ id: failedId, floorId, actorId, prompt: 'Detect fixtures', pin });
+  await db.insert(aiJobs).values({ id: failedId, floorId, actorId, prompt: 'Detect fixtures', pin, status: 'batch_queued' });
   await runAiJob(db, storage, runtime);
   const [failed] = await db.select().from(aiJobs).where(eq(aiJobs.id, failedId));
   assert.equal(failed?.status, 'failed');
@@ -101,7 +101,7 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   partial = true;
   malformed = false;
   const partialId = randomUUID();
-  await db.insert(aiJobs).values({ id: partialId, floorId, actorId, prompt: 'Detect fixtures', pin });
+  await db.insert(aiJobs).values({ id: partialId, floorId, actorId, prompt: 'Detect fixtures', pin, status: 'batch_queued' });
   await runAiJob(db, storage, runtime);
   const [partialResult] = await db.select().from(aiJobs).where(eq(aiJobs.id, partialId));
   assert.equal(partialResult?.status, 'succeeded');
@@ -110,7 +110,7 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   partial = false;
   priced = false;
   const unpricedId = randomUUID();
-  await db.insert(aiJobs).values({ id: unpricedId, floorId, actorId, prompt: 'Detect fixtures', pin });
+  await db.insert(aiJobs).values({ id: unpricedId, floorId, actorId, prompt: 'Detect fixtures', pin, status: 'batch_queued' });
   await runAiJob(db, storage, runtime);
   const [unpricedResult] = await db.select().from(aiJobs).where(eq(aiJobs.id, unpricedId));
   assert.equal(unpricedResult?.status, 'succeeded');
@@ -125,10 +125,10 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   assert.equal(fullPin.referenceScope?.sheets.length, 6);
   const batchedId = randomUUID();
   priced = true;
-  await db.insert(aiJobs).values({ id: batchedId, floorId, actorId, prompt: 'Check six references', pin: fullPin });
+  await db.insert(aiJobs).values({ id: batchedId, floorId, actorId, prompt: 'Check six references', pin: fullPin, status: 'batch_queued' });
   await runAiJob(db, storage, runtime);
   const [checkpoint] = await db.select().from(aiJobs).where(eq(aiJobs.id, batchedId));
-  assert.equal(checkpoint?.status, 'queued');
+  assert.equal(checkpoint?.status, 'batch_queued');
   assert.equal(checkpoint.attempts, 0);
   assert.equal(checkpoint.batches[0]?.references.filter(({ reviewed }) => reviewed).length, 4);
   assert.equal(checkpoint.result, null);
@@ -148,7 +148,7 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
 
   const incompleteId = randomUUID();
   failLaterBatch = true;
-  await db.insert(aiJobs).values({ id: incompleteId, floorId, actorId, prompt: 'Keep the first batch after failure', pin: fullPin });
+  await db.insert(aiJobs).values({ id: incompleteId, floorId, actorId, prompt: 'Keep the first batch after failure', pin: fullPin, status: 'batch_queued' });
   await runAiJob(db, storage, runtime);
   await runAiJob(db, storage, runtime);
   const [incomplete] = await db.select().from(aiJobs).where(eq(aiJobs.id, incompleteId));
@@ -157,6 +157,27 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   assert.equal(incomplete.result?.references?.sheets.length, 6);
   assert.equal(incomplete.result?.references?.sheets.filter(({ reviewed }) => reviewed).length, 4);
   assert.ok(incomplete.result?.questions.some((question) => question.includes('Could not review R5, R6')));
+
+  const legacyId = randomUUID();
+  await db.insert(aiJobs).values({ id: legacyId, floorId, actorId, prompt: 'Legacy queue record', pin: fullPin, status: 'queued' });
+  assert.equal(await runAiJob(db, storage, runtime), false);
+  const [legacy] = await db.select().from(aiJobs).where(eq(aiJobs.id, legacyId));
+  assert.equal(legacy?.status, 'queued');
+  await db.update(aiJobs).set({ status: 'failed' }).where(eq(aiJobs.id, legacyId));
+
+  const expiredId = randomUUID();
+  failLaterBatch = false;
+  await db.insert(aiJobs).values({ id: expiredId, floorId, actorId, prompt: 'Continue after a dead worker',
+    pin: fullPin, status: 'batch_running', attempts: 3, leaseUntil: new Date(Date.now() - 5_000), fencingToken: randomUUID() });
+  await runAiJob(db, storage, runtime);
+  const [expired] = await db.select().from(aiJobs).where(eq(aiJobs.id, expiredId));
+  assert.equal(expired?.status, 'batch_queued');
+  assert.equal(expired.attempts, 0);
+  assert.match(expired.batches[0]?.error ?? '', /timed out/);
+  await runAiJob(db, storage, runtime);
+  const [recovered] = await db.select().from(aiJobs).where(eq(aiJobs.id, expiredId));
+  assert.equal(recovered?.status, 'succeeded');
+  assert.equal(recovered.result?.references?.sheets.filter(({ reviewed }) => reviewed).length, 2);
 
   await db.update(planSheets).set({ excludedFromDrafting: true }).where(eq(planSheets.id, plumbingSheet));
   assert.equal(sameAiPin(pin, await currentAiPin(db, floor!, runtime)), false);

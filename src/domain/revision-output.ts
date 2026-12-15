@@ -1,5 +1,6 @@
 import { isLine } from './drawing.ts';
 import type { DraftSession } from './drawing.ts';
+import type { RevisionReview, ReviewStatus } from './review.ts';
 import type { DrawingObject, Revision } from './revisions.ts';
 
 export type RevisionSummary = {
@@ -8,6 +9,7 @@ export type RevisionSummary = {
   createdAt: string;
   objectCount: number;
   calibrated: boolean;
+  reviewStatus: ReviewStatus;
 };
 
 export type TakeoffRow = {
@@ -22,6 +24,7 @@ export type TakeoffRow = {
 
 export type RevisionOutput = {
   revision: Revision;
+  review: RevisionReview;
   source: DraftSession['source'];
   takeoff: TakeoffRow[];
   projectName: string;

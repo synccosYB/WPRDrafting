@@ -89,7 +89,8 @@ export async function drawingPdf(output: RevisionOutput, original: Buffer, pageN
   let shortTitle = title;
   while (bold.widthOfTextAtSize(shortTitle, 10) > width - 46) shortTitle = shortTitle.slice(0, -1);
   page.drawText(shortTitle === title ? title : shortTitle + '…', { x: 20, y: 48, size: 10, font: bold, color: ink });
-  page.drawText('NOT APPROVED  |  Print at Actual size (100%)', { x: 20, y: 34, size: 8, font: bold, color: ink });
+  const review = output.review.status === 'approved' ? 'APPROVED' : 'NOT APPROVED';
+  page.drawText(review + '  |  Print at Actual size (100%)', { x: 20, y: 34, size: 8, font: bold, color: ink });
   page.drawText(`Scale 1:${ratio}  |  Origin X ${transform.origin.x.toFixed(2)} / Y ${transform.origin.y.toFixed(2)} mm`, { x: 20, y: 23, size: 8, font: regular, color: ink });
   page.drawText(`Rotation ${(transform.rotation * 180 / Math.PI).toFixed(2)} deg  |  Y ${transform.handedness === -1 ? 'up' : 'down'}  |  0.01 mm precision`, { x: 20, y: 13, size: 8, font: regular, color: ink });
   pdf.setTitle(title);

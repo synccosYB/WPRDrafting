@@ -458,3 +458,7 @@ a.primary-link:hover { background: var(--navy-selected); }
 .revision-changed { color: var(--warning); }
 .revision-removed { color: var(--danger); }
 .revision-history button[aria-pressed="true"] { background: var(--subtle); }
+.revision-review { display: grid; gap: 8px; margin-top: 12px; }
+.revision-review textarea { width: 100%; resize: vertical; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--control-radius); }
+.revision-pdf { width: 100%; height: clamp(280px, 60vh, 650px); margin-top: 10px; border: 1px solid var(--line); }
+.floor-review-status { display: block; color: var(--muted); font-size: 12px; }

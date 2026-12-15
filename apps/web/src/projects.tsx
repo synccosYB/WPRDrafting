@@ -1,3 +1,5 @@
+import { reviewLabels } from '../../../src/domain/review.ts';
+import type { ReviewStatus } from '../../../src/domain/review.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useLoad, useWrite } from './api.ts';
@@ -111,7 +113,7 @@ function ProjectForm({ close, initial }: { close: () => void; initial?: ProjectD
 type ProjectDetails = {
   project: Project;
   members: { id: string; name: string }[];
-  floors: { id: string; name: string; linkedSheet: string | null; number: number | null; calibrated: boolean; detailsConfirmed: boolean }[];
+  floors: { id: string; name: string; linkedSheet: string | null; number: number | null; calibrated: boolean; detailsConfirmed: boolean; reviewStatus: ReviewStatus }[];
 };
 
 export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
@@ -154,7 +156,9 @@ export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
             <td role="cell" className="primary-cell">{floor.name}</td>
             <td role="cell" data-label="Setup"><span className={`status-chip ${floor.calibrated && floor.detailsConfirmed ? 'status-success' : 'status-warning'}`}>
               {!floor.linkedSheet ? 'Sheet missing' : !floor.calibrated ? 'Needs calibration' : !floor.detailsConfirmed ? 'Needs review' : 'Ready'}</span></td>
-            <td role="cell" data-label="Latest revision">{floor.number ?? '—'}</td>
+            <td role="cell" data-label="Latest revision">{floor.number ?
+              <><a href={`/projects/${id}/floors/${floor.id}/revisions?revision=${floor.number}`}>Revision {floor.number}</a>
+                <span className="floor-review-status">{reviewLabels[floor.reviewStatus]}</span></> : '—'}</td>
             <td role="cell" data-label="Action"><div className="actions"><a href={`/projects/${id}/floors/${floor.id}/setup`}
               aria-label={`Set up ${floor.name}`}>Set up</a>
               <a href={`/projects/${id}/floors/${floor.id}/draft`} aria-label={`Open drawing for ${floor.name}`}>Open drawing</a>

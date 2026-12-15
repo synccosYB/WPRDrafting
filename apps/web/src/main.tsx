@@ -3,6 +3,7 @@ import { ApiError, useLoad, useWrite } from './api.ts';
 import type { Account } from './api.ts';
 import { AuthPage } from './auth.tsx';
 import { LoadState, ProjectHome, ProjectList } from './projects.tsx';
+import { PlanSets } from './plans.tsx';
 import { Settings } from './settings.tsx';
 import './styles.css';
 
@@ -29,7 +30,7 @@ function Workspace({ path }: { path: string }) {
       {write.error && <p className="error" role="alert">{write.error}</p>}
       {isSettings ? actor.role === 'admin' ? <Settings actor={actor} /> :
         <p role="alert">Only administrators can open settings.</p> :
-        projectId ? <ProjectHome id={projectId} actor={actor} /> : <ProjectList actor={actor} />}
+        projectId ? path.endsWith('/plans') ? <PlanSets id={projectId} /> : <ProjectHome id={projectId} actor={actor} /> : <ProjectList actor={actor} />}
     </main>
     <footer>WPR Drafting</footer>
   </div>;

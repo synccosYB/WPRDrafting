@@ -5,6 +5,8 @@ import fastify from 'fastify';
 import { registerAccounts, RequestError } from './accounts.ts';
 import type { AccountOptions } from './accounts.ts';
 import { registerWorkspace } from './workspace.ts';
+import { registerPlans } from './plans.ts';
+import type { PlanStorage } from './plan-storage.ts';
 
 type ServerOptions = {
   commit: string;
@@ -12,9 +14,10 @@ type ServerOptions = {
   logger?: boolean;
   webRoot?: string;
   accounts?: AccountOptions;
+  planStorage?: PlanStorage;
 };
 
-export function createServer({ commit, checkDatabase, logger = false, webRoot, accounts }: ServerOptions) {
+export function createServer({ commit, checkDatabase, logger = false, webRoot, accounts, planStorage }: ServerOptions) {
   const app = fastify({ logger, bodyLimit: 32 * 1024 });
   if (accounts) {
     app.register(async (api) => {
@@ -35,6 +38,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
       });
       registerAccounts(api, accounts);
       registerWorkspace(api, accounts);
+      await registerPlans(api, accounts.db, planStorage);
     });
   }
   app.get('/health', async () => ({ status: 'ok' }));
@@ -55,7 +59,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
   });
   if (webRoot) {
     app.register(fastifyStatic, { root: webRoot });
-    for (const route of ['/sign-in', '/setup', '/forgot', '/reset', '/projects', '/projects/:id', '/settings']) {
+    for (const route of ['/sign-in', '/setup', '/forgot', '/reset', '/projects', '/projects/:id', '/projects/:id/plans', '/settings']) {
       app.get(route, async (_request, reply) => reply.sendFile('index.html', { maxAge: 0 }));
     }
   }

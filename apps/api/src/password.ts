@@ -17,7 +17,7 @@ export async function verifyPassword(password: string, stored: string | undefine
   return key.length === actual.length && timingSafeEqual(key, actual);
 }
 
-export function digest(value: string) {
+export function digest(value: string | Buffer) {
   return createHash('sha256').update(value).digest('hex');
 }
 

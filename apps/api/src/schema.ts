@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, doublePrecision, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import type { Revision } from '../../../src/domain/revisions.ts';
+import type { ReadFromPlan, SheetPurpose } from "../../../src/domain/plan-sheets.ts";
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
@@ -116,3 +117,67 @@ export const projectChangeReceipts = pgTable('project_change_receipts', {
   payloadHash: text('payload_hash').notNull(),
   createdAt: createdAt(),
 }, (table) => [unique().on(table.actorId, table.requestId)]);
+
+export const planFiles = pgTable('plan_files', {
+  id: uuid().primaryKey().defaultRandom(),
+  projectId: uuid('project_id').notNull().references(() => projects.id),
+  name: text().notNull(),
+  contentType: text('content_type').notNull().default('application/pdf'),
+  size: integer().notNull(),
+  sha256: text().notNull(),
+  storageKey: text('storage_key').notNull().unique(),
+  uploadedBy: uuid('uploaded_by').notNull().references(() => users.id),
+  createdAt: createdAt(),
+}, (table) => [unique().on(table.projectId, table.sha256)]);
+
+export const planSets = pgTable('plan_sets', {
+  id: uuid().primaryKey().defaultRandom(),
+  projectId: uuid('project_id').notNull().references(() => projects.id),
+  fileId: uuid('file_id').notNull().unique().references(() => planFiles.id),
+  pageCount: integer('page_count').notNull(),
+  indexVersion: integer('index_version').notNull().default(1),
+  createdAt: createdAt(),
+});
+
+export const planSheets = pgTable('plan_sheets', {
+  id: uuid().primaryKey().defaultRandom(),
+  planSetId: uuid('plan_set_id').notNull().references(() => planSets.id),
+  page: integer().notNull(),
+  widthPoints: doublePrecision('width_points').notNull(),
+  heightPoints: doublePrecision('height_points').notNull(),
+  sheetNumber: text('sheet_number'),
+  title: text(),
+  purpose: text().notNull().default('unknown').$type<SheetPurpose>(),
+  floorRange: text('floor_range'),
+  readFromPlan: jsonb('read_from_plan').notNull().$type<ReadFromPlan>(),
+  reviewedBy: uuid('reviewed_by').references(() => users.id),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  reviewVersion: integer('review_version').notNull().default(0),
+  createdAt: createdAt(),
+}, (table) => [unique().on(table.planSetId, table.page)]);
+
+export const planUploads = pgTable('plan_uploads', {
+  id: uuid().primaryKey(),
+  projectId: uuid('project_id').notNull().references(() => projects.id),
+  actorId: uuid('actor_id').notNull().references(() => users.id),
+  name: text().notNull(),
+  total: integer().notNull(),
+  received: integer().notNull().default(0),
+  planSetId: uuid('plan_set_id').references(() => planSets.id),
+  createdAt: createdAt(),
+});
+
+export const sheetReviewReceipts = pgTable('sheet_review_receipts', {
+  id: uuid().primaryKey().defaultRandom(),
+  actorId: uuid('actor_id').notNull().references(() => users.id),
+  requestId: uuid('request_id').notNull(),
+  payloadHash: text('payload_hash').notNull(),
+  result: jsonb().notNull().$type<{ sheetId: string; reviewVersion: number; floorId: string | null }>(),
+  createdAt: createdAt(),
+}, (table) => [unique().on(table.actorId, table.requestId)]);
+
+export const planUploadChunks = pgTable('plan_upload_chunks', {
+  uploadId: uuid('upload_id').notNull().references(() => planUploads.id),
+  offset: integer('byte_offset').notNull(),
+  sha256: text().notNull(),
+}, (table) => [primaryKey({ columns: [table.uploadId, table.offset] })]);

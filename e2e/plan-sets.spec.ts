@@ -331,8 +331,54 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
     await reviewPage.goto('/reviews');
     await reviewPage.getByRole('link', { name: /Plan review fixture.*Revision 1/ }).click();
     await expect(reviewPage.getByRole('heading', { name: 'Revision 1 · Read only' })).toBeVisible();
-    await reviewPage.getByRole('button', { name: 'Approve', exact: true }).click();
+    const approve = reviewPage.getByRole('button', { name: 'Approve', exact: true });
+    await expect(approve).toBeDisabled();
+    const outputPath = pdfPath!.replace('/pdf', '/output');
+    const acceptancePath = pdfPath!.replace('/pdf', '/acceptance');
+    const initial = await (await reviewPage.request.get(outputPath)).json();
+    const headers = { 'x-wpr-request': '1' };
+    const tryApproval = () => reviewPage.request.post(`/api/reviews/${initial.review.submissionId}/decision`, {
+      headers, data: { requestId: randomUUID(), decision: 'approved' },
+    });
+    expect((await tryApproval()).status()).toBe(409);
+
+    const acceptance = reviewPage.getByRole('region', { name: 'Plan acceptance' });
+    await acceptance.getByRole('button', { name: 'Record checks' }).click();
+    const points = [[36, 72, 1270, -2540], [108, 36, 3810, -1270], [144, 72, 5080, -2540]];
+    for (const [index, [x, y, expectedX, expectedY]] of points.entries()) {
+      await acceptance.getByRole('button', { name: 'Add checkpoint' }).click();
+      const fields = acceptance.getByRole('group', { name: `Coordinate checkpoint ${index + 1}` });
+      await fields.getByLabel('Evidence reference').fill(`Fixture control ${index + 1}`);
+      await fields.getByLabel('Plan X (pt)').fill(String(x));
+      await fields.getByLabel('Plan Y (pt)').fill(String(y));
+      await fields.getByLabel('Expected X (mm)').fill(String(expectedX! + (index === 2 ? 2.01 : 0)));
+      await fields.getByLabel('Expected Y (mm)').fill(String(expectedY));
+    }
+    await acceptance.getByRole('button', { name: 'Save checks' }).click();
+    await expect(acceptance.getByRole('cell', { name: '2.010', exact: true })).toBeVisible();
+    await expect(approve).toBeDisabled();
+    const blocked = await tryApproval();
+    expect(blocked.status()).toBe(409);
+    expect((await blocked.json()).message).toContain('exceeds the 2 mm tolerance');
+
+    const saved = await (await reviewPage.request.get(outputPath)).json();
+    const stale = await reviewPage.request.post(acceptancePath, {
+      headers, data: { requestId: randomUUID(), baseVersion: null, checks: [] },
+    });
+    expect(stale.status()).toBe(409);
+    await acceptance.getByRole('button', { name: 'Edit checks' }).click();
+    const last = acceptance.getByRole('group', { name: 'Coordinate checkpoint 3' });
+    await last.getByLabel('Expected X (mm)').fill('5082');
+    await acceptance.getByRole('button', { name: 'Save checks' }).click();
+    await expect(acceptance.getByRole('cell', { name: '2.000', exact: true })).toBeVisible();
+    await expect(approve).toBeEnabled();
+    await approve.click();
     await expect(reviewPage.getByRole('region', { name: 'Review status' })).toHaveText('Approved');
+    const locked = await reviewPage.request.post(acceptancePath, {
+      headers, data: { requestId: randomUUID(), baseVersion: saved.review.acceptance.version, checks: [] },
+    });
+    expect(locked.status()).toBe(409);
+    expect((await locked.json()).message).toContain('locked after a review decision');
     const approved = await reviewPage.request.get(pdfPath!);
     expect(approved.ok()).toBeTruthy();
     expect(approved.headers()['content-disposition']).not.toContain('NOT-APPROVED');

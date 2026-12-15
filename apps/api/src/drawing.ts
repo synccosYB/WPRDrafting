@@ -162,7 +162,7 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
     return reply.code(201).send(await submitRevision(db, revision.id, actor.id, requestId));
   });
 
-  app.post(route + '/revisions/:number/acceptance', async (request) => {
+  app.post(route + '/revisions/:number/acceptance', { bodyLimit: 64 * 1024 }, async (request) => {
     const { revision, actor, projectId } = await authorizedRevision(request);
     return saveAcceptance(db, revision, projectId, actor.id, writeInput(acceptanceInput, request));
   });

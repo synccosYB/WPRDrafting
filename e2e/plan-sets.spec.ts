@@ -361,8 +361,13 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
       await fields.getByLabel('Expected X (mm)').fill(String(expectedX! + (index === 2 ? 2.01 : 0)));
       await fields.getByLabel('Expected Y (mm)').fill(String(expectedY));
     }
+    const saveChecks = () => reviewPage.waitForResponse((response) =>
+      response.url().endsWith('/acceptance') && response.request().method() === 'POST');
+    const savedResponse = saveChecks();
     await acceptance.getByRole('button', { name: 'Save checks' }).click();
-    await expect(acceptance.getByRole('cell', { name: '2.010', exact: true })).toBeVisible();
+    const savedChecks = await savedResponse;
+    expect(savedChecks.status(), await savedChecks.text()).toBe(200);
+    await expect(acceptance.getByText('2.010', { exact: true })).toBeVisible();
     await expect(approve).toBeDisabled();
     const blocked = await tryApproval();
     expect(blocked.status()).toBe(409);
@@ -377,7 +382,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
     const last = acceptance.getByRole('group', { name: 'Coordinate checkpoint 3' });
     await last.getByLabel('Expected X (mm)').fill('5082');
     await acceptance.getByRole('button', { name: 'Save checks' }).click();
-    await expect(acceptance.getByRole('cell', { name: '2.000', exact: true })).toBeVisible();
+    await expect(acceptance.getByText('2.000', { exact: true })).toBeVisible();
     await expect(approve).toBeEnabled();
     await approve.click();
     await expect(reviewPage.getByRole('region', { name: 'Review status' })).toHaveText('Approved');

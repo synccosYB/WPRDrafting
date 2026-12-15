@@ -10,14 +10,14 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json && vite build --config apps/web/vite.config.ts",
     "start": "node dist/apps/api/src/main.js",
-    "db:migrate": "node apps/api/src/migrate.ts",
+    "db:migrate": "node --experimental-strip-types apps/api/src/migrate.ts",
     "test": "node --test src/domain/*.test.ts",
     "test:integration": "node --test apps/api/src/*.test.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {
     "@fastify/rate-limit": "^10.3.0",
-    "@fastify/static": "^8.0.0",
+    "@fastify/static": "^11.0.0",
     "drizzle-orm": "^0.45.0",
     "fastify": "^5.0.0",
     "pg": "^8.0.0",

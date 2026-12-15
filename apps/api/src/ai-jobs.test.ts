@@ -35,7 +35,7 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   await db.insert(planSets).values([{ id: setId, projectId, fileId, pageCount: 2 },
     { id: plumbingSet, projectId, fileId: plumbingFile, pageCount: 2 }]);
   await db.insert(planSheets).values([
-    { id: sheetId, planSetId: setId, page: 1, widthPoints: 612, heightPoints: 792, readFromPlan: {} },
+    { id: sheetId, planSetId: setId, page: 1, widthPoints: 612, heightPoints: 792, readFromPlan: {}, floorRange: '1ST FLOOR' },
     { planSetId: setId, page: 2, widthPoints: 612, heightPoints: 792, readFromPlan: {}, excludedFromDrafting: true },
     { id: plumbingSheet, planSetId: plumbingSet, page: 1, widthPoints: 792, heightPoints: 612, readFromPlan: {},
       sheetNumber: 'P-101', title: 'FIRST FLOOR PLUMBING PLAN', purpose: 'floor_plan' },

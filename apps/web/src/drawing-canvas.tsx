@@ -13,7 +13,7 @@ import type { Mark, Size, Tool, View } from './drawing-geometry.ts';
 type ShapeMark = { object: DrawingObject; kind: Mark };
 type CanvasProps = {
   session: DraftSession; objects: readonly DrawingObject[]; marks: readonly ShapeMark[]; underlay: Underlay;
-  lines: readonly PlanLine[]; snap: boolean; frozen: boolean;
+  lines: readonly PlanLine[]; snap: boolean; frozen: boolean; fitMarks?: boolean;
   tool: Tool; selected: string; anchor: Point | null; cursor: Point | null;
   setCursor: (point: Point | null) => void; select: (id: string) => void;
   place: (point: Point) => void; move: (object: DrawingObject) => void;
@@ -123,8 +123,11 @@ export function DrawingCanvas(props: CanvasProps) {
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [imageError, setImageError] = useState(false);
   const sourceUrl = props.session.source?.imageUrl;
-  const view = useMemo(() => camera ?? fitView(size, props.objects, props.session.source, props.session.calibration),
-    [camera, size, props.objects, props.session.source, props.session.calibration]);
+  const fitObjects = useMemo(() => props.fitMarks ?
+    [...props.objects, ...props.marks.filter(({ kind }) => kind === 'removed').map(({ object }) => object)] : props.objects,
+  [props.fitMarks, props.objects, props.marks]);
+  const view = useMemo(() => camera ?? fitView(size, fitObjects, props.session.source, props.session.calibration),
+    [camera, size, fitObjects, props.session.source, props.session.calibration]);
   const wheelView = useRef(view);
   wheelView.current = view;
 
@@ -256,7 +259,7 @@ export function DrawingCanvas(props: CanvasProps) {
         onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 0.8))}>−</button>
       <button className="secondary" type="button" aria-label="Zoom in"
         onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 1.25))}>+</button>
-      <button className="secondary" type="button" onClick={() => setCamera(fitView(size, props.objects, props.session.source, props.session.calibration))}>Fit drawing</button>
+      <button className="secondary" type="button" onClick={() => setCamera(fitView(size, fitObjects, props.session.source, props.session.calibration))}>Fit drawing</button>
     </div>
     {imageError && props.underlay.visible && <p className="drawing-underlay-error" role="status">The plan preview could not load. Drawing geometry is still available.</p>}
   </div>;

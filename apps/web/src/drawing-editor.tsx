@@ -215,6 +215,7 @@ function Editor({ path, projectId, initial, reload }: {
       <nav className="actions" aria-label="Drawing navigation">
         <a href={`/projects/${projectId}`} aria-label="Project overview">Project</a>
         <a href={path + '/setup'}>Floor setup</a>
+        <a href={path + '/revisions'}>Revisions</a>
         <a href={path + '/draft'} target="_blank" rel="noreferrer" aria-label="Open in new window">New window</a>
       </nav>
     </header>

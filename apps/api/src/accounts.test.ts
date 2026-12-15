@@ -99,8 +99,9 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   const usageFloor = randomUUID();
   const [adminUser, drafterUser] = await Promise.all([get('/auth/session', adminCookie), get('/auth/session', drafterCookie)]);
   const teachingFile = randomUUID(), teachingSet = randomUUID(), teachingSheet = randomUUID();
+  const teachingChecksum = 'a'.repeat(64);
   await database.db.insert(planFiles).values({ id: teachingFile, projectId: inside.json().id, name: 'teaching.pdf',
-    size: 16, sha256: 'teaching-checksum', storageKey: teachingFile, uploadedBy: adminUser.json().id });
+    size: 16, sha256: teachingChecksum, storageKey: teachingFile, uploadedBy: adminUser.json().id });
   await database.db.insert(planSets).values({ id: teachingSet, projectId: inside.json().id, fileId: teachingFile, pageCount: 1 });
   await database.db.insert(planSheets).values({ id: teachingSheet, planSetId: teachingSet, page: 1,
     widthPoints: 612, heightPoints: 792, sheetNumber: 'P-101', readFromPlan: {} });
@@ -123,7 +124,7 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   const history = (await get('/rules', adminCookie)).json().rules[0].versions;
   assert.deepEqual(history.map(({ version }: { version: number }) => version), [2, 1]);
   assert.equal(history[1].instruction, teaching.instruction);
-  assert.equal(history[0].source.checksum, 'teaching-checksum');
+  assert.equal(history[0].source.checksum, teachingChecksum);
   assert.equal(history[0].source.page, 1);
 
   await database.db.insert(floors).values({ id: usageFloor, projectId: inside.json().id, name: 'Usage test' });

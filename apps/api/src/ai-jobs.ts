@@ -9,11 +9,13 @@ import { RevisionConflict } from '../../../src/domain/revisions.ts';
 import type { DrawingObject, Edit } from '../../../src/domain/revisions.ts';
 import { uuid } from './accounts.ts';
 import { AiProviderError, parseDetection } from './ai-provider.ts';
-import { getAiReferenceScope, loadAiReferences, maxAiImageBytes } from './ai-references.ts';
+import { aiReferencesPerBatch, batchReferenceEntries, getAiReferenceScope, loadAiReferences, maxAiImageBytes } from './ai-references.ts';
+import { aiBatchProgress, combineAiBatches, combineAiUsage } from './ai-batches.ts';
+import type { AiBatch } from './ai-batches.ts';
+import { renderAiPages } from './ai-pdf-renderer.ts';
 import { customerCharge } from './ai-pricing.ts';
 import type { AiProvider } from './ai-provider.ts';
 import type { Database } from './db.ts';
-import { renderPlanPage } from './plan-pdf.ts';
 import type { PlanStorage } from './plan-storage.ts';
 import { aiDecisions, aiJobs, aiUsage, floorCalibrations, floorRevisions, floors, planFiles, planSets, planSheets } from './schema.ts';
 
@@ -24,7 +26,7 @@ type Connection = Database | Transaction;
 const index = z.number().int().nonnegative();
 export const fixtureReview = z.strictObject({
   fixtures: z.array(z.strictObject({ index, type: z.enum(fixtureTypes).nullable() })).max(40),
-  questions: z.array(z.strictObject({ index, resolution: z.string().trim().min(1).max(500) })).max(54),
+  questions: z.array(z.strictObject({ index, resolution: z.string().trim().min(1).max(500) })),
   note: z.string().trim().min(1).max(500),
 });
 export const aiSaveInput = z.strictObject({ jobId: uuid, review: fixtureReview });
@@ -117,83 +119,117 @@ export function matchesSeedEdits(seed: readonly { type: 'add'; object: DrawingOb
     edit.object.points[0]?.x === object.points[0]?.x && edit.object.points[0]?.y === object.points[0]?.y));
 }
 
+let cachedPrimary: { key: string; page: number; checksum: string; image: Buffer } | undefined;
+
+async function primaryAiImage(storage: PlanStorage, plan: { key: string; page: number }, checksum: string) {
+  const { key, page } = plan;
+  if (cachedPrimary?.key === key && cachedPrimary.page === page && cachedPrimary.checksum === checksum) {
+    return cachedPrimary.image;
+  }
+  const bytes = await storage.read(key);
+  if (!bytes || createHash('sha256').update(bytes).digest('hex') !== checksum) {
+    throw new AiProviderError('The calibrated floor sheet is unavailable.');
+  }
+  const [{ image } = { image: null }] = await renderAiPages({ bytes, pages: [page], width: 2000 });
+  if (!image || image.length > maxAiImageBytes) throw new AiProviderError('The calibrated floor sheet could not be rendered for AI.');
+  cachedPrimary = { key, page, checksum, image };
+  return image;
+}
+
 export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRuntime) {
-  // A dead worker loses its lease. A stale worker cannot publish over the new token.
-  await db.execute(sql`
-    update ai_jobs set status = 'failed', completed_at = now(), charge_nano_usd = 0, lease_until = null, fencing_token = null, error = 'The job timed out after three attempts.'
-    where status = 'running' and lease_until <= now() and attempts >= 3
-  `);
+  // The lease and fence cover one batch. Previously committed batches survive an interrupted worker.
   const token = randomUUID();
   const [candidate] = (await db.execute<{ id: string }>(sql`
     with next_job as (
-      select id from ai_jobs where attempts < 3 and (
-        (status = 'queued' and available_at <= now()) or (status = 'running' and lease_until <= now())
-      ) order by created_at, id for update skip locked limit 1
+      select id from ai_jobs where (status = 'queued' and available_at <= now())
+        or (status = 'running' and lease_until <= now())
+      order by available_at, created_at, id for update skip locked limit 1
     )
     update ai_jobs as j set status = 'running', attempts = j.attempts + 1, fencing_token = ${token},
-      lease_until = now() + interval '30 minutes', error = null
+      lease_until = now() + interval '6 minutes', error = null
     from next_job where j.id = next_job.id returning j.id
   `)).rows;
   if (!candidate) return false;
   const [row] = await db.select({ job: aiJobs, floor: floors }).from(aiJobs)
     .innerJoin(floors, eq(floors.id, aiJobs.floorId)).where(and(eq(aiJobs.id, candidate.id), eq(aiJobs.fencingToken, token)));
   if (!row) return true;
+
   const { job, floor } = row;
   const fence = and(eq(aiJobs.id, job.id), eq(aiJobs.fencingToken, token), eq(aiJobs.status, 'running'));
+  if (!sameAiPin(job.pin, await currentAiPin(db, floor, runtime))) {
+    await db.update(aiJobs).set({ status: 'failed', completedAt: new Date(), chargeNanoUsd: 0,
+      leaseUntil: null, fencingToken: null, error: 'The drawing or selected sheets changed. Run a fresh analysis.' }).where(fence);
+    return true;
+  }
+
+  const offset = job.batches.length * aiReferencesPerBatch;
+  const sheets = job.pin.referenceScope?.sheets.slice(offset, offset + aiReferencesPerBatch) ?? [];
+  const references = batchReferenceEntries(floor.projectId, sheets, offset);
+  const earlier = job.batches.find(({ output }) => output)?.output;
+  let batch: AiBatch;
   try {
-    if (!sameAiPin(job.pin, await currentAiPin(db, floor, runtime))) {
-      throw new AiProviderError('The drawing or selected sheets changed. Run a fresh analysis.');
-    }
+    if (job.attempts > 3) throw new AiProviderError('The batch timed out after three attempts.');
     const plan = await getPlan(db, floor.projectId, job.pin);
-    const bytes = plan && await storage.read(plan.key);
-    if (!plan || !bytes || createHash('sha256').update(bytes).digest('hex') !== job.pin.checksum) {
-      throw new AiProviderError('The saved plan page is unavailable.');
+    if (!plan) throw new AiProviderError('The calibrated floor sheet is unavailable.');
+    const image = await primaryAiImage(storage, plan, job.pin.checksum);
+    const inputs = await loadAiReferences(storage, sheets, references, image.length);
+    if (sheets.length && !inputs.size && earlier) {
+      throw new AiProviderError('None of the reference sheets in this batch could be rendered.');
     }
-    const image = await renderPlanPage(bytes, plan.page, 2000);
-    if (image.length > maxAiImageBytes) throw new AiProviderError('The selected plan image exceeds the analysis size limit.');
-    const { coverage, inputs } = await loadAiReferences(storage, floor.projectId, job.pin.referenceScope,
-      { key: plan.key, checksum: job.pin.checksum, bytes, imageSize: image.length });
-    const response = await runtime.provider.detect({ image, references: [...inputs.values()],
+    const earlierFixtures = earlier?.fixtures.map(({ type, room, point }) => ({ type, room, point }));
+    const response = await runtime.provider.detect({ image, references: [...inputs.values()], earlierFixtures,
       prompt: job.prompt, signal: AbortSignal.timeout(120_000) });
-    const parsed = parseDetection(response.output);
-    const skipped = coverage.selected - coverage.sheets.length;
-    const unavailable = coverage.sheets.length - inputs.size;
-    for (const [i, fixture] of parsed.fixtures.entries()) {
+    const output = parseDetection(response.output);
+    for (const fixture of output.fixtures) {
       fixture.referenceEvidence = fixture.referenceEvidence?.filter(({ reference }) => inputs.has(reference)) ?? [];
-      if (inputs.size && fixture.referenceEvidence.length === 0 && !fixture.uncertainty) {
-        fixture.uncertainty = 'The supplied reference sheets did not corroborate this fixture. Verify its type and location.';
-        if (fixture.confidence === 'high') fixture.confidence = 'medium';
+    }
+    batch = {
+      references: references.map((entry) => ({ ...entry, reviewed: entry.sent })),
+      output, incomplete: Boolean(response.partial) || sheets.length !== inputs.size, usage: response.usage,
+    };
+  } catch (error) {
+    if (error instanceof AiProviderError && error.retryable && job.attempts < 3) {
+      await db.update(aiJobs).set({ status: 'queued', availableAt: new Date(Date.now() + 10_000),
+        leaseUntil: null, fencingToken: null }).where(fence);
+      return true;
+    }
+    batch = { references: references.map((entry) => ({ ...entry, reviewed: false })),
+      output: null, incomplete: true,
+      error: error instanceof AiProviderError ? error.message : 'The plan analysis returned unusable data.' };
+  }
+
+  const batches = [...job.batches, batch];
+  const progress = aiBatchProgress(job.pin, batches);
+  if (progress.batchesDone < progress.batchesTotal) {
+    await db.update(aiJobs).set({ batches, status: 'queued', attempts: 0, availableAt: new Date(),
+      leaseUntil: null, fencingToken: null }).where(fence);
+    return true;
+  }
+
+  const result = combineAiBatches(batches, progress.referencesTotal);
+  const usage = combineAiUsage(batches);
+  if (result) {
+    for (const [i, fixture] of result.fixtures.entries()) {
+      if (progress.referencesReviewed && !fixture.referenceEvidence?.length && !fixture.uncertainty) {
+        fixture.uncertainty = 'The reference sheets did not corroborate this fixture. Verify its type and location.';
       }
       const point = sheetToWorld({ x: fixture.point.x * job.pin.widthPoints, y: fixture.point.y * job.pin.heightPoints }, job.pin.calibration);
-      if (Math.hypot(point.x, point.y) > 200_000) {
-        fixture.uncertainty = 'Outside the 200 m drawing limit. Exclude this fixture.';
+      if (Math.hypot(point.x, point.y) > 200_000) fixture.uncertainty = 'Outside the 200 m drawing limit. Exclude this fixture.';
+      if (fixture.uncertainty) {
+        if (fixture.confidence === 'high') fixture.confidence = 'medium';
+        result.questions.push(`Fixture ${i + 1} (${fixture.type}): ${fixture.uncertainty}`);
       }
-      if (fixture.uncertainty) parsed.questions.push(`Fixture ${i + 1} (${fixture.type}): ${fixture.uncertainty}`);
     }
-    if (skipped) parsed.questions.push(`${skipped} selected reference page(s) exceeded the per-run page limit. Narrow the selection or verify those pages manually.`);
-    if (unavailable) parsed.questions.push(`${unavailable} reference page(s) could not be sent. Check the reference list for details.`);
-    if (!coverage.selected) parsed.questions.push('No reference sheets were selected. Verify these findings against the plumbing plans and schedules.');
-    const providerCost = response.usage?.complete === false ? null : response.usage?.providerCostNanoUsd;
-    const incomplete = Boolean(response.partial || skipped || unavailable);
-    const chargeNanoUsd = incomplete ? 0 : providerCost == null ? null : customerCharge(providerCost);
-    await db.transaction(async (tx) => {
-      const [saved] = await tx.update(aiJobs).set({ status: 'succeeded', result: { ...parsed, references: coverage }, completedAt: new Date(),
-        chargeNanoUsd, leaseUntil: null, fencingToken: null })
-        .where(fence).returning({ id: aiJobs.id });
-      if (saved && response.usage) {
-        const { complete = true, ...usage } = response.usage;
-        await tx.insert(aiUsage).values({ jobId: saved.id, ...usage, complete: complete && !incomplete });
-      }
-    });
-  } catch (error) {
-    const retry = error instanceof AiProviderError && error.retryable && job.attempts < 3;
-    await db.update(aiJobs).set({
-      status: retry ? 'queued' : 'failed', completedAt: retry ? null : new Date(),
-      chargeNanoUsd: retry ? null : 0, availableAt: new Date(Date.now() + 10_000),
-      leaseUntil: null, fencingToken: null,
-      error: error instanceof AiProviderError ? error.message : 'The plan analysis returned unusable data.',
-    }).where(fence);
   }
+  const incomplete = batches.some((item) => item.incomplete);
+  const chargeNanoUsd = !result || incomplete ? 0
+    : usage?.complete && usage.providerCostNanoUsd != null ? customerCharge(usage.providerCostNanoUsd) : null;
+  await db.transaction(async (tx) => {
+    const [saved] = await tx.update(aiJobs).set({ batches, result, chargeNanoUsd, status: result ? 'succeeded' : 'failed',
+      error: result ? null : (batch.error ?? 'No batch returned a usable analysis.'), completedAt: new Date(),
+      leaseUntil: null, fencingToken: null }).where(fence).returning({ id: aiJobs.id });
+    if (saved && usage) await tx.insert(aiUsage).values({ jobId: saved.id, ...usage });
+  });
   return true;
 }
 

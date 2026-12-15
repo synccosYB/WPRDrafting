@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { and, asc, eq, ne } from 'drizzle-orm';
-import type { Detection, ReferenceScope } from '../../../src/domain/ai-drafting.ts';
+import type { ReferenceScope } from '../../../src/domain/ai-drafting.ts';
 import type { Database } from './db.ts';
-import { renderPlanPages } from './plan-pdf.ts';
+import { renderAiPages } from './ai-pdf-renderer.ts';
 import type { PlanStorage } from './plan-storage.ts';
 import { planFiles, planSets, planSheets } from './schema.ts';
 
 type Connection = Database | Parameters<Parameters<Database['transaction']>[0]>[0];
-export const maxAiReferences = 4;
+export const aiReferencesPerBatch = 4;
 export const maxAiImageBytes = 5 * 1024 * 1024;
 const maxAnalysisImageBytes = 24 * 1024 * 1024;
 
@@ -46,24 +46,26 @@ export async function getAiReferenceScope(db: Connection, projectId: string, pri
     .orderBy(asc(planFiles.name), asc(planSets.id), asc(planSheets.page));
   const [storey] = storeys(floorLabel);
   rows.sort((a, b) => referencePriority(a, storey) - referencePriority(b, storey));
-  const fingerprint = createHash('sha256').update('grouped-pdf-v1').update(JSON.stringify(rows)).digest('hex');
+  const fingerprint = createHash('sha256').update('reference-batches-v1').update(JSON.stringify(rows)).digest('hex');
   return {
     total: rows.length, fingerprint,
-    sheets: rows.slice(0, maxAiReferences).map(({ id, setId, page, file, number, title, storageKey, checksum }) => ({
+    sheets: rows.map(({ id, setId, page, file, number, title, storageKey, checksum }) => ({
       id, setId, page, label: [file, `Page ${page}`, number, title].filter(Boolean).join(' · '), storageKey, checksum,
     })),
   };
 }
 
-export async function loadAiReferences(storage: PlanStorage, projectId: string, scope: ReferenceScope | undefined,
-  primary: { key: string; checksum: string; bytes: Buffer; imageSize: number }) {
-  const sheets = scope?.sheets ?? [];
-  const entries = sheets.map((sheet, index) => ({
-    reference: `R${index + 1}`, label: sheet.label,
+export function batchReferenceEntries(projectId: string, sheets: ReferenceScope['sheets'], offset: number) {
+  return sheets.map((sheet, index) => ({
+    reference: `R${offset + index + 1}`, label: sheet.label,
     href: `/projects/${projectId}/plans?set=${sheet.setId}&page=${sheet.page}`, sent: false,
   }));
+}
+
+export async function loadAiReferences(storage: PlanStorage, sheets: ReferenceScope['sheets'],
+  entries: ReturnType<typeof batchReferenceEntries>, primaryImageSize: number) {
   const inputs = new Map<string, { reference: string; label: string; image: Buffer }>();
-  let remaining = maxAnalysisImageBytes - primary.imageSize;
+  let remaining = maxAnalysisImageBytes - primaryImageSize;
   const groups = new Map<string, { checksum: string; pages: Map<number, typeof entries[number]> }>();
   for (const [i, sheet] of sheets.entries()) {
     const group = groups.get(sheet.storageKey) ?? { checksum: sheet.checksum, pages: new Map() };
@@ -73,10 +75,9 @@ export async function loadAiReferences(storage: PlanStorage, projectId: string, 
   for (const [key, { checksum, pages }] of groups) {
     if (remaining <= 0) break;
     try {
-      const primaryPdf = key === primary.key && checksum === primary.checksum;
-      const bytes = primaryPdf ? primary.bytes : await storage.read(key);
-      if (!bytes || (!primaryPdf && createHash('sha256').update(bytes).digest('hex') !== checksum)) continue;
-      for await (const { number, image } of renderPlanPages(bytes, [...pages.keys()], 1550)) {
+      const bytes = await storage.read(key);
+      if (!bytes || createHash('sha256').update(bytes).digest('hex') !== checksum) continue;
+      for (const { number, image } of await renderAiPages({ bytes, pages: [...pages.keys()], width: 1550 })) {
         if (!image || image.length > maxAiImageBytes || image.length > remaining) continue;
         remaining -= image.length;
         const entry = pages.get(number)!;
@@ -87,7 +88,6 @@ export async function loadAiReferences(storage: PlanStorage, projectId: string, 
       // One unavailable reference does not prevent review of the primary sheet.
     }
   }
-  const coverage: NonNullable<Detection['references']> = { selected: scope?.total ?? 0, sheets: entries };
   const orderedInputs = new Map(entries.flatMap(({ reference, sent }) => sent ? [[reference, inputs.get(reference)!]] : []));
-  return { coverage, inputs: orderedInputs };
+  return orderedInputs;
 }

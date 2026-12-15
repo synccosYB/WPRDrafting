@@ -21,12 +21,19 @@ export type DraftingReference = {
   checksum: string;
 };
 export type ReferenceScope = { total: number; fingerprint: string; sheets: DraftingReference[] };
+export type ReferenceReview = {
+  reference: string;
+  label: string;
+  href: string;
+  sent: boolean;
+  reviewed?: boolean;
+};
 export type Detection = {
   fixtures: FixtureSuggestion[];
   questions: string[];
   references?: {
     selected: number;
-    sheets: { reference: string; label: string; href: string; sent: boolean }[];
+    sheets: ReferenceReview[];
   };
 };
 export type DraftingPin = {
@@ -62,6 +69,7 @@ export type AiJobView = {
   evidenceUrl: string;
   sheetAspect: number;
   usage: { inputTokens: number; outputTokens: number } | null;
+  progress?: { batchesDone: number; batchesTotal: number; referencesReviewed: number; referencesTotal: number };
 };
 
 export type AiUsageView = {

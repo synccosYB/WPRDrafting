@@ -23,8 +23,7 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   const bytes = Buffer.from(await pdf.save());
   const checksum = createHash('sha256').update(bytes).digest('hex');
   const plumbingPdf = await PDFDocument.create();
-  plumbingPdf.addPage([792, 612]);
-  plumbingPdf.addPage([792, 612]);
+  for (let page = 0; page < 6; page++) plumbingPdf.addPage([792, 612]);
   const plumbingBytes = Buffer.from(await plumbingPdf.save());
   const plumbingFile = randomUUID(), plumbingSet = randomUUID(), plumbingSheet = randomUUID();
   await db.insert(users).values({ id: actorId, email: `${actorId}@example.invalid`, name: 'QA Drafter', role: 'drafter', passwordHash: 'not used' });
@@ -33,7 +32,7 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   await db.insert(planFiles).values({ id: plumbingFile, projectId, name: 'plumbing.pdf', size: plumbingBytes.length,
     sha256: createHash('sha256').update(plumbingBytes).digest('hex'), storageKey: plumbingFile, uploadedBy: actorId });
   await db.insert(planSets).values([{ id: setId, projectId, fileId, pageCount: 2 },
-    { id: plumbingSet, projectId, fileId: plumbingFile, pageCount: 2 }]);
+    { id: plumbingSet, projectId, fileId: plumbingFile, pageCount: 6 }]);
   await db.insert(planSheets).values([
     { id: sheetId, planSetId: setId, page: 1, widthPoints: 612, heightPoints: 792, readFromPlan: {}, floorRange: '1ST FLOOR' },
     { planSetId: setId, page: 2, widthPoints: 612, heightPoints: 792, readFromPlan: {}, excludedFromDrafting: true },
@@ -57,10 +56,12 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   let malformed = false;
   let partial = false;
   let priced = true;
+  let failLaterBatch = false;
   let sources: string[] = [];
   const runtime = { release: 'fixture', provider: { model: 'fixture', async detect({ references }: Parameters<AiProvider['detect']>[0]) {
     calls++;
     sources = (references ?? []).map(({ label }) => label);
+    if (failLaterBatch && references?.some(({ reference }) => reference === 'R5')) throw new Error('Provider failure');
     return { output: { questions: [], fixtures: [{
       type: 'Sink', room: null, confidence: 'low', evidence: 'Oval symbol', uncertainty: null,
       box: { x: 0.1, y: 0.1, width: 0.1, height: 0.1 }, point: { x: malformed ? 1.5 : 0.15, y: 0.15 },
@@ -114,6 +115,48 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   const [unpricedResult] = await db.select().from(aiJobs).where(eq(aiJobs.id, unpricedId));
   assert.equal(unpricedResult?.status, 'succeeded');
   assert.equal(unpricedResult.chargeNanoUsd, null);
+
+  await db.insert(planSheets).values([3, 4, 5, 6].map((page) => ({
+    planSetId: plumbingSet, page, widthPoints: 792, heightPoints: 612, readFromPlan: {},
+  })));
+  const fullPin = await currentAiPin(db, floor!, runtime);
+  assert.ok(fullPin);
+  assert.equal(fullPin.referenceScope?.total, 6);
+  assert.equal(fullPin.referenceScope?.sheets.length, 6);
+  const batchedId = randomUUID();
+  priced = true;
+  await db.insert(aiJobs).values({ id: batchedId, floorId, actorId, prompt: 'Check six references', pin: fullPin });
+  await runAiJob(db, storage, runtime);
+  const [checkpoint] = await db.select().from(aiJobs).where(eq(aiJobs.id, batchedId));
+  assert.equal(checkpoint?.status, 'queued');
+  assert.equal(checkpoint.attempts, 0);
+  assert.equal(checkpoint.batches[0]?.references.filter(({ reviewed }) => reviewed).length, 4);
+  assert.equal(checkpoint.result, null);
+  assert.equal((await db.select().from(aiUsage).where(eq(aiUsage.jobId, batchedId))).length, 0);
+  const callsBeforeResume = calls;
+  await Promise.all([runAiJob(db, storage, runtime), runAiJob(db, storage, runtime)]);
+  const [batched] = await db.select().from(aiJobs).where(eq(aiJobs.id, batchedId));
+  assert.equal(calls, callsBeforeResume + 1);
+  assert.equal(batched?.status, 'succeeded');
+  assert.equal(batched.result?.fixtures.length, 1);
+  assert.deepEqual(batched.result?.references?.sheets.map(({ reference, reviewed }) => [reference, reviewed]),
+    [1, 2, 3, 4, 5, 6].map((number) => [`R${number}`, true]));
+  assert.equal(batched.chargeNanoUsd, 26_000_003);
+  const [batchedUsage] = await db.select().from(aiUsage).where(eq(aiUsage.jobId, batchedId));
+  assert.equal(batchedUsage?.inputTokens, 24);
+  assert.equal(batchedUsage?.outputTokens, 16);
+
+  const incompleteId = randomUUID();
+  failLaterBatch = true;
+  await db.insert(aiJobs).values({ id: incompleteId, floorId, actorId, prompt: 'Keep the first batch after failure', pin: fullPin });
+  await runAiJob(db, storage, runtime);
+  await runAiJob(db, storage, runtime);
+  const [incomplete] = await db.select().from(aiJobs).where(eq(aiJobs.id, incompleteId));
+  assert.equal(incomplete?.status, 'succeeded');
+  assert.equal(incomplete.chargeNanoUsd, 0);
+  assert.equal(incomplete.result?.references?.sheets.length, 6);
+  assert.equal(incomplete.result?.references?.sheets.filter(({ reviewed }) => reviewed).length, 4);
+  assert.ok(incomplete.result?.questions.some((question) => question.includes('Could not review R5, R6')));
 
   await db.update(planSheets).set({ excludedFromDrafting: true }).where(eq(planSheets.id, plumbingSheet));
   assert.equal(sameAiPin(pin, await currentAiPin(db, floor!, runtime)), false);

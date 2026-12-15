@@ -1,15 +1,26 @@
-import { floorRevisions } from './schema.ts';
+import { userPermissions } from './schema.ts';
 import { openDatabase } from './db.ts';
 import { builtWebRoot, createServer } from './server.ts';
+import { resendMailer } from './mailer.ts';
 
 const database = process.env.DATABASE_URL ? openDatabase(process.env.DATABASE_URL) : undefined;
+const secret = process.env.SESSION_SECRET;
+const setupToken = process.env.SETUP_TOKEN;
+const mailKey = process.env.RESEND_API_KEY;
+const mailFrom = process.env.MAIL_FROM;
+const appOrigin = process.env.APP_ORIGIN;
+const sendLink = mailKey && mailFrom && appOrigin ? resendMailer({ apiKey: mailKey, from: mailFrom, origin: appOrigin }) : undefined;
 const app = createServer({
   commit: process.env.RELEASE_COMMIT ?? 'unknown',
   logger: true,
   webRoot: builtWebRoot,
+  accounts: database && secret && secret.length >= 32 ? {
+    db: database.db, secret, setupToken, sendLink, secureCookies: process.env.NODE_ENV !== 'test',
+  } : undefined,
   async checkDatabase() {
     if (!database) throw new Error('DATABASE_URL is missing');
-    await database.db.select({ id: floorRevisions.id }).from(floorRevisions).limit(1);
+    if (!secret || secret.length < 32) throw new Error('SESSION_SECRET is missing or too short');
+    await database.db.select({ id: userPermissions.id }).from(userPermissions).limit(1);
   },
 });
 app.addHook('onClose', async () => database?.pool.end());

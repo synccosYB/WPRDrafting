@@ -66,3 +66,53 @@ export const requestReceipts = pgTable('request_receipts', {
   result: jsonb().notNull().$type<{ revisionId: string; number: number }>(),
   createdAt: createdAt(),
 }, (table) => [unique('request_receipts_actor_request_unique').on(table.actorId, table.requestId)]);
+
+export const sessions = pgTable('sessions', {
+  id: uuid().primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  tokenHash: text('token_hash').notNull().unique(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  createdAt: createdAt(),
+});
+
+export const passwordLinks = pgTable('password_links', {
+  id: uuid().primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  tokenHash: text('token_hash').notNull().unique(),
+  credentialVersion: text('credential_version').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  usedByRequest: uuid('used_by_request'),
+  createdAt: createdAt(),
+});
+
+export const projectMembers = pgTable('project_members', {
+  id: uuid().primaryKey().defaultRandom(),
+  projectId: uuid('project_id').notNull().references(() => projects.id),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  createdAt: createdAt(),
+}, (table) => [unique().on(table.projectId, table.userId)]);
+
+export const userPermissions = pgTable('user_permissions', {
+  id: uuid().primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().unique().references(() => users.id),
+  canReviewDrawings: boolean('can_review_drawings').notNull().default(false),
+  version: integer().notNull().default(0),
+  createdAt: createdAt(),
+});
+
+export const permissionChanges = pgTable('permission_changes', {
+  id: uuid().primaryKey().defaultRandom(),
+  targetId: uuid('target_id').notNull().references(() => users.id),
+  actorId: uuid('actor_id').notNull().references(() => users.id),
+  oldValue: jsonb('old_value').notNull(),
+  newValue: jsonb('new_value').notNull(),
+  createdAt: createdAt(),
+});
+
+export const projectChangeReceipts = pgTable('project_change_receipts', {
+  id: uuid().primaryKey().defaultRandom(),
+  actorId: uuid('actor_id').notNull().references(() => users.id),
+  requestId: uuid('request_id').notNull(),
+  payloadHash: text('payload_hash').notNull(),
+  createdAt: createdAt(),
+}, (table) => [unique().on(table.actorId, table.requestId)]);

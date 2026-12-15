@@ -1,16 +1,42 @@
 import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
+import rateLimit from '@fastify/rate-limit';
 import fastify from 'fastify';
+import { registerAccounts, RequestError } from './accounts.ts';
+import type { AccountOptions } from './accounts.ts';
+import { registerWorkspace } from './workspace.ts';
 
 type ServerOptions = {
   commit: string;
   checkDatabase: () => Promise<void>;
   logger?: boolean;
   webRoot?: string;
+  accounts?: AccountOptions;
 };
 
-export function createServer({ commit, checkDatabase, logger = false, webRoot }: ServerOptions) {
-  const app = fastify({ logger });
+export function createServer({ commit, checkDatabase, logger = false, webRoot, accounts }: ServerOptions) {
+  const app = fastify({ logger, bodyLimit: 32 * 1024 });
+  if (accounts) {
+    app.register(async (api) => {
+      await api.register(rateLimit, { global: false });
+      api.addHook('onSend', async (_request, reply) => {
+        reply.header('Cache-Control', 'no-store');
+      });
+      api.setErrorHandler((error, request, reply) => {
+        if (error instanceof RequestError) {
+          return reply.code(error.statusCode).send({ message: error.message });
+        }
+        if (error instanceof Error && 'statusCode' in error &&
+            typeof error.statusCode === 'number' && error.statusCode >= 400 && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({ message: error.message });
+        }
+        request.log.error({ errorType: error instanceof Error ? error.name : 'Unknown' }, 'Request failed');
+        return reply.code(500).send({ message: 'The request could not be completed. Try again.' });
+      });
+      registerAccounts(api, accounts);
+      registerWorkspace(api, accounts);
+    });
+  }
   app.get('/health', async () => ({ status: 'ok' }));
   app.get('/health/ready', async (request, reply) => {
     let database: 'ready' | 'unavailable' = 'ready';
@@ -27,7 +53,12 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot }:
       checks: { database, storage: 'pending', worker: 'pending' },
     });
   });
-  if (webRoot) app.register(fastifyStatic, { root: webRoot });
+  if (webRoot) {
+    app.register(fastifyStatic, { root: webRoot });
+    for (const route of ['/sign-in', '/setup', '/forgot', '/reset', '/projects', '/projects/:id', '/settings']) {
+      app.get(route, async (_request, reply) => reply.sendFile('index.html', { maxAge: 0 }));
+    }
+  }
   return app;
 }
 

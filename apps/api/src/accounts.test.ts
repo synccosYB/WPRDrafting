@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { promisify } from 'node:util';
+import { openDatabase } from './db.ts';
+import type { SendLink } from './mailer.ts';
+import { createServer } from './server.ts';
+
+test('setup, invite, reset, session and project permissions against PostgreSQL', async (t) => {
+  const url = process.env.DATABASE_URL;
+  assert.ok(url, 'Use a migrated disposable PostgreSQL server with CREATEDB permission');
+  const pool = openDatabase(url).pool;
+  const databaseName = `wpr_auth_${randomUUID().replaceAll('-', '')}`;
+  await pool.query(`CREATE DATABASE "${databaseName}"`);
+  const isolatedUrl = new URL(url);
+  isolatedUrl.pathname = `/${databaseName}`;
+  const database = openDatabase(isolatedUrl.toString());
+  const delivered: Parameters<SendLink>[0][] = [];
+  const app = createServer({
+    commit: 'auth-test',
+    checkDatabase: async () => {},
+    accounts: {
+      db: database.db, secret: 'local-auth-test-secret-at-least-32-bytes', setupToken: 'fixture-setup-token',
+      secureCookies: true, sendLink: async (message) => { delivered.push(message); },
+    },
+  });
+  t.after(async () => {
+    await app.close();
+    await database.pool.end();
+    try { await pool.query(`DROP DATABASE "${databaseName}"`); } finally { await pool.end(); }
+  });
+  await promisify(execFile)(process.execPath, ['apps/api/src/migrate.ts'], {
+    env: { ...process.env, DATABASE_URL: isolatedUrl.toString() },
+  });
+
+  function post(path: string, data: Record<string, unknown>, cookie?: string) {
+    return app.inject({
+      method: 'POST', url: `/api${path}`,
+      headers: { 'x-wpr-request': '1', ...(cookie ? { cookie } : {}) },
+      payload: { requestId: randomUUID(), ...data },
+    });
+  }
+  function get(path: string, cookie?: string) {
+    return app.inject({ url: `/api${path}`, headers: cookie ? { cookie } : {} });
+  }
+  const admin = { email: 'admin@example.invalid', name: 'Admin fixture', password: 'Admin fixture passphrase' };
+  const worker = { email: 'drafter@example.invalid', name: 'Drafter fixture' };
+  const workerPassword = 'Drafter fixture passphrase';
+
+  assert.equal((await get('/auth/setup')).json().available, true);
+  assert.equal((await post('/auth/setup', { ...admin, token: 'wrong' })).statusCode, 403);
+  assert.equal((await post('/auth/setup', { ...admin, token: 'fixture-setup-token' })).statusCode, 201);
+  assert.equal((await get('/auth/setup')).json().available, false);
+  assert.equal((await post('/auth/setup', { ...admin, token: 'fixture-setup-token' })).statusCode, 409);
+  assert.equal((await get('/projects')).statusCode, 401);
+
+  const login = await post('/auth/sign-in', admin);
+  assert.equal(login.statusCode, 200, login.body);
+  const raw = String(login.headers['set-cookie']);
+  assert.match(raw, /HttpOnly; SameSite=Lax;.*Secure/);
+  const adminCookie = raw.split(';')[0]!;
+  assert.equal((await app.inject({ method: 'POST', url: '/api/users', headers: { cookie: adminCookie }, payload: worker })).statusCode, 400);
+  const inviteRequest = randomUUID();
+  const invitation = await post('/users', { ...worker, requestId: inviteRequest }, adminCookie);
+  assert.equal(invitation.statusCode, 201, invitation.body);
+  assert.equal(delivered[0]?.to, worker.email);
+  assert.equal((await post('/users', { ...worker, requestId: inviteRequest }, adminCookie)).statusCode, 201);
+  assert.equal(delivered[0]?.token, delivered[1]?.token);
+  const token = delivered[0]!.token;
+  assert.equal((await post('/auth/reset', { token, password: workerPassword })).statusCode, 200);
+  assert.equal((await post('/auth/reset', { token, password: 'Another passphrase' })).statusCode, 400);
+  const drafterLogin = await post('/auth/sign-in', { ...worker, password: workerPassword });
+  assert.equal(drafterLogin.statusCode, 200);
+  const drafterCookie = String(drafterLogin.headers['set-cookie']).split(';')[0]!;
+  assert.equal((await get('/auth/session', drafterCookie)).json().canReviewDrawings, false);
+
+  const inside = await post('/projects', { code: 'WPR-0001', name: 'Assigned', members: [inviteRequest] }, adminCookie);
+  const outside = await post('/projects', { code: 'WPR-0002', name: 'Private' }, adminCookie);
+  assert.equal(inside.statusCode, 201, inside.body);
+  assert.equal(outside.statusCode, 201, outside.body);
+  assert.deepEqual((await get('/projects', drafterCookie)).json().projects.map(({ name }: { name: string }) => name), ['Assigned']);
+  assert.equal((await get(`/projects/${inside.json().id}`, drafterCookie)).json().members[0].name, worker.name);
+  assert.equal((await get(`/projects/${outside.json().id}`, drafterCookie)).statusCode, 404);
+  assert.equal((await get('/users', drafterCookie)).statusCode, 403);
+  assert.equal((await post('/projects', { code: 'WPR-0003', name: 'Blocked' }, drafterCookie)).statusCode, 403);
+
+  const grant = { canReviewDrawings: true, version: 0, requestId: randomUUID() };
+  const permission = await post(`/users/${inviteRequest}/permissions`, grant, adminCookie);
+  assert.equal(permission.statusCode, 200, permission.body);
+  assert.equal((await post(`/users/${inviteRequest}/permissions`, grant, adminCookie)).json().version, 1);
+  assert.equal((await get('/auth/session', drafterCookie)).json().canReviewDrawings, true);
+  assert.equal((await get(`/users/${inviteRequest}/changes`, adminCookie)).json().length, 1);
+
+  const edit = { code: 'WPR-0001', name: 'New name', members: [], requestId: randomUUID() };
+  assert.equal((await post(`/projects/${inside.json().id}`, edit, adminCookie)).statusCode, 200);
+  assert.equal((await post(`/projects/${inside.json().id}`, edit, adminCookie)).statusCode, 200);
+  assert.equal((await get(`/projects/${inside.json().id}`, drafterCookie)).statusCode, 404);
+
+  assert.equal((await post('/auth/forgot', { email: worker.email })).statusCode, 200);
+  const reset = delivered.at(-1)!;
+  assert.equal(reset.kind, 'reset');
+  assert.equal((await post('/auth/reset', { token: reset.token, password: 'A changed fixture passphrase' })).statusCode, 200);
+  assert.equal((await get('/auth/session', drafterCookie)).statusCode, 401);
+  assert.equal((await post('/auth/sign-in', { ...worker, password: workerPassword })).statusCode, 401);
+  assert.equal((await post('/auth/sign-out', {}, adminCookie)).statusCode, 200);
+  assert.equal((await get('/auth/session', adminCookie)).statusCode, 401);
+});

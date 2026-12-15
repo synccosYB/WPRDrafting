@@ -2,9 +2,11 @@
 
 WPR Drafting is a standalone application for drafting against calibrated plan sheets. See the [foundation milestone](docs/foundation.md) for the implementation order and release checks.
 
+See [Sign-in and project shell](docs/sign-in.md) for identity and mail configuration.
+
 ## Run the foundation locally
 
-Use Node 22 and a disposable PostgreSQL database. Set `DATABASE_URL` to that database and `RELEASE_COMMIT` to the Git SHA for the build you are testing.
+Use Node 22 and a disposable PostgreSQL database. Set `DATABASE_URL` to that database, `SESSION_SECRET` to a random secret of at least 32 characters, and `RELEASE_COMMIT` to the Git SHA for the build you are testing.
 
 ```sh
 npm ci

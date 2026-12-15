@@ -10,7 +10,11 @@ export default defineConfig({
   webServer: {
     command: 'npm start',
     url: 'http://127.0.0.1:4173/health',
-    env: { HOST: '127.0.0.1', PORT: '4173', RELEASE_COMMIT: process.env.RELEASE_COMMIT ?? 'local-test' },
+    env: {
+      HOST: '127.0.0.1', PORT: '4173', NODE_ENV: 'test',
+      RELEASE_COMMIT: process.env.RELEASE_COMMIT ?? 'local-test',
+      SESSION_SECRET: 'isolated-playwright-session-secret-for-ci',
+    },
   },
   projects: [
     { name: 'desktop', use: { viewport: { width: 1440, height: 900 } } },

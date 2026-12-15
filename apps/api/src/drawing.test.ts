@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { openDatabase } from './db.ts';
 import { hashPassword } from './password.ts';
-import { floors, projectMembers, projects, users } from './schema.ts';
+import { floors, projectMembers, projects, reviewDecisions, userPermissions, users } from './schema.ts';
 import { createServer } from './server.ts';
 
 test('drawing endpoints authorize project access and serialize saves by different members', async (t) => {
@@ -26,9 +26,14 @@ test('drawing endpoints authorize project access and serialize saves by differen
     const reply = await app.inject({ method: 'POST', url: '/api/auth/sign-in',
       headers: { 'x-wpr-request': '1' }, payload: { email, password, requestId: randomUUID() } });
     assert.equal(reply.statusCode, 200, reply.body);
-    return String(reply.headers['set-cookie']).split(';')[0]!;
+    return { id, cookie: String(reply.headers['set-cookie']).split(';')[0]! };
   }
-  const [first, second, outsider] = await Promise.all([signIn(true), signIn(true), signIn(false)]);
+  const [firstUser, secondUser, outsiderUser, reviewer, plain] = await Promise.all([
+    signIn(true), signIn(true), signIn(false), signIn(true), signIn(true),
+  ]);
+  const { cookie: first } = firstUser;
+  const { cookie: second } = secondUser;
+  const { cookie: outsider } = outsiderUser;
   const path = `/api/projects/${projectId}/floors/${floorId}`;
   const get = (cookie: string, endpoint: string) => app.inject({ url: path + endpoint, headers: { cookie } });
   const post = (cookie: string, payload: object) => app.inject({
@@ -64,4 +69,38 @@ test('drawing endpoints authorize project access and serialize saves by differen
   assert.equal((await get(won, '/revisions/1/output')).json().takeoff[0].lengthMm, null);
   assert.deepEqual((await get(won, '/revisions/1')).json().objects, [object]);
   assert.equal((await get(won, '/revisions/2')).statusCode, 404);
+  const saver = won === first ? firstUser : secondUser;
+  const submitter = won === first ? secondUser : firstUser;
+  await db.insert(userPermissions).values([saver, submitter, reviewer, outsiderUser].map(({ id }) => ({ userId: id, canReviewDrawings: true })));
+  const submissionId = randomUUID();
+  const submit = (cookie: string, requestId: string) => app.inject({
+    method: 'POST', url: path + '/revisions/1/submit', headers: { cookie, 'x-wpr-request': '1' }, payload: { requestId },
+  });
+  assert.equal((await submit(outsider, submissionId)).statusCode, 404);
+  assert.equal((await submit(submitter.cookie, submissionId)).statusCode, 201);
+  assert.deepEqual((await submit(submitter.cookie, submissionId)).json(), { id: submissionId });
+  assert.equal((await submit(submitter.cookie, randomUUID())).statusCode, 409);
+  const queue = (cookie: string) => app.inject({ url: '/api/reviews', headers: { cookie } });
+  assert.equal((await queue(plain.cookie)).statusCode, 403);
+  assert.equal((await queue(outsider)).json().submissions.some(({ id }: { id: string }) => id === submissionId), false);
+  assert.equal((await queue(reviewer.cookie)).json().submissions.some(({ id }: { id: string }) => id === submissionId), true);
+  assert.equal((await queue(submitter.cookie)).json().submissions.some(({ id }: { id: string }) => id === submissionId), false);
+  const decide = (cookie: string, payload: object) => app.inject({
+    method: 'POST', url: `/api/reviews/${submissionId}/decision`, headers: { cookie, 'x-wpr-request': '1' }, payload,
+  });
+  const approval = { requestId: randomUUID(), decision: 'approved' };
+  assert.equal((await decide(saver.cookie, approval)).statusCode, 403);
+  assert.equal((await decide(submitter.cookie, approval)).statusCode, 403);
+  assert.equal((await decide(plain.cookie, approval)).statusCode, 403);
+  assert.equal((await decide(outsider, approval)).statusCode, 404);
+  await assert.rejects(db.insert(reviewDecisions).values({ id: randomUUID(), submissionId, reviewerId: saver.id,
+    decision: 'approved' }), (error: Error) => (error.cause as { code?: string }).code === '23514');
+  assert.equal((await decide(reviewer.cookie, { ...approval, decision: 'rejected', reason: ' ' })).statusCode, 400);
+  const returned = { requestId: randomUUID(), decision: 'rejected', reason: 'Update dimension.' };
+  const races = await Promise.all([decide(reviewer.cookie, returned), decide(reviewer.cookie, { ...returned, requestId: randomUUID() })]);
+  assert.deepEqual(races.map(({ statusCode }) => statusCode).sort(), [200, 409]);
+  assert.equal((await get(won, '/revisions/1/output')).json().review.reason, returned.reason);
+  assert.equal((await get(won, '/revisions')).json().revisions[0].reviewStatus, 'rejected');
+  assert.equal((await queue(reviewer.cookie)).json().submissions.some(({ id }: { id: string }) => id === submissionId), false);
+  assert.equal((await decide(reviewer.cookie, approval)).statusCode, 409);
 });

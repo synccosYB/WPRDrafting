@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, exists, ilike, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import type { ReviewStatus } from '../../../src/domain/review.ts';
 import { z } from 'zod';
 import { createPasswordLink, email, name, publicUserFields, readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
 import type { Database } from './db.ts';
@@ -59,6 +60,11 @@ export function registerWorkspace(app: FastifyInstance, { db, secret, sendLink }
       db.select({
         id: floors.id, name: floors.name, linkedSheet: floors.sourcePageId,
         number: sql<number | null>`(select max(r.number) from floor_revisions r where r.floor_id = floors.id)`,
+        reviewStatus: sql<ReviewStatus>`coalesce((select coalesce(d.decision,
+          case when s.id is null then 'draft' else 'submitted' end)
+          from floor_revisions r left join review_submissions s on s.floor_revision_id = r.id
+          left join review_decisions d on d.submission_id = s.id
+          where r.floor_id = floors.id order by r.number desc limit 1), 'draft')`,
         detailsConfirmed: sql<boolean>`exists(select 1 from floor_detail_confirmations d
           where d.floor_id = floors.id and d.mapping_version = floors.mapping_version)`,
         calibrated: sql<boolean>`exists(select 1 from floor_calibrations c

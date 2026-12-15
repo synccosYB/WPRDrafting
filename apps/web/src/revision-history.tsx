@@ -3,7 +3,9 @@ import { compareRevisions } from '../../../src/domain/revision-output.ts';
 import type { RevisionOutput, RevisionSummary } from '../../../src/domain/revision-output.ts';
 import { drawingKinds } from '../../../src/domain/drawing.ts';
 import type { DraftSession } from '../../../src/domain/drawing.ts';
-import { useLoad } from './api.ts';
+import { reviewLabels } from '../../../src/domain/review.ts';
+import type { RevisionReview } from '../../../src/domain/review.ts';
+import { useLoad, useWrite } from './api.ts';
 import { DrawingCanvas } from './drawing-canvas.tsx';
 import { LoadState } from './projects.tsx';
 
@@ -15,11 +17,14 @@ function ignore() {}
 export function RevisionHistory({ projectId, floorId }: { projectId: string; floorId: string }) {
   const path = `/projects/${projectId}/floors/${floorId}/revisions`;
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<number>();
+  const [selected, setSelected] = useState<number | undefined>(() => {
+    const revision = Number(new URLSearchParams(window.location.search).get('revision'));
+    return Number.isSafeInteger(revision) && revision > 0 ? revision : undefined;
+  });
   const history = useLoad<History>(`${path}?page=${page}`);
   const details = history.data;
   if (!details) return <LoadState {...history} />;
-  const selectedRow = details.revisions.find((row) => row.number === selected);
+
   return <section className="revision-history">
     <header className="page-title">
       <div><h1>Revisions &amp; output</h1><p className="page-subtitle">{details.projectName} · {details.floorName}</p></div>
@@ -39,7 +44,7 @@ export function RevisionHistory({ projectId, floorId }: { projectId: string; flo
             <td role="cell" data-label="Date">{dateFormat.format(new Date(row.createdAt))}</td>
             <td role="cell" data-label="Objects">{row.objectCount}</td>
             <td role="cell" data-label="Calibration">{row.calibrated ? 'Confirmed' : 'Unconfirmed'}</td>
-            <td role="cell" data-label="Review">Draft</td>
+            <td role="cell" data-label="Review">{reviewLabels[row.reviewStatus]}</td>
           </tr>)}</tbody>
         </table>
         {(page > 1 || details.hasNext) && <nav className="actions revision-pages" aria-label="Revision history pages">
@@ -49,13 +54,14 @@ export function RevisionHistory({ projectId, floorId }: { projectId: string; flo
         </nav>}
       </>}
     </div>
-    {selectedRow && <RevisionDetails key={selectedRow.number} path={path} selected={selectedRow.number} latest={details.latestNumber} />}
+    {selected && <RevisionDetails key={selected} path={path} selected={selected} latest={details.latestNumber} refresh={history.reload} />}
   </section>;
 }
 
-function RevisionDetails({ path, selected, latest }: { path: string; selected: number; latest: number | null }) {
+function RevisionDetails({ path, selected, latest, refresh }: { path: string; selected: number; latest: number | null; refresh: () => void }) {
   const [comparing, setComparing] = useState(false);
   const [takeoff, setTakeoff] = useState(false);
+  const [preview, setPreview] = useState(false);
   const version = useLoad<RevisionOutput>(`${path}/${selected}/output`);
   if (!version.data) return <LoadState {...version} />;
   const output = version.data;
@@ -70,11 +76,15 @@ function RevisionDetails({ path, selected, latest }: { path: string; selected: n
         {calibrated && output.source ?
           <a className="primary-link" href={exportPath + '/pdf'}>Download PDF</a> :
           <button type="button" disabled>Download PDF</button>}
+        {calibrated && output.source && <button type="button" className="secondary" aria-expanded={preview}
+          onClick={() => setPreview(!preview)}>Preview PDF</button>}
         <button type="button" className="secondary" aria-expanded={takeoff} onClick={() => setTakeoff(!takeoff)}>Material takeoff</button>
       </div>
     </header>
     {!calibrated ? <p>Confirm the scale before exporting.</p> : !output.source && <p>The original plan for this revision is unavailable.</p>}
     {comparing && latest ? <Comparison path={path} before={output} latest={latest} /> : <ReadOnlyCanvas output={output} />}
+    {preview && <iframe className="revision-pdf" title={`PDF preview of revision ${selected}`} src={exportPath + '/pdf?preview=1'} />}
+    <ReviewControls review={output.review} submitPath={`${path}/${selected}/submit`} refresh={refresh} />
     {takeoff && <section className="revision-takeoff">
       <div className="page-title"><h2>Material takeoff</h2><a href={exportPath + '/takeoff.csv'}>Download CSV</a></div>
       {!calibrated && <p>Lengths are available on revisions saved with confirmed calibration.</p>}
@@ -95,6 +105,31 @@ function RevisionDetails({ path, selected, latest }: { path: string; selected: n
         </tr>)}</tbody>
       </table>}
     </section>}
+  </section>;
+}
+
+function ReviewControls({ review, submitPath, refresh }: { review: RevisionReview; submitPath: string; refresh: () => void }) {
+  const write = useWrite();
+  const [reason, setReason] = useState('');
+  const decisionPath = `/reviews/${review.submissionId}/decision`;
+  return <section className="revision-review" aria-label="Review status">
+    <div className="actions">
+      <strong>{reviewLabels[review.status]}</strong>
+      {review.status === 'draft' && <button type="button" disabled={write.busy} onClick={() => void write.run(submitPath, {}, refresh)}>Submit for review</button>}
+    </div>
+    {review.reason && <p>{review.reason}</p>}
+    {review.canDecide && <form className="form-stack" onSubmit={(event) => {
+      event.preventDefault();
+      if (reason.trim()) void write.run(decisionPath, { decision: 'rejected', reason }, refresh);
+    }}>
+      <label className="form-field">Reason for returning<textarea maxLength={2000} rows={3}
+        value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+      <div className="actions">
+        <button type="button" disabled={write.busy} onClick={() => void write.run(decisionPath, { decision: 'approved' }, refresh)}>Approve</button>
+        <button type="submit" className="secondary" disabled={write.busy || !reason.trim()}>Return revision</button>
+      </div>
+    </form>}
+    {write.error && <p role="alert" className="error">{write.error}</p>}
   </section>;
 }
 

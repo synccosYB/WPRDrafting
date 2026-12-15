@@ -62,4 +62,4 @@ export function useWrite() {
   return { run, busy, error };
 }
 
-export type Account = { id: string; name: string; email: string; role: 'admin' | 'drafter'; active: boolean };
+export type Account = { id: string; name: string; email: string; role: 'admin' | 'drafter'; active: boolean; canReviewDrawings: boolean };

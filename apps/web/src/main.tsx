@@ -5,6 +5,7 @@ import type { Account } from './api.ts';
 import { AuthPage } from './auth.tsx';
 import { AppFooter, Wordmark } from './brand.tsx';
 import { LoadState, ProjectHome, ProjectList } from './projects.tsx';
+import { ReviewQueue } from './review-queue.tsx';
 import { RevisionHistory } from './revision-history.tsx';
 import { DrawingEditor } from './drawing-editor.tsx';
 import { FloorSetup } from './floor-setup.tsx';
@@ -13,13 +14,14 @@ import { Settings } from './settings.tsx';
 import '@fontsource-variable/inter/wght.css';
 import './styles.css';
 
-type SidebarProps = { actor: Account; isSettings: boolean; signingOut: boolean; signOut: () => void };
+type SidebarProps = { actor: Account; isSettings: boolean; isReviews: boolean; signingOut: boolean; signOut: () => void };
 
-function Sidebar({ actor, isSettings, signingOut, signOut }: SidebarProps) {
+function Sidebar({ actor, isSettings, isReviews, signingOut, signOut }: SidebarProps) {
   return <>
     <a className="sidebar-brand" href="/projects" aria-label="WPR Drafting Projects"><Wordmark /></a>
     <nav className="sidebar-nav" aria-label="Workspace">
-      <a href="/projects" aria-current={!isSettings ? 'page' : undefined}>Projects</a>
+      <a href="/projects" aria-current={!isSettings && !isReviews ? 'page' : undefined}>Projects</a>
+      {actor.canReviewDrawings && <a href="/reviews" aria-current={isReviews ? 'page' : undefined}>Reviews</a>}
       {actor.role === 'admin' && <a href="/settings" aria-current={isSettings ? 'page' : undefined}>Settings</a>}
     </nav>
     <div className="sidebar-account">
@@ -49,13 +51,14 @@ function Workspace({ path }: { path: string }) {
   if (!session.data) return <main className="loading"><h1>WPR Drafting</h1><LoadState {...session} /></main>;
   const actor = session.data;
   const isSettings = path === '/settings';
+  const isReviews = path === '/reviews';
   const projectId = path.startsWith('/projects/') ? path.split('/')[2] : undefined;
   const floorRoute = /^\/projects\/[^/]+\/floors\/([^/]+)\/(setup|draft|revisions)$/.exec(path);
   const floorId = floorRoute?.[1];
   const isDraft = floorRoute?.[2] === 'draft';
   const isRevisions = floorRoute?.[2] === 'revisions';
   const isPlans = Boolean(projectId && path.endsWith('/plans'));
-  const browsingProjects = !isSettings && !projectId;
+  const browsingProjects = !isSettings && !isReviews && !projectId;
 
   function openNavigation() {
     const dialog = mobileNavigation.current;
@@ -65,7 +68,7 @@ function Workspace({ path }: { path: string }) {
   }
 
   const sidebar = {
-    actor, isSettings, signingOut: write.busy,
+    actor, isSettings, isReviews, signingOut: write.busy,
     signOut: () => { void write.run('/auth/sign-out', {}, () => window.location.assign('/sign-in')); },
   };
   return <div className="workspace">
@@ -90,7 +93,7 @@ function Workspace({ path }: { path: string }) {
         </button>
         <nav className="breadcrumb" aria-label="Breadcrumb">
           {projectId ? <><a href="/projects">Projects</a><span aria-hidden="true">/</span><span aria-current="page">{isPlans ? 'Plan Sets' : floorId ? isDraft ? 'Drawing editor' : isRevisions ? 'Revisions & output' : 'Floor setup' : 'Project overview'}</span></> :
-            <span aria-current="page">{isSettings ? 'Settings' : 'Projects'}</span>}
+            <span aria-current="page">{isSettings ? 'Settings' : isReviews ? 'Drawing reviews' : 'Projects'}</span>}
         </nav>
       </div>
       <div className="topbar-tools">
@@ -104,7 +107,7 @@ function Workspace({ path }: { path: string }) {
       {write.error && !navigationOpen && <p className="error" role="alert">{write.error}</p>}
       {isSettings ? actor.role === 'admin' ? <Settings actor={actor} /> :
         <p className="error" role="alert">Only administrators can open settings.</p> :
-        projectId ? (isPlans ? <PlanSets id={projectId} /> : floorId ? (isDraft ? <DrawingEditor projectId={projectId} floorId={floorId} /> : isRevisions ? <RevisionHistory projectId={projectId} floorId={floorId} /> : <FloorSetup projectId={projectId} floorId={floorId} />) : <ProjectHome id={projectId} actor={actor} />) : <ProjectList actor={actor} query={search.query}
+        isReviews ? <ReviewQueue /> : projectId ? (isPlans ? <PlanSets id={projectId} /> : floorId ? (isDraft ? <DrawingEditor projectId={projectId} floorId={floorId} /> : isRevisions ? <RevisionHistory projectId={projectId} floorId={floorId} /> : <FloorSetup projectId={projectId} floorId={floorId} />) : <ProjectHome id={projectId} actor={actor} />) : <ProjectList actor={actor} query={search.query}
           page={search.page} setPage={(page) => setSearch((value) => ({ ...value, page }))} />}
     </main>
     <AppFooter />

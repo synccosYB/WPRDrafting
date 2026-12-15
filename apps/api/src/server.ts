@@ -7,6 +7,7 @@ import type { AccountOptions } from './accounts.ts';
 import { registerWorkspace } from './workspace.ts';
 import { registerPlans } from './plans.ts';
 import { registerFloorSetup } from './floor-setup.ts';
+import { registerDrawingReview } from './drawing-review.ts';
 import { registerDrawing } from './drawing.ts';
 import type { PlanStorage } from './plan-storage.ts';
 
@@ -42,6 +43,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
       registerWorkspace(api, accounts);
       registerFloorSetup(api, accounts.db, planStorage);
       registerDrawing(api, accounts.db, planStorage);
+      registerDrawingReview(api, accounts.db);
       await registerPlans(api, accounts.db, planStorage);
     });
   }
@@ -63,7 +65,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
   });
   if (webRoot) {
     app.register(fastifyStatic, { root: webRoot });
-    for (const route of ['/sign-in', '/setup', '/forgot', '/reset', '/projects', '/projects/:id', '/projects/:id/plans', '/projects/:id/floors/:floorId/setup', '/projects/:id/floors/:floorId/draft', '/projects/:id/floors/:floorId/revisions', '/settings']) {
+    for (const route of ['/sign-in', '/setup', '/forgot', '/reset', '/projects', '/projects/:id', '/projects/:id/plans', '/projects/:id/floors/:floorId/setup', '/projects/:id/floors/:floorId/draft', '/projects/:id/floors/:floorId/revisions', '/settings', '/reviews']) {
       app.get(route, async (_request, reply) => reply.sendFile('index.html', { maxAge: 0 }));
     }
   }

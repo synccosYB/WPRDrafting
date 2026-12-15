@@ -39,7 +39,7 @@ export class AiProviderError extends Error {
 export type AiProvider = {
   model: string;
   detect: (input: { image: Buffer; prompt: string; signal: AbortSignal }) =>
-    Promise<{ output: unknown; usage?: { providerRequestId: string; inputTokens: number; outputTokens: number } }>;
+    Promise<{ output: unknown; partial?: boolean; usage?: { providerRequestId: string; inputTokens: number; outputTokens: number; complete?: boolean } }>;
 };
 
 const responseSchema = z.object({

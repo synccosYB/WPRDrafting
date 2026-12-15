@@ -29,3 +29,9 @@ npm run test:e2e
 ```
 
 The integration suite writes fixtures to the configured database. Use a separate database from all app environments.
+
+## AI Drafting
+
+In production, set `AI_API_KEY` and `AI_MODEL` for OpenAI fixture detection. Add up to two different, comma-separated OpenAI vision models in `AI_REVIEW_MODELS` to cross-check each submitted plan. The worker compares independently reported locations, flags conflicting or missing evidence, and leaves every suggestion for human review.
+
+Set `AI_ANALYSIS_PRICE_CENTS` to the approved USD price in whole cents per completed analysis. Leave it unset to keep pricing off. The app quotes the rate before a run and records it once when that analysis succeeds, regardless of how many models ran or whether the drafter keeps the suggestions. Failed or incomplete cross-checks have zero customer charge. Rates apply to new jobs. AI Usage records charges in the app without collecting payments.

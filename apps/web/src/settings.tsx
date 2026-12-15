@@ -23,6 +23,9 @@ export function Settings({ actor }: { actor: Account }) {
   }
   return <>
     <div className="page-title"><h1>Settings</h1></div>
+    <nav aria-label="Settings tabs" className="actions settings-tabs">
+      <a href="/settings" aria-current="page">Users</a><a href="/settings/ai-usage">AI Usage</a>
+    </nav>
     <section className="panel">
       <h2>Invite a drafter</h2>
       <form onSubmit={invite} className="invite-form">

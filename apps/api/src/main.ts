@@ -1,3 +1,5 @@
+import { crossCheckFixtures, fixtureModels } from './ai-cross-check.ts';
+import { configuredPrice } from './ai-usage.ts';
 import { openAiFixtures } from './ai-provider.ts';
 import { userPermissions } from './schema.ts';
 import { openDatabase } from './db.ts';
@@ -16,10 +18,15 @@ const bucketId = process.env.PLAN_STORAGE_BUCKET_ID;
 const release = process.env.RELEASE_COMMIT ?? 'unknown';
 const planAiKey = process.env.AI_API_KEY ?? process.env.OPENAI_API_KEY;
 const selectedProvider = process.env.AI_PROVIDER ?? 'openai';
-const planAiModel = process.env.AI_MODEL;
+const [primaryModel, ...reviewModels] = fixtureModels(process.env.AI_MODEL ?? '', process.env.AI_REVIEW_MODELS);
+const priceCents = configuredPrice(process.env.AI_ANALYSIS_PRICE_CENTS);
 const app = createServer({
   commit: release,
-  ai: selectedProvider === 'openai' && planAiKey && planAiModel ? { provider: openAiFixtures(planAiKey, planAiModel), release } : undefined,
+  ai: selectedProvider === 'openai' && planAiKey && process.env.AI_MODEL?.trim() && primaryModel ? {
+    provider: crossCheckFixtures(openAiFixtures(planAiKey, primaryModel), reviewModels.map((model) => openAiFixtures(planAiKey, model))),
+    release, priceCents,
+  } : undefined,
+  aiPriceCents: priceCents,
   logger: true,
   webRoot: builtWebRoot,
   planStorage: bucketId ? replitPlanStorage(bucketId) : undefined,

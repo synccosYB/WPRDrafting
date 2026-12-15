@@ -247,6 +247,9 @@ export const aiJobs = pgTable('ai_jobs', {
   fencingToken: uuid('fencing_token'),
   result: jsonb().$type<Detection>(),
   error: text(),
+  quotedPriceCents: integer('quoted_price_cents'),
+  chargeCents: integer('charge_cents'),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
   createdAt: createdAt(),
 });
 
@@ -263,5 +266,6 @@ export const aiUsage = pgTable('ai_usage', {
   providerRequestId: text('provider_request_id').notNull(),
   inputTokens: integer('input_tokens').notNull(),
   outputTokens: integer('output_tokens').notNull(),
+  complete: boolean().notNull().default(true),
   createdAt: createdAt(),
 });

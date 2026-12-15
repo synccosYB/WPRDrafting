@@ -15,7 +15,7 @@ import { renderPlanPage } from './plan-pdf.ts';
 import type { PlanStorage } from './plan-storage.ts';
 import { aiDecisions, aiJobs, aiUsage, floorCalibrations, floorRevisions, floors, planFiles, planSets, planSheets } from './schema.ts';
 
-export type AiRuntime = { provider: AiProvider; release: string };
+export type AiRuntime = { provider: AiProvider; release: string; priceCents?: number | null };
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 type Connection = Database | Transaction;
 
@@ -115,7 +115,7 @@ export function matchesSeedEdits(seed: readonly { type: 'add'; object: DrawingOb
 export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRuntime) {
   // A dead worker loses its lease. A stale worker cannot publish over the new token.
   await db.execute(sql`
-    update ai_jobs set status = 'failed', lease_until = null, fencing_token = null, error = 'The job timed out after three attempts.'
+    update ai_jobs set status = 'failed', completed_at = now(), charge_cents = 0, lease_until = null, fencing_token = null, error = 'The job timed out after three attempts.'
     where status = 'running' and lease_until <= now() and attempts >= 3
   `);
   const token = randomUUID();
@@ -156,14 +156,19 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
       if (fixture.uncertainty) parsed.questions.push(`Fixture ${i + 1} (${fixture.type}): ${fixture.uncertainty}`);
     }
     await db.transaction(async (tx) => {
-      const [saved] = await tx.update(aiJobs).set({ status: 'succeeded', result: parsed, leaseUntil: null, fencingToken: null })
+      const [saved] = await tx.update(aiJobs).set({ status: 'succeeded', result: parsed, completedAt: new Date(),
+        chargeCents: response.partial ? 0 : job.quotedPriceCents, leaseUntil: null, fencingToken: null })
         .where(fence).returning({ id: aiJobs.id });
-      if (saved && response.usage) await tx.insert(aiUsage).values({ jobId: saved.id, ...response.usage });
+      if (saved && response.usage) {
+        const { complete = true, ...usage } = response.usage;
+        await tx.insert(aiUsage).values({ jobId: saved.id, ...usage, complete });
+      }
     });
   } catch (error) {
     const retry = error instanceof AiProviderError && error.retryable && job.attempts < 3;
     await db.update(aiJobs).set({
-      status: retry ? 'queued' : 'failed', availableAt: new Date(Date.now() + 10_000),
+      status: retry ? 'queued' : 'failed', completedAt: retry ? null : new Date(),
+      chargeCents: retry ? null : 0, availableAt: new Date(Date.now() + 10_000),
       leaseUntil: null, fencingToken: null,
       error: error instanceof AiProviderError ? error.message : 'The plan analysis returned unusable data.',
     }).where(fence);

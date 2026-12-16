@@ -6,12 +6,13 @@ import type { Edit } from '../../../src/domain/revisions.ts';
 import { matchesSeedEdits, reviewedFixtures } from './ai-jobs.ts';
 import type { AiRuntime } from './ai-jobs.ts';
 import type { Database } from './db.ts';
-import { aiDecisions, floorCalibrations, floorRevisions, floors, requestReceipts } from './schema.ts';
+import { aiDecisions, drawingPackages, floorCalibrations, floorRevisions, floors, requestReceipts } from './schema.ts';
 
 type SaveRequest = Readonly<{
   requestId: string;
   baseRevision: number;
   mappingVersion: number;
+  packageVersion?: string | null;
   setupCalibrationId?: number | null;
   edits: readonly Edit[];
   aiReview?: { jobId: string; review: FixtureReview };
@@ -24,7 +25,7 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
   return db.transaction(async (tx) => {
     const payload = JSON.stringify({
       action: 'saveRevision', floorId: floorKey, baseRevision: request.baseRevision,
-      mappingVersion: request.mappingVersion, setupCalibrationId: request.setupCalibrationId, edits: request.edits, aiReview: request.aiReview,
+      mappingVersion: request.mappingVersion, packageVersion: request.packageVersion, setupCalibrationId: request.setupCalibrationId, edits: request.edits, aiReview: request.aiReview,
     });
     const [fingerprint] = (await tx.execute<{ hash: string }>(sql`
       select encode(sha256(convert_to((${payload}::jsonb)::text, 'UTF8')), 'hex') as hash
@@ -72,12 +73,23 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
     if (revision.objects.length > maxDrawingObjects && revision.objects.length > (previous?.objects.length ?? 0)) {
       throw new RangeError(`A drawing can contain at most ${maxDrawingObjects.toLocaleString('en-US')} objects.`);
     }
+    if (request.packageVersion !== undefined) {
+      const [workingPackage] = await tx.select({ version: drawingPackages.version }).from(drawingPackages)
+        .where(and(eq(drawingPackages.floorId, floorKey), eq(drawingPackages.actorId, actor)));
+      if ((workingPackage?.version ?? null) !== request.packageVersion) {
+        throw new RevisionConflict('This drawing package changed in another window. Reopen the drawing before saving a revision.');
+      }
+    }
     const [saved] = await tx.insert(floorRevisions).values({ ...revision, floorId: floorKey, savedBy: actor })
       .returning({ revisionId: floorRevisions.id, number: floorRevisions.number });
     if (!saved) throw new Error('Revision insert did not return a result');
     if (request.aiReview) await tx.insert(aiDecisions).values({
       jobId: request.aiReview.jobId, review: request.aiReview.review, decision: 'applied', revisionId: saved.revisionId,
     });
+    if (request.packageVersion) await tx.delete(drawingPackages).where(and(
+      eq(drawingPackages.floorId, floorKey), eq(drawingPackages.actorId, actor),
+      eq(drawingPackages.version, request.packageVersion),
+    ));
     await tx.insert(requestReceipts).values({
       requestId, actorId: actor, payloadHash: fingerprint.hash, result: saved,
     });

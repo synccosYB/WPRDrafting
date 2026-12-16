@@ -1,3 +1,4 @@
+import type { DrawingPackage } from '../../../src/domain/drawing.ts';
 import type { AcceptanceCheck } from '../../../src/domain/plan-acceptance.ts';
 import type { Detection, DraftingPin, FixtureReview } from '../../../src/domain/ai-drafting.ts';
 import type { Calibration } from "../../../src/domain/calibration.ts";
@@ -64,6 +65,13 @@ export const floorRevisions = pgTable('floor_revisions', {
   unique('floor_revisions_floor_number_unique').on(table.floorId, table.number),
   check('floor_revision_number_valid', sql`${table.number} > 0 and ${table.mappingVersion} >= 0`),
 ]);
+
+export const drawingPackages = pgTable('drawing_packages', {
+  floorId: uuid('floor_id').notNull().references(() => floors.id, { onDelete: 'cascade' }),
+  actorId: uuid('actor_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  version: uuid().notNull(),
+  drawing: jsonb().notNull().$type<DrawingPackage>(),
+}, (table) => [primaryKey({ columns: [table.floorId, table.actorId] })]);
 
 export const requestReceipts = pgTable('request_receipts', {
   id: uuid().primaryKey().defaultRandom(),

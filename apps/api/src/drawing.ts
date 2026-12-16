@@ -4,11 +4,11 @@ import { PDFDocument, PrintScaling } from 'pdf-lib';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { worldPoint } from '../../../src/domain/calibration.ts';
-import { disciplines, drawingKinds, isLine, maxCoordinateMm, maxDrawingEdits, maxDrawingPoints, sameCalibration } from '../../../src/domain/drawing.ts';
+import { disciplines, drawingKinds, isLine, maxCoordinateMm, maxDrawingEdits, maxDrawingObjects, maxDrawingPoints, sameCalibration } from '../../../src/domain/drawing.ts';
 import type { DraftSession } from '../../../src/domain/drawing.ts';
 import { drawingSetTakeoff, materialTakeoff, maximumExportSheets, takeoffCsv } from '../../../src/domain/revision-output.ts';
 import type { RevisionOutput } from '../../../src/domain/revision-output.ts';
-import { RevisionConflict } from '../../../src/domain/revisions.ts';
+import { buildRevision, RevisionConflict } from '../../../src/domain/revisions.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
 import type { Database } from './db.ts';
 import { calibrationSource, linkedSheet } from './floor-setup.ts';
@@ -19,7 +19,7 @@ import type { AiRuntime } from './ai-jobs.ts';
 import { drawingPdf } from './drawing-pdf.ts';
 import type { PlanStorage } from './plan-storage.ts';
 import { saveRevision } from './revision-store.ts';
-import { floorCalibrations, floorDetailConfirmations, floorRevisions, floors, planFiles, planSets, planSheets, projects, users } from './schema.ts';
+import { drawingPackages, floorCalibrations, floorDetailConfirmations, floorRevisions, floors, planFiles, planSets, planSheets, projects, users } from './schema.ts';
 import { projectVisibility } from './workspace.ts';
 
 const route = '/api/projects/:projectId/floors/:floorId';
@@ -52,14 +52,23 @@ const object = z.object({
   return Boolean(first && rest.some(({ x, y }) => x !== first.x || y !== first.y));
 }, { message: 'Linework needs two distinct points. A symbol or note uses one point.', path: ['points'] });
 
+const objectEdit = z.object({ type: z.literal(['add', 'replace']), object });
+const edits = z.array(z.discriminatedUnion('type', [
+  objectEdit,
+  z.object({ type: z.literal('delete'), id: uuid }),
+  z.object({ type: z.literal('underlay'), value: z.object({ visible: z.boolean(), opacity: z.number().min(0).max(1) }) }),
+])).max(maxDrawingEdits);
 const saveInput = requestSchema.extend({
   baseRevision: version, mappingVersion: version, setupCalibrationId: version.nullable().optional(),
-  aiReview: aiSaveInput.optional(),
-  edits: z.array(z.discriminatedUnion('type', [
-    z.object({ type: z.literal(['add', 'replace']), object }),
-    z.object({ type: z.literal('delete'), id: uuid }),
-    z.object({ type: z.literal('underlay'), value: z.object({ visible: z.boolean(), opacity: z.number().min(0).max(1) }) }),
-  ])).max(maxDrawingEdits),
+  packageVersion: uuid.nullable().optional(),
+  aiReview: aiSaveInput.optional(), edits,
+});
+const packageInput = requestSchema.extend({
+  expectedVersion: uuid.nullable(),
+  drawing: z.object({
+    baseRevision: version, mappingVersion: version, setupCalibrationId: version.nullable(),
+    edits, redo: edits, aiStage: aiSaveInput.extend({ edits: z.array(objectEdit).max(maxDrawingEdits) }).optional(),
+  }).nullable(),
 });
 
 export function registerDrawing(app: FastifyInstance, db: Database, planStorage?: PlanStorage, ai?: AiRuntime) {
@@ -75,7 +84,7 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
   }
 
   app.get(route + '/drawing', async (request): Promise<DraftSession> => {
-    const { project, floorId, projectId } = await access(request);
+    const { project, floorId, projectId, actor } = await access(request);
     return db.transaction(async (tx) => {
       const [floor] = await tx.select().from(floors).where(and(eq(floors.id, floorId), eq(floors.projectId, projectId)));
       if (!floor) throw new RequestError(404, 'Floor was not found.');
@@ -87,6 +96,8 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
       const [details] = await tx.select({ name: sql<string | null>`${floorDetailConfirmations.decisions} -> 'floorName' ->> 'value'` })
         .from(floorDetailConfirmations).where(and(eq(floorDetailConfirmations.floorId, floorId), eq(floorDetailConfirmations.mappingVersion, floor.mappingVersion)))
         .orderBy(desc(floorDetailConfirmations.id)).limit(1);
+      const [workingPackage] = await tx.select({ version: drawingPackages.version, drawing: drawingPackages.drawing })
+        .from(drawingPackages).where(and(eq(drawingPackages.floorId, floorId), eq(drawingPackages.actorId, actor.id)));
       const source = await linkedSheet(tx, floor);
       const savedTransform = revision?.mappingVersion === floor.mappingVersion ? revision.transform : null;
       return {
@@ -96,9 +107,63 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
         calibration: verified?.transform ?? savedTransform,
         calibrationId: verified?.id ?? null,
         pendingCalibration: Boolean(verified && !sameCalibration(savedTransform, verified.transform)),
-        revision: revision ?? null,
+        revision: revision ?? null, workingPackage: workingPackage ?? null,
       };
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
+  app.post(route + '/drawing/package', { bodyLimit: 8 * 1024 * 1024 }, async (request) => {
+    const { actor, floorId } = await access(request);
+    const { drawing, expectedVersion, requestId } = writeInput(packageInput, request);
+    return db.transaction(async (tx) => {
+      const [floor] = await tx.select().from(floors)
+        .where(eq(floors.id, floorId)).for('update');
+      if (!floor) throw new RequestError(404, 'Floor was not found.');
+      const key = and(eq(drawingPackages.floorId, floorId), eq(drawingPackages.actorId, actor.id));
+      const [current] = await tx.select({ version: drawingPackages.version }).from(drawingPackages).where(key);
+      if (drawing && current?.version === requestId) {
+        const [match] = await tx.select({ version: drawingPackages.version }).from(drawingPackages)
+          .where(and(key, sql`${drawingPackages.drawing} = ${JSON.stringify(drawing)}::jsonb`));
+        if (!match) throw new RequestError(409, 'This autosave request already saved different edits.');
+        return { version: requestId };
+      }
+      if (!drawing && !current) return { version: null };
+      if ((current?.version ?? null) !== expectedVersion) {
+        throw new RequestError(409, 'This drawing package changed in another window. Reopen the drawing before replacing it.');
+      }
+      if (!drawing) {
+        await tx.delete(drawingPackages).where(key);
+        return { version: null };
+      }
+      const [latest] = await tx.select().from(floorRevisions)
+        .where(eq(floorRevisions.floorId, floorId)).orderBy(desc(floorRevisions.number)).limit(1);
+      const [calibration] = await tx.select({ id: floorCalibrations.id }).from(floorCalibrations)
+        .where(and(eq(floorCalibrations.floorId, floorId), eq(floorCalibrations.mappingVersion, floor.mappingVersion)))
+        .orderBy(desc(floorCalibrations.id)).limit(1);
+      if (drawing.baseRevision !== (latest?.number ?? 0) || drawing.mappingVersion !== floor.mappingVersion ||
+          drawing.setupCalibrationId !== (calibration?.id ?? null)) {
+        throw new RequestError(409, 'The revision or floor setup changed. Reopen the drawing before autosaving.');
+      }
+      const pending = [...drawing.edits, ...drawing.redo];
+      if (pending.length > maxDrawingEdits) throw new RequestError(422, 'The drawing package contains too many edits.');
+      if (pending.length) {
+        try {
+          const reopened = buildRevision(latest ?? null, {
+            version: floor.mappingVersion, sourcePageId: floor.sourcePageId,
+            sourceVersion: floor.sourceVersion, sourceChecksum: floor.sourceChecksum,
+          }, { ...drawing, edits: pending });
+          if (reopened.objects.length > Math.max(maxDrawingObjects, latest?.objects.length ?? 0)) {
+            throw new RangeError('The drawing package contains too many objects.');
+          }
+        } catch (error) {
+          if (error instanceof RangeError) throw new RequestError(422, error.message);
+          throw error;
+        }
+      }
+      await tx.insert(drawingPackages).values({ floorId, actorId: actor.id, version: requestId, drawing })
+        .onConflictDoUpdate({ target: [drawingPackages.floorId, drawingPackages.actorId], set: { version: requestId, drawing } });
+      return { version: requestId };
+    });
   });
 
   app.get(route + '/revisions', async (request) => {

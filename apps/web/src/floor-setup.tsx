@@ -3,6 +3,7 @@ import type { SheetEvidence } from '../../../src/domain/plan-sheets.ts';
 import { floorFields } from '../../../src/domain/floor-setup.ts';
 import type { CalibrationSource, FloorDecisions, FloorField, FloorSuggestions } from '../../../src/domain/floor-setup.ts';
 import { useLoad, useWrite } from './api.ts';
+import { GridAlignment } from './grid-alignment.tsx';
 import { FloorCalibration } from './floor-calibration.tsx';
 import type { SavedCalibration } from './floor-calibration.tsx';
 import { LoadState } from './projects.tsx';
@@ -41,9 +42,9 @@ export function FloorSetup({ projectId, floorId }: { projectId: string; floorId:
       onSaved={(linked) => { setStep(linked ? 'Floor details' : 'Sheet'); state.reload(); }}
       next={() => setStep('Floor details')} /> :
       active === 'Floor details' ? <DetailsStep setup={setup} path={path} next={() => { setStep('Calibration'); state.reload(); }} /> :
-        setup.source && <FloorCalibration path={path} version={setup.floor.mappingVersion}
+        setup.source && <>{(!setup.calibration || setup.calibration.gridEvidence) && <GridAlignment path={path} version={setup.floor.mappingVersion} source={setup.source} evidence={setup.calibration?.gridEvidence ?? null} reload={state.reload} />}<FloorCalibration path={path} version={setup.floor.mappingVersion}
           source={setup.source} scale={setup.details.decisions?.scale.value ?? setup.details.suggestions.scale?.value}
-          saved={setup.calibration} reload={state.reload} />}
+          saved={setup.calibration} reload={state.reload} /></>}
   </>;
 }
 

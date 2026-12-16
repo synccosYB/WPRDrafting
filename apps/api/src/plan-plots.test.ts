@@ -121,12 +121,18 @@ test('CAD regeneration preserves source identity and historical revisions and re
   const get = (path: string) => app.inject({ url: path, headers: { cookie: adminCookie } });
   assert.match((await get(revisions + '/1/output')).json().source.imageUrl, /plot=original$/);
   assert.match((await get(revisions + '/2/output')).json().source.imageUrl, new RegExp('plot=' + result.plotVersionId + '$'));
+  const originalPreview = await get(plans + '/pages/1/image?width=800&plot=original');
+  const correctedPreview = await get(plans + '/pages/1/image?width=800&plot=' + result.plotVersionId);
+  assert.equal(originalPreview.statusCode, 200);
+  assert.equal(correctedPreview.statusCode, 200);
+  assert.notDeepEqual(originalPreview.rawPayload, correctedPreview.rawPayload);
   for (const number of [1, 2]) {
     const output = await get(revisions + '/' + number + '/pdf');
     assert.equal(output.statusCode, 200, output.body.slice(0, 400));
     const document = await PDFDocument.load(output.rawPayload);
     assert.equal(document.getPageCount(), 1);
-    assert.equal(document.getPage(0).getWidth(), 2592);
-    assert.equal(document.getPage(0).getHeight(), 1728);
+    // The print-size underlay stays at 36 x 24 inches; title block and margins extend the PDF.
+    assert.equal(document.getPage(0).getWidth(), 2592 + 24);
+    assert.equal(document.getPage(0).getHeight(), 1728 + 112);
   }
 });

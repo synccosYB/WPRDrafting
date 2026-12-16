@@ -338,8 +338,8 @@ function Editor({ path, projectId, initial, reload }: {
         <a href={path + '/revisions'}>Revisions</a>
         <a href={path + '/draft'} target="_blank" rel="noreferrer" aria-label="Open in new window">New window</a>
       </nav>
+      {discipline === 'Plumbing' && <HeatingSystemControl projectId={projectId} compact />}
     </header>
-    {discipline === 'Plumbing' && <HeatingSystemControl projectId={projectId} />}
     <div className="drawing-toolbar">
       <div className="drawing-tools" role="group" aria-label="Drawing tools">
         <div className="drawing-tool-buttons">

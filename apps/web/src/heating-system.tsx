@@ -4,7 +4,7 @@ import { useLoad, useWrite } from './api.ts';
 type Mode = 'central' | 'individual';
 type Setting = { mode: Mode | null; version: number };
 const labels = { central: 'Central', individual: 'Individual' } as const;
-export function HeatingSystemControl({projectId}:{projectId:string}) {
+export function HeatingSystemControl({projectId,compact=false}:{projectId:string;compact?:boolean}) {
   const path='/projects/'+projectId+'/heating-system';
   const state=useLoad<Setting>(path);
   const [selection,setSelection]=useState<Mode|''>('');
@@ -12,9 +12,9 @@ export function HeatingSystemControl({projectId}:{projectId:string}) {
   if(state.error) return <div className="actions"><span>Heating setting unavailable.</span><button className="secondary" onClick={state.reload}>Retry heating setting</button></div>;
   if(!state.data) return <p className="subtle">Loading heating system…</p>;
   const {mode,version}=state.data;
-  return <section aria-label="Project heating system" className="actions">
+  const content=<section aria-label="Project heating system" className="actions heating-system-content">
     <div className="actions">
-      <strong>Heating system: {mode?labels[mode]:'Not selected'}</strong>
+      {!compact && <strong>Heating system: {mode?labels[mode]:'Not selected'}</strong>}
       {!mode&&<span>Choose the project heating system for plumbing riser setup.</span>}
     </div>
     <form className="actions" onSubmit={event=>{
@@ -30,4 +30,5 @@ export function HeatingSystemControl({projectId}:{projectId:string}) {
     </form>
     {write.error&&<div role="alert" className="error">{write.error} <button className="secondary" onClick={()=>{write.clearError();setSelection('');state.reload();}}>Reload heating setting</button></div>}
   </section>;
+  return compact ? <details className="heating-system-compact"><summary>Heating system: {mode?labels[mode]:'Not selected'}</summary>{content}</details> : content;
 }

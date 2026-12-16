@@ -8,6 +8,7 @@ import type { RevisionReview } from '../../../src/domain/review.ts';
 import { useLoad, useWrite } from './api.ts';
 import { AcceptancePanel } from './plan-acceptance.tsx';
 import { DrawingCanvas } from './drawing-canvas.tsx';
+import { RiserSchedule } from './riser-schedule.tsx';
 import { LoadState } from './projects.tsx';
 
 type History = { projectName: string; floorName: string; page: number; revisions: RevisionSummary[]; latestNumber: number | null; hasNext: boolean };
@@ -71,7 +72,7 @@ function RevisionDetails({ path, selected, latest, refresh }: { path: string; se
   const exportPath = '/api' + path + '/' + selected;
   return <section className="panel revision-preview">
     <header className="page-title">
-      <h2>Revision {selected} · Read only</h2>{output.riserSnapshot&&<p>Riser draft version {output.riserSnapshot.version} · {output.riserSnapshot.layout.risers.length} risers. Riser points are shown in the saved preview; riser PDF and schedule output are not included yet.</p>}
+      <h2>Revision {selected} · Read only</h2>{output.riserSnapshot&&<p>Riser draft version {output.riserSnapshot.version} · {output.riserSnapshot.layout.risers.length} risers. Riser points and schedule are generated from this saved version.</p>}
       <div className="actions">
         {latest && latest !== selected && <button type="button" className="secondary" aria-pressed={comparing}
           onClick={() => setComparing(!comparing)}>Compare with latest</button>}
@@ -85,6 +86,7 @@ function RevisionDetails({ path, selected, latest, refresh }: { path: string; se
     </header>
     {!calibrated ? <p>Confirm the scale before exporting.</p> : !output.source && <p>The original plan for this revision is unavailable.</p>}
     {comparing && latest ? <Comparison path={path} before={output} latest={latest} /> : <ReadOnlyCanvas output={output} />}
+    {output.riserSnapshot&&<RiserSchedule projectId={path.split('/')[2]!} version={output.riserSnapshot.version}/>}
     {preview && <iframe className="revision-pdf" title={`PDF preview of revision ${selected}`} src={exportPath + '/pdf?preview=1'} />}
     <AcceptancePanel acceptance={output.review.acceptance} path={`${path}/${selected}/acceptance`}
       sheet={output.sheetNumber} onEdit={setEditingChecks} refresh={version.reload} />

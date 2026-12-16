@@ -8,6 +8,8 @@ import { disciplines, drawingKinds, isLine, maxCoordinateMm, maxDrawingEdits, ma
 import type { DraftSession } from '../../../src/domain/drawing.ts';
 import { drawingSetTakeoff, materialTakeoff, maximumExportSheets, takeoffCsv } from '../../../src/domain/revision-output.ts';
 import type { RevisionOutput } from '../../../src/domain/revision-output.ts';
+import { riserSchedule } from '../../../src/domain/riser-schedule.ts';
+import { schedulePdf, scheduleXlsx } from './riser-schedule-export.ts';
 import { effectiveLayout } from '../../../src/domain/risers.ts';
 import { buildRevision, RevisionConflict } from '../../../src/domain/revisions.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
@@ -303,6 +305,21 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
       dayFormat.format(saved.revision.createdAt)].join('_') + '.pdf';
     return reply.header('Content-Disposition', `${preview ? 'inline' : 'attachment'}; filename="${filename}"`)
       .header('X-Content-Type-Options', 'nosniff').type('application/pdf').send(bytes);
+  });
+
+  app.get('/api/projects/:projectId/riser-schedule',async (request,reply)=>{
+    const actor=await requireUser(db,request);
+    const {projectId}=readInput(z.object({projectId:uuid}),request.params);
+    const {version,format}=readInput(z.object({version:z.coerce.number().int().nonnegative().optional(),format:z.enum(['json','pdf','xlsx']).default('json')}),request.query);
+    const [project]=await db.select({name:projects.name,code:projects.code}).from(projects).where(and(eq(projects.id,projectId),projectVisibility(db,actor)));
+    if(!project)throw new RequestError(404,'Project was not found.');
+    const [event]=await db.select().from(projectRiserDrafts).where(and(eq(projectRiserDrafts.projectId,projectId),version===undefined?undefined:eq(projectRiserDrafts.version,version))).orderBy(desc(projectRiserDrafts.version)).limit(1);
+    if(version!==undefined&&version!==0&&!event)throw new RequestError(404,'Riser draft version was not found.');
+    const projectFloors=await db.select({id:floors.id,name:floors.name}).from(floors).where(eq(floors.projectId,projectId));
+    const schedule=riserSchedule(event?.draft??{layouts:[],feeds:[],units:[],rangeLinks:[]},projectFloors,event?.version??0);
+    if(format==='json')return schedule;
+    const filename=filenamePart(project.code,'WPR')+'_Riser-schedule_v'+schedule.version+'.'+format;
+    return reply.header('Content-Disposition','attachment; filename="'+filename+'"').header('X-Content-Type-Options','nosniff').type(format==='pdf'?'application/pdf':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').send(format==='pdf'?await schedulePdf(schedule,project.name):scheduleXlsx(schedule,project.name));
   });
 
   app.get('/api/projects/:projectId/drawing-set/:format', {

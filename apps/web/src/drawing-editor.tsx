@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
 import { disciplines, drawingKinds, defaultUnderlay, isLine, maxCoordinateMm, maxDrawingEdits, maxDrawingObjects } from '../../../src/domain/drawing.ts';
-import type { DraftSession } from '../../../src/domain/drawing.ts';
+import type { DrawingPackage, DraftSession, StagedFixtures } from '../../../src/domain/drawing.ts';
 import type { PlanLine } from '../../../src/domain/plan-lines.ts';
 import { buildRevision } from '../../../src/domain/revisions.ts';
 import type { DrawingObject, Edit, Revision, Underlay } from '../../../src/domain/revisions.ts';
 import type { Point } from '../../../src/domain/calibration.ts';
 import { AiDrafting } from './ai-drafting.tsx';
-import type { StagedFixtures } from './ai-drafting.tsx';
 import { useLoad, useWrite } from './api.ts';
 import { DrawingCanvas } from './drawing-canvas.tsx';
 import { editablePoint } from './drawing-geometry.ts';
@@ -21,6 +20,12 @@ type History = { edits: Edit[]; redo: Edit[] };
 const emptyHistory: History = { edits: [], redo: [] };
 const emptyObjects: readonly DrawingObject[] = [];
 const tools: readonly (readonly [Tool, string])[] = [['select', 'Select'], ['pan', 'Pan'], ...drawingKinds];
+
+function packageFingerprint(drawing: DrawingPackage | null) {
+  if (!drawing) return '';
+  const { baseRevision, mappingVersion, setupCalibrationId, edits, redo, aiStage } = drawing;
+  return JSON.stringify({ baseRevision, mappingVersion, setupCalibrationId, edits, redo, aiStage });
+}
 
 function sameObject(a: DrawingObject, b: DrawingObject) {
   return a.kind === b.kind && a.discipline === b.discipline && a.label === b.label &&
@@ -44,8 +49,17 @@ function Editor({ path, projectId, initial, reload }: {
   path: string; projectId: string; initial: DraftSession; reload: () => void;
 }) {
   const write = useWrite();
+  const autosave = useWrite();
+  const { workingPackage } = initial;
+  const reopened = workingPackage?.drawing;
+  const compatible = reopened && reopened.baseRevision === (initial.revision?.number ?? 0) &&
+    reopened.mappingVersion === initial.mapping.version && reopened.setupCalibrationId === initial.calibrationId;
+  const [stale, setStale] = useState(Boolean(reopened && !compatible));
+  const [packageVersion, setPackageVersion] = useState(workingPackage?.version ?? null);
+  const reopenedFingerprint = useMemo(() => compatible ? packageFingerprint(reopened) : '', [compatible, reopened]);
+  const [persisted, setPersisted] = useState(reopenedFingerprint);
   const [session, setSession] = useState(initial);
-  const [history, setHistory] = useState<History>(emptyHistory);
+  const [history, setHistory] = useState<History>(compatible ? { edits: reopened.edits, redo: reopened.redo } : emptyHistory);
   const [tool, setTool] = useState<Tool>('select');
   const [discipline, setDiscipline] = useState<DrawingObject['discipline']>('Plumbing');
   const [anchor, setAnchor] = useState<Point | null>(null);
@@ -61,13 +75,45 @@ function Editor({ path, projectId, initial, reload }: {
   const [riser, setRiser] = useState<Point | null>(null);
   const [sanitaryPreview, setSanitaryPreview] = useState<DrawingObject[]>([]);
   const [aiPreview, setAiPreview] = useState<DrawingObject[]>([]);
-  const [aiStage, setAiStage] = useState<StagedFixtures>();
+  const [aiStage, setAiStage] = useState<StagedFixtures | undefined>(compatible ? reopened.aiStage : undefined);
   const aiAddIds = new Set(history.edits.flatMap((edit) => edit.type === 'add' ? [edit.object.id] : []));
   const aiActive = aiStage?.edits.some(({ object }) => aiAddIds.has(object.id));
 
   const liveDraft = useRef({ session, saving: write.busy, aiActive });
   liveDraft.current = { session, saving: write.busy, aiActive };
   const base = session.revision;
+  const packageDraft = useMemo<DrawingPackage | null>(() => history.edits.length || history.redo.length ? {
+    baseRevision: base?.number ?? 0, mappingVersion: session.mapping.version,
+    setupCalibrationId: session.calibrationId, edits: history.edits, redo: history.redo, aiStage,
+  } : null, [aiStage, base?.number, history, session.calibrationId, session.mapping.version]);
+  const fingerprint = useMemo(() => packageFingerprint(packageDraft), [packageDraft]);
+  const unsynced = fingerprint !== persisted;
+  const autosavePath = path + '/drawing/package';
+  const savePackage = useRef(autosave.run);
+  savePackage.current = autosave.run;
+
+  useEffect(() => {
+    if (!unsynced || stale || write.busy || autosave.busy || autosave.error) return;
+    const timer = window.setTimeout(() => {
+      void savePackage.current<{ version: string | null }>(autosavePath, {
+        expectedVersion: packageVersion, drawing: fingerprint ? JSON.parse(fingerprint) : null,
+      }, ({ version }) => {
+        setPackageVersion(version);
+        setPersisted(fingerprint);
+      });
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [autosave.busy, autosave.error, autosavePath, fingerprint, packageVersion, stale, unsynced, write.busy]);
+
+  function retryPackage() {
+    const drawing = stale ? null : packageDraft;
+    void autosave.run<{ version: string | null }>(autosavePath, { expectedVersion: packageVersion, drawing }, ({ version }) => {
+      setPackageVersion(version);
+      setPersisted(packageFingerprint(drawing));
+      setStale(false);
+    });
+  }
+
   const count = history.edits.length + Number(session.pendingCalibration);
   const draft = useMemo(() => history.edits.length ? buildRevision(base, session.mapping, {
     baseRevision: base?.number ?? 0, mappingVersion: session.mapping.version, edits: history.edits,
@@ -92,14 +138,14 @@ function Editor({ path, projectId, initial, reload }: {
   }, [base, history.edits.length, layers.hidden, layers.marks, objects]);
 
   useEffect(() => {
-    if (!history.edits.length) return;
+    if (!unsynced) return;
     function warn(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = true;
     }
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [history.edits.length]);
+  }, [unsynced]);
 
   function append(edit: Edit) {
     if (write.busy) return;
@@ -232,7 +278,7 @@ function Editor({ path, projectId, initial, reload }: {
   }
 
   function save() {
-    if (!count || write.busy || anchor) return;
+    if (!count || write.busy || autosave.busy || stale || anchor) return;
     const review = aiActive && aiStage ? {
       jobId: aiStage.jobId, review: {
         ...aiStage.review,
@@ -246,10 +292,13 @@ function Editor({ path, projectId, initial, reload }: {
     } : undefined;
     void write.run<{ revision: Revision }>(path + '/revisions', {
       baseRevision: base?.number ?? 0, mappingVersion: session.mapping.version,
-      setupCalibrationId: session.calibrationId, edits: history.edits, aiReview: review,
+      setupCalibrationId: session.calibrationId, packageVersion, edits: history.edits, aiReview: review,
     }, ({ revision }) => {
       setSession({ ...session, revision, pendingCalibration: false, calibration: revision.transform });
       setHistory(emptyHistory);
+      setPackageVersion(null);
+      setPersisted('');
+      autosave.clearError();
       setAiStage(undefined);
       setSavedMessage(`Revision ${revision.number} saved.`);
     });
@@ -305,12 +354,22 @@ function Editor({ path, projectId, initial, reload }: {
         <button type="button" className="secondary" disabled={!history.edits.length || write.busy} onClick={undo}>Undo</button>
         <button type="button" className="secondary" disabled={!history.redo.length || write.busy} onClick={redo}>Redo</button>
       </div>
-      <button type="button" className="drawing-save" disabled={!count || write.busy || Boolean(anchor)}
+      <button type="button" className="drawing-save" disabled={!count || write.busy || autosave.busy || stale || Boolean(anchor)}
         onClick={save}>{write.busy ? 'Saving…' : `Save revision${count ? ` (${count})` : ''}`}</button>
     </div>
+    {stale && <div className="error drawing-feedback" role="alert">
+      This autosaved package uses an older revision or floor setup. Discard it to work on the current drawing.{' '}
+      <button className="secondary" type="button" disabled={autosave.busy} onClick={() => {
+        if (window.confirm('Discard the older autosaved drawing package?')) retryPackage();
+      }}>Discard old package</button>
+    </div>}
+    {autosave.error && <div className="error drawing-feedback" role="alert">
+      Autosave failed. {autosave.error}{' '}
+      {!stale && <button className="secondary" type="button" disabled={autosave.busy || write.busy} onClick={retryPackage}>Retry autosave</button>}
+    </div>}
     {write.error && <div className="error drawing-feedback" role="alert">{write.error}{' '}
       <button className="secondary" type="button" disabled={write.busy} onClick={() => {
-        if ((!history.edits.length && !anchor) || window.confirm('Discard unsaved edits and reload the latest revision?')) reload();
+        if ((!history.edits.length && !anchor) || window.confirm('Reload the drawing? Edits made since the last autosave may be lost.')) reload();
       }}>Reload drawing</button></div>}
     {feedback && <p className="error drawing-feedback" role="alert">{feedback}</p>}
     {savedMessage && <p className="sr-only" role="status">{savedMessage}</p>}
@@ -320,6 +379,8 @@ function Editor({ path, projectId, initial, reload }: {
         <div className="drawing-status">
           <span>{cursor ? `X ${cursor.x.toFixed(2)} · Y ${cursor.y.toFixed(2)} mm` : 'World coordinates in mm'}</span>
           <span>{session.pendingCalibration ? 'Calibration pending save' : scaleReady ? 'Calibrated' : <a href={path + '/setup'}>Unconfirmed calibration</a>}</span>
+          {Boolean(fingerprint) && <span role="status">{autosave.busy ? 'Autosaving drawing…' :
+            !unsynced ? persisted === reopenedFingerprint ? 'Autosaved drawing reopened' : 'Draft autosaved' : 'Draft edits pending autosave'}</span>}
           <span>{count} pending {count === 1 ? 'change' : 'changes'}</span>
         </div>
         {!pickingRiser && tool !== 'select' && tool !== 'pan' && <div className="drawing-placement">

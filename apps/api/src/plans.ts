@@ -19,8 +19,8 @@ const uploadParams = projectParams.extend({ uploadId: uuid });
 const pageParams = setParams.extend({ page: z.coerce.number().int().min(1).max(maxPlanPages) });
 const uploadMetadata = requestSchema.extend({
   name: z.string().trim().min(1).max(240).refine((value) =>
-    /^[^/\\]+\.pdf$/i.test(value) && Array.from(value).every((character) => character.charCodeAt(0) >= 32),
-  'Use a PDF filename.'),
+    /^[^/\\]+\.(?:pdf|dwg)$/i.test(value) && Array.from(value).every((character) => character.charCodeAt(0) >= 32),
+  'Use a PDF or DWG filename.'),
   offset: z.coerce.number().int().min(0).max(maxPlanBytes),
   total: z.coerce.number().int().min(1).max(maxPlanBytes),
 });
@@ -79,19 +79,19 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const actor = await requireProject(request, projectId);
     const store = requireStorage();
     if (request.headers['x-wpr-request'] !== '1') throw new RequestError(400, 'Missing WPR request header.');
-    if (!request.isMultipart()) throw new RequestError(415, 'Upload the plan as a multipart PDF.');
+    if (!request.isMultipart()) throw new RequestError(415, 'Upload the plan as a multipart PDF or DWG.');
     const fields: Record<string, unknown> = Object.create(null);
     let data: Buffer | undefined;
     for await (const field of request.parts()) {
       if (field.type === 'file') {
-        if (field.fieldname !== 'file') throw new RequestError(400, 'The PDF must be uploaded in the file field.');
+        if (field.fieldname !== 'file') throw new RequestError(400, 'The plan must be uploaded in the file field.');
         data = await field.toBuffer();
       } else {
         if (field.valueTruncated) throw new RequestError(400, 'Upload metadata exceeds the supported length.');
         fields[field.fieldname] = field.value;
       }
     }
-    if (!data?.length) throw new RequestError(400, 'Include a PDF chunk.');
+    if (!data?.length) throw new RequestError(400, 'Include a plan file chunk.');
     const metadata = readInput(uploadMetadata, fields);
     const result = await savePlanChunk(db, store, { ...metadata, projectId, actorId: actor.id, data });
     return reply.code(202).send(result);
@@ -123,7 +123,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       floorId: floors.id,
     }).from(planSheets).leftJoin(floors, and(eq(floors.sourcePageId, planSheets.id), eq(floors.projectId, projectId)))
       .where(eq(planSheets.planSetId, setId)).orderBy(asc(planSheets.page));
-    return { id: setId, name: set.file.name, pageCount: set.plan.pageCount, sheets };
+    return { id: setId, name: set.file.name, pageCount: set.plan.pageCount, sheets, cadSheets: set.file.cadSheets };
   });
 
   app.get(`${route}/:setId/pages/:page/image`, async (request, reply) => {

@@ -2,6 +2,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { planChunkBytes } from '../../../src/domain/plan-sheets.ts';
 import { RequestError } from './accounts.ts';
 import type { Database } from './db.ts';
+import { convertDwg } from './plan-dwg.ts';
 import { digest } from './password.ts';
 import { indexPlanPdf, PlanPdfError } from './plan-pdf.ts';
 import type { PlanStorage } from './plan-storage.ts';
@@ -45,8 +46,14 @@ export async function savePlanChunk(db: Database, storage: PlanStorage, chunk: C
   if (offset % planChunkBytes !== 0 || offset >= total || data.length !== Math.min(planChunkBytes, total - offset)) {
     throw new RequestError(400, 'The upload chunk size or offset is invalid.');
   }
-  if (offset === 0 && !data.subarray(0, 1024).includes('%PDF-')) {
-    throw new RequestError(422, 'Choose a valid PDF plan set.');
+  if (offset === 0) {
+    const dwg = /\.dwg$/i.test(name);
+    if (dwg && !/^AC10[0-9]{2}$/.test(data.toString('ascii', 0, 6))) {
+      throw new RequestError(422, 'Choose a valid DWG drawing.');
+    }
+    if (!dwg && !data.subarray(0, 1024).includes('%PDF-')) {
+      throw new RequestError(422, 'Choose a valid PDF plan set.');
+    }
   }
 
   return db.transaction(async (tx) => {
@@ -74,34 +81,41 @@ export async function finishPlanUpload(db: Database, storage: PlanStorage, input
   const result = await db.transaction(async (tx) => {
     const upload = await findUpload(tx, input);
     if (upload.planSetId) return { id: upload.planSetId, cleanup: [] };
-    // Serialize finalization across replicas to bound memory and deduplicate concurrent imports.
-    const [slot] = (await tx.execute<{ available: boolean }>(sql`select pg_try_advisory_xact_lock(818224446) as available`)).rows;
+    const isDwg = /\.dwg$/i.test(upload.name);
+    // Bound plotting across replicas without making existing PDF indexing wait for a DWG.
+    const lock = isDwg ? 818224447 : 818224446;
+    const [slot] = (await tx.execute<{ available: boolean }>(sql`select pg_try_advisory_xact_lock(${lock}) as available`)).rows;
     if (!slot?.available) throw new RequestError(409, 'A plan set is indexing. Use Try again to resume from the saved upload.');
     if (upload.received !== upload.total) throw new RequestError(409, 'Upload the remaining parts before indexing.');
     const offsets = chunkPositions(upload.total);
-    const pdfBytes = Buffer.alloc(upload.total);
+    const original = Buffer.alloc(upload.total);
     for (const offset of offsets) {
       const data = await storage.read(stagingKey(projectId, requestId, offset));
       if (!data || data.length !== Math.min(planChunkBytes, upload.total - offset)) {
         throw new RequestError(503, 'A saved part could not be read. Try again to finish this upload.');
       }
-      data.copy(pdfBytes, offset);
+      data.copy(original, offset);
     }
-    const sha256 = digest(pdfBytes);
+    const inputHash = digest(original);
     const [existing] = await tx.select({ id: planSets.id }).from(planFiles)
       .innerJoin(planSets, eq(planSets.fileId, planFiles.id))
-      .where(and(eq(planFiles.projectId, projectId), eq(planFiles.sha256, sha256)));
+      .where(and(eq(planFiles.projectId, projectId), eq(isDwg ? planFiles.dwgSha256 : planFiles.sha256, inputHash)));
 
     let id = existing?.id;
     if (!id) {
+      const cad = isDwg ? await convertDwg(original, inputHash) : undefined;
+      const pdfBytes = cad?.bytes ?? original;
+      const sha256 = digest(pdfBytes);
       const sheets = await indexPlanPdf(pdfBytes).catch((error: unknown) => {
         if (error instanceof PlanPdfError) throw new RequestError(422, error.message);
         throw error;
       });
-      const storageKey = `plans/projects/${projectId}/${sha256}.pdf`;
+      const storageKey = `plans/projects/${projectId}/${cad ? 'cad/' + inputHash + '/' : ''}${sha256}.pdf`;
+      if (cad) await storage.write(`plans/projects/${projectId}/cad/${inputHash}.dwg`, original);
       await storage.write(storageKey, pdfBytes);
       const [file] = await tx.insert(planFiles).values({
-        projectId, name: upload.name, sha256, storageKey, size: upload.total, uploadedBy: actorId,
+        projectId, name: upload.name, sha256, storageKey, size: pdfBytes.length, uploadedBy: actorId,
+        dwgSha256: cad ? inputHash : undefined, cadSheets: cad?.sheets,
       }).returning({ id: planFiles.id });
       if (!file) throw new Error('Plan file insert did not return an ID');
       const [planSet] = await tx.insert(planSets).values({

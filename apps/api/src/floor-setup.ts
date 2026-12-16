@@ -267,12 +267,14 @@ export function registerFloorSetup(app: FastifyInstance, db: Database, storage?:
     const floor = checkVersion(await getFloor(projectId, floorId), version);
     const source = await linkedSheet(db, floor);
     if (!source || !storage) throw new RequestError(409, 'The linked plan is unavailable.');
-    const key = `plans/projects/${projectId}/linework/v1/${source.file.sha256}/${source.sheet.page}.json`;
+    const cad = source.file.cadSheets?.[source.sheet.page - 1];
+    const key = `plans/projects/${projectId}/linework/${cad ? 'cad-v1' : 'v1'}/${source.file.sha256}/${source.sheet.page}.json`;
     const cached = await storage.read(key);
     if (cached) return reply.type('application/json').send(cached);
     const pdf = await storage.read(source.file.storageKey);
     if (!pdf) throw new RequestError(503, 'The original plan is temporarily unavailable.');
-    const content = Buffer.from(JSON.stringify(await readPlanLines(pdf, source.sheet.page)));
+    const cadLines = cad?.dimensions.map(({ start, end }) => [start.x, start.y, end.x, end.y]) ?? [];
+    const content = Buffer.from(JSON.stringify([...cadLines, ...await readPlanLines(pdf, source.sheet.page)]));
     try { await storage.write(key, content); } catch { request.log.warn('Could not cache plan linework'); }
     return reply.type('application/json').send(content);
   });

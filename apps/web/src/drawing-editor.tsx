@@ -114,7 +114,7 @@ function Editor({ path, projectId, initial, reload }: {
     });
   }
 
-  const count = history.edits.length + Number(session.pendingCalibration);
+  const count = history.edits.length + Number(session.pendingCalibration) + Number(Boolean(session.pendingPlot));
   const draft = useMemo(() => history.edits.length ? buildRevision(base, session.mapping, {
     baseRevision: base?.number ?? 0, mappingVersion: session.mapping.version, edits: history.edits,
   }) : base, [base, history.edits, session.mapping]);
@@ -292,9 +292,9 @@ function Editor({ path, projectId, initial, reload }: {
     } : undefined;
     void write.run<{ revision: Revision }>(path + '/revisions', {
       baseRevision: base?.number ?? 0, mappingVersion: session.mapping.version,
-      setupCalibrationId: session.calibrationId, packageVersion, edits: history.edits, aiReview: review,
+      setupCalibrationId: session.calibrationId, plotVersionId: session.plotVersionId, packageVersion, edits: history.edits, aiReview: review,
     }, ({ revision }) => {
-      setSession({ ...session, revision, pendingCalibration: false, calibration: revision.transform });
+      setSession({ ...session, revision, pendingCalibration: false, pendingPlot: false, calibration: revision.transform });
       setHistory(emptyHistory);
       setPackageVersion(null);
       setPersisted('');
@@ -381,6 +381,7 @@ function Editor({ path, projectId, initial, reload }: {
           <span>{session.pendingCalibration ? 'Calibration pending save' : scaleReady ? 'Calibrated' : <a href={path + '/setup'}>Unconfirmed calibration</a>}</span>
           {Boolean(fingerprint) && <span role="status">{autosave.busy ? 'Autosaving drawing…' :
             !unsynced ? persisted === reopenedFingerprint ? 'Autosaved drawing reopened' : 'Draft autosaved' : 'Draft edits pending autosave'}</span>}
+          {session.pendingPlot && <span>Updated DWG plot pending save</span>}
           <span>{count} pending {count === 1 ? 'change' : 'changes'}</span>
         </div>
         {!pickingRiser && tool !== 'select' && tool !== 'pan' && <div className="drawing-placement">

@@ -14,7 +14,7 @@ type Sheet = {
 };
 type CadDimension = { id: string; label: string; lengthMm: number };
 type CadSheet = { layout: string; scale: number; dimensions: CadDimension[] };
-type PlanIndex = Plan & { sheets: Sheet[]; cadSheets?: CadSheet[] | null };
+type PlanIndex = Plan & { sheets: Sheet[]; cadSheets?: CadSheet[] | null; canRegenerate?: boolean; plotVersionId?: string | null };
 type QueuedFile = PlanUploadJob & { key: string; percent: number; result?: 'done' | 'retry' | 'invalid'; message: string };
 const purposes = Object.fromEntries(sheetPurposes);
 const imageWidths = [800, 1400, 2000] as const;
@@ -122,7 +122,7 @@ export function PlanSets({ id }: { id: string }) {
   </>;
 }
 
-const imageUrl = (path: string, page: number, width: number) => `/api${path}/pages/${page}/image?width=${width}`;
+const imageUrl = (path: string, page: number, width: number, plot?: string | null) => `/api${path}/pages/${page}/image?width=${width}&plot=${plot ?? 'original'}`;
 
 function SheetIndex({ path, projectPath, selected, select }: {
   path: string; projectPath: string; selected: number; select: (page: number) => void;
@@ -131,6 +131,7 @@ function SheetIndex({ path, projectPath, selected, select }: {
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState<Record<number, boolean>>({});
   const writeScope = useWrite();
+  const regenerate = useWrite();
   if (!index.data) return <LoadState {...index} />;
   const { sheets } = index.data;
   const active = sheets.find(({ page }) => page === selected) ?? sheets[0];
@@ -155,6 +156,14 @@ function SheetIndex({ path, projectPath, selected, select }: {
 
   return <>
     {!!notice && <p role="status">{notice}</p>}
+    {index.data.canRegenerate && <div className="actions">
+      <button type="button" className="secondary" disabled={regenerate.busy || Boolean(index.data.plotVersionId)}
+        onClick={() => void regenerate.run<{ created: boolean }>(path + '/regenerate-plot', {}, (result) => {
+          setNotice(result.created ? 'CAD plot regenerated. Existing revisions are unchanged; save a new drafting revision to use the corrected plot.' : 'CAD plot is already up to date.');
+          index.reload();
+        })}>{regenerate.busy ? 'Regenerating CAD plot…' : index.data.plotVersionId ? 'CAD plot regenerated' : 'Regenerate CAD plot'}</button>
+      {regenerate.error && <p role="alert" className="error">{regenerate.error}</p>}
+    </div>}
     {writeScope.error && <p className="error" role="alert">{writeScope.error}</p>}
     <div className="sheet-workspace">
       <nav className="panel sheet-sidebar" aria-label="Sheet index">
@@ -181,7 +190,7 @@ function SheetIndex({ path, projectPath, selected, select }: {
               }} />
             <button className="sheet-row" aria-current={active?.page === sheet.page ? 'page' : undefined}
               onClick={() => { select(sheet.page); setNotice(''); }}>
-              <img src={imageUrl(path, sheet.page, 200)} loading="lazy" alt="" />
+              <img src={imageUrl(path, sheet.page, 200, index.data?.plotVersionId)} loading="lazy" alt="" />
               <span><strong>{sheet.sheetNumber || `Page ${sheet.page}`}</strong><small>{sheet.title || 'Title not found'}</small>
                 <small>{purposes[sheet.purpose]}</small></span>
             </button>
@@ -189,7 +198,7 @@ function SheetIndex({ path, projectPath, selected, select }: {
         </ol> : <p>No sheets were found.</p>}
       </nav>
       {active && <SheetReview key={active.id} path={path} sheet={active} scopeBusy={writeScope.busy} includeForDrafting={included(active)}
-        floorPath={floorPath} cad={index.data.cadSheets?.[active.page - 1]}
+        floorPath={floorPath} cad={index.data.cadSheets?.[active.page - 1]} plotVersionId={index.data.plotVersionId}
         onSaved={(floorCreated) => {
           if (floorCreated) setPending((current) => ({ ...current, [active.page]: true }));
           setNotice(floorCreated ? 'Sheet review saved and linked to a drafting floor.' : 'Sheet review saved.');
@@ -199,9 +208,9 @@ function SheetIndex({ path, projectPath, selected, select }: {
   </>;
 }
 
-function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, cad, onSaved }: {
+function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, cad, plotVersionId, onSaved }: {
   path: string; sheet: Sheet; scopeBusy: boolean; includeForDrafting: boolean;
-  floorPath?: string; cad?: CadSheet; onSaved: (floorCreated: boolean) => void;
+  floorPath?: string; cad?: CadSheet; plotVersionId?: string | null; onSaved: (floorCreated: boolean) => void;
 }) {
   const [purpose, setPurpose] = useState<SheetPurpose>(sheet.purpose);
   const [createFloor, setCreateFloor] = useState(false);
@@ -254,7 +263,7 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, ca
       {previewError && <p role="alert">The page preview could not load. <button className="secondary" onClick={() => { setPreviewError(false); setRetry(retry + 1); }}>Retry preview</button></p>}
       <div className="sheet-preview">
         <div className="sheet-image" style={{ width: `${100 + zoom * 50}%` }}>
-          <img src={`${imageUrl(path, sheet.page, imageWidths[zoom] ?? 800)}&retry=${retry}`} alt={`Drawing on page ${sheet.page}`}
+          <img src={`${imageUrl(path, sheet.page, imageWidths[zoom] ?? 800, plotVersionId)}&retry=${retry}`} alt={`Drawing on page ${sheet.page}`}
             onError={() => setPreviewError(true)} onLoad={() => setPreviewError(false)} />
           {evidence && !previewError && <span className="sheet-evidence-box" style={{
             left: `${(left ?? 0) * 100}%`, top: `${(top ?? 0) * 100}%`,

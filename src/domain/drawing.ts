@@ -36,6 +36,8 @@ export type DraftSession = {
   calibration: Calibration | null;
   calibrationId: number | null;
   pendingCalibration: boolean;
+  plotVersionId?: string | null;
+  pendingPlot?: boolean;
   revision: Revision | null;
   workingPackage?: { version: string; drawing: DrawingPackage } | null;
 };

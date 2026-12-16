@@ -9,7 +9,7 @@ import { readPlanLines } from '../apps/api/src/plan-pdf.ts';
 import { MM_PER_PDF_POINT } from '../src/domain/calibration.ts';
 
 test('uploads, calibrates, drafts, saves and preserves the drawing after recalibration', async ({ page }) => {
-  test.setTimeout(55000);
+  test.setTimeout(75000);
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('Run browser tests against the migrated test database');
   const { db, pool } = openDatabase(url);
@@ -285,6 +285,44 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   expect(withFixtures.objects.at(-1)).toMatchObject({ kind: 'fixture', label: 'Floor drain' });
   await expect(page.getByText('Saved with drawing', { exact: true })).toBeVisible();
 
+  await page.getByRole('button', { name: 'Sanitary routing', exact: true }).click();
+  const routing = page.getByRole('region', { name: 'Sanitary routing', exact: true });
+  await routing.getByText('Enter riser coordinates', { exact: true }).click();
+  const riser = { x: 2800, y: -2100 };
+  await routing.getByLabel('Riser X (mm)').fill(String(riser.x));
+  await routing.getByLabel('Riser Y (mm)').fill(String(riser.y));
+  await routing.getByRole('button', { name: 'Set riser' }).click();
+  const propose = routing.getByRole('button', { name: 'Propose routes' });
+  await expect(propose).toBeDisabled();
+  await routing.getByRole('checkbox', { name: 'Floor drain' }).check();
+  await propose.click();
+  await expect(routing.getByText(/Verify the riser connection/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  await routing.getByRole('button', { name: 'Discard route', exact: true }).click();
+  await expect(save).toBeDisabled();
+  await propose.click();
+  const applyRoutes = routing.getByRole('button', { name: 'Apply reviewed routes' });
+  await expect(applyRoutes).toBeDisabled();
+  await routing.getByRole('button', { name: 'Y first' }).click();
+  const bendX = routing.getByLabel('Bend 1 X (mm)');
+  await bendX.fill('1000000');
+  await expect(routing.getByRole('alert')).toContainText('within the calibrated sheet');
+  await expect(applyRoutes).toBeDisabled();
+  await bendX.fill('2400');
+  await routing.getByRole('checkbox', { name: 'Reviewed as preliminary' }).check();
+  await applyRoutes.click();
+  await expect(routing.getByRole('status')).toContainText('pending edits');
+  await expect(save).toHaveText('Save revision (1)');
+  await save.click();
+  await expect(page.getByText('Plan review fixture · Revision 5')).toBeVisible();
+  const routed = await (await page.request.get(revisionUrl + '5')).json();
+  expect(routed.objects.at(-1)).toMatchObject({
+    kind: 'pipe', discipline: 'Plumbing', label: 'PRELIMINARY sanitary',
+    points: [withFixtures.objects.at(-1).points[0], { x: 2400, y: riser.y }, riser],
+  });
+  expect(routed.objects.slice(0, -1)).toEqual(withFixtures.objects);
+  await page.reload();
+  await expect(page.getByText('Plan review fixture · Revision 5')).toBeVisible();
 
   await page.getByRole('link', { name: 'Floor setup', exact: true }).click();
   page.once('dialog', (dialog) => dialog.accept());
@@ -298,7 +336,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByRole('button', { name: /^Save revision/ })).toHaveCount(0);
   await expect(page.getByRole('img', { name: 'Drawing canvas' })).toBeVisible();
   await page.getByRole('button', { name: 'Compare with latest' }).click();
-  await expect(page.getByText('Revision 1 → 4', { exact: true })).toBeVisible();
+  await expect(page.getByText('Revision 1 → 5', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Material takeoff' }).click();
   await expect(page.getByText('1,000.10', { exact: true })).toBeVisible();
   await expect(page.getByText('QA note', { exact: true })).toHaveCount(0);

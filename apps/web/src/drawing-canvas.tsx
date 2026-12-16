@@ -13,6 +13,7 @@ import type { Mark, Size, Tool, View } from './drawing-geometry.ts';
 type ShapeMark = { object: DrawingObject; kind: Mark };
 type CanvasProps = {
   proposals?: readonly DrawingObject[];
+  sanitaryPreview?: readonly DrawingObject[]; riser?: Point | null;
   session: DraftSession; objects: readonly DrawingObject[]; marks: readonly ShapeMark[]; underlay: Underlay;
   lines: readonly PlanLine[]; snap: boolean; frozen: boolean; fitMarks?: boolean;
   tool: Tool; selected: string; anchor: Point | null; cursor: Point | null;
@@ -112,6 +113,21 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
         ctx.fillStyle = '#17628b';
         ctx.fillText('AI', point.x + 9, point.y - 7);
       }
+    }
+    ctx.restore();
+  }
+  if (props.sanitaryPreview?.length || props.riser) {
+    ctx.save();
+    ctx.setLineDash([6, 4]);
+    for (const object of props.sanitaryPreview ?? []) shape(ctx, object, view, { color: '#6b4f2a', width: 2 });
+    ctx.setLineDash([]);
+    if (props.riser) {
+      const point = toScreen(props.riser, view);
+      ctx.strokeStyle = ctx.fillStyle = '#6b4f2a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(point.x - 6, point.y - 6, 12, 12);
+      ctx.font = '12px Inter Variable, system-ui, sans-serif';
+      ctx.fillText('Sanitary riser', point.x + 9, point.y - 8);
     }
     ctx.restore();
   }

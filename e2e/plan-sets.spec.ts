@@ -1,12 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, PrintScaling } from 'pdf-lib';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { openDatabase } from '../apps/api/src/db.ts';
 import { hashPassword } from '../apps/api/src/password.ts';
 import { projectMembers, projects, userPermissions, users } from '../apps/api/src/schema.ts';
 
 import { readPlanLines } from '../apps/api/src/plan-pdf.ts';
 import { MM_PER_PDF_POINT } from '../src/domain/calibration.ts';
+
+async function pdfText(bytes: Buffer) {
+  const loading = getDocument({ data: new Uint8Array(bytes), disableFontFace: true });
+  try {
+    const page = await (await loading.promise).getPage(1);
+    return (await page.getTextContent()).items.flatMap((item) => 'str' in item ? [item.str] : []).join(' ').replace(/\s+/g, ' ');
+  } finally {
+    await loading.destroy();
+  }
+}
 
 test('uploads, calibrates, drafts, saves and preserves the drawing after recalibration', async ({ page }) => {
   test.setTimeout(75000);
@@ -351,6 +362,36 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   const lines = await readPlanLines(await pdfDownload.body(), 1);
   const expectedPaperMm = 1000.10 / 100;
   expect(lines.some(([ax, ay, bx, by]) => Math.abs(Math.hypot(bx - ax, by - ay) * MM_PER_PDF_POINT - expectedPaperMm) < 0.01)).toBe(true);
+  const routePdfPath = pdfPath!.replace('/1/pdf', '/5/pdf');
+  const routePdf = await page.request.get(routePdfPath);
+  expect(routePdf.ok()).toBeTruthy();
+  const routeBytes = await routePdf.body();
+  const routeDoc = await PDFDocument.load(routeBytes);
+  expect(routeDoc.catalog.getOrCreateViewerPreferences().getPrintScaling()).toBe(PrintScaling.None);
+  const title = await pdfText(routeBytes);
+  expect(title).toContain('WPR DRAFTING');
+  expect(title).toContain('Drafter: Plan Drafter');
+  const date = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', month: '2-digit', day: '2-digit', year: 'numeric',
+  }).format(new Date(routed.createdAt));
+  expect(title).toContain(`Revision 5 | Date: ${date}`);
+  expect(title).toContain('NOT APPROVED');
+  expect(title).toContain('Print at Actual size (100%)');
+  const routeLines = await readPlanLines(routeBytes, 1);
+  const points: { x: number; y: number }[] = routed.objects.at(-1).points;
+  const scale = routed.transform.scale as number;
+  let sum = 0;
+  for (let i = 1; i < points.length; i++) {
+    const start = points[i - 1]!;
+    const end = points[i]!;
+    const length = Math.hypot(end.x - start.x, end.y - start.y);
+    sum += length;
+    expect(routeLines.some(([ax, ay, bx, by]) => Math.abs(Math.hypot(bx - ax, by - ay) - length / scale) < 0.001)).toBe(true);
+  }
+  const routeCsv = await page.request.get(csvPath!.replace('/1/takeoff.csv', '/5/takeoff.csv'));
+  expect(routeCsv.ok()).toBeTruthy();
+  expect(await routeCsv.text()).toContain(`"Plumbing","pipe","","","PRELIMINARY sanitary",1,"${sum.toFixed(2)}"`);
+
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 
   await page.getByRole('button', { name: 'Submit for review' }).click();
@@ -432,6 +473,10 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
     const approved = await reviewPage.request.get(pdfPath!);
     expect(approved.ok()).toBeTruthy();
     expect(approved.headers()['content-disposition']).not.toContain('NOT-APPROVED');
+    const approvedTitle = await pdfText(await approved.body());
+    expect(approvedTitle).toContain('APPROVED');
+    expect(approvedTitle).not.toContain('NOT APPROVED');
+    expect(approvedTitle).toContain('Drafter: Plan Drafter');
     const nextRevision = await reviewPage.request.get(pdfPath!.replace('/1/pdf', '/2/pdf'));
     expect(nextRevision.headers()['content-disposition']).toContain('NOT-APPROVED');
   } finally {

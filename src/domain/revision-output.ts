@@ -24,6 +24,8 @@ export type TakeoffRow = {
 
 export type RevisionOutput = {
   revision: Revision;
+  savedBy: string;
+  createdAt: string;
   review: RevisionReview;
   source: DraftSession['source'];
   takeoff: TakeoffRow[];

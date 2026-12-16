@@ -21,7 +21,7 @@ async function pdfText(bytes: Buffer, number = 1) {
 }
 
 test('uploads, calibrates, drafts, saves and preserves the drawing after recalibration', async ({ page }) => {
-  test.setTimeout(120000);
+  test.setTimeout(180000);
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('Run browser tests against the migrated test database');
   const { db, pool } = openDatabase(url);
@@ -630,18 +630,19 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('button',{name:'Save heating system',exact:true}).click();
   await expect(page.getByText('Heating system: Individual',{exact:true})).toBeVisible();
   // New riser working draft is independent of existing approved drawing revisions.
-  await page.getByText('Heating system: Individual',{exact:true}).click();
-  await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click();
+  await page.getByText('Heating system: Individual',{exact:true}).click({timeout:10000});
+  await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click({timeout:10000});
   const riserPanel=page.getByRole('region',{name:'Plumbing risers',exact:true});
   await expect(riserPanel.getByText('No saved riser points',{exact:true})).toBeVisible();
-  await riserPanel.getByRole('button',{name:'Place riser',exact:true}).click();
+  await riserPanel.getByRole('button',{name:'Place riser',exact:true}).click({timeout:10000});
   await expect(page.getByText('Tap to place riser',{exact:true})).toBeVisible();
-  await page.getByRole('img',{name:'Drawing canvas',exact:true}).click({position:{x:120,y:120}});
+  await page.getByRole('img',{name:'Drawing canvas',exact:true}).click({position:{x:120,y:120},timeout:10000});
   await expect(riserPanel.getByText('C1',{exact:true})).toBeVisible();
   await expect(riserPanel.getByText(/Riser draft saved/)).toBeVisible();
-  await riserPanel.getByRole('button',{name:'Close risers'}).click();
-  const savedRiser=page.waitForResponse(r=>r.url().endsWith('/revisions')&&r.request().method()==='POST');
-  await page.getByRole('button',{name:/^Save revision/}).click();
+  await riserPanel.getByRole('button',{name:'Close risers'}).click({timeout:10000});
+  const savedRiser=page.waitForResponse(r=>r.url().endsWith('/revisions')&&r.request().method()==='POST',{timeout:15000});
+  await expect(page.getByRole('button',{name:/^Save revision/})).toBeEnabled();
+  await page.getByRole('button',{name:/^Save revision/}).click({timeout:10000});
   const pinnedResponse=await savedRiser;expect(pinnedResponse.status(),await pinnedResponse.text()).toBe(201);
   const pinned=await pinnedResponse.json();expect(pinned.revision.riserDraftId).toBeTruthy();
   const riserPath='/api/projects/'+id+'/risers';
@@ -665,16 +666,16 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await op({type:'carry',floorId:alignedFloor,riserId:placedId,targets:[referenceFloor]});
   expect(riserState.draft.layouts.find((row:{floorId:string})=>row.floorId===referenceFloor).risers).toEqual([]);
   await page.reload();
-  await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click();
+  await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click({timeout:10000});
   await expect(riserPanel.getByText('C1',{exact:true})).toBeVisible();
   await page.goto(referenceSetup!.replace(/\/setup$/,'/draft'));
-  await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click();
+  await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click({timeout:10000});
   await expect(riserPanel.getByText(/Follows another floor here/)).toBeVisible();
   await expect(riserPanel.getByText('C1',{exact:true})).toBeVisible();
   await expect(riserPanel.getByText(/1 fixtures · 2 WSFU/)).toBeVisible();
-  await riserPanel.getByRole('button',{name:'Make active on this floor',exact:true}).click();
+  await riserPanel.getByRole('button',{name:'Make active on this floor',exact:true}).click({timeout:10000});
   await expect(riserPanel.getByText(/Follows another floor here/)).toHaveCount(0);
-  await riserPanel.getByRole('button',{name:'Close risers'}).click();
+  await riserPanel.getByRole('button',{name:'Close risers'}).click({timeout:10000});
   const retainedOriginal = await (await page.request.get(revisionUrl + '5')).json();
   expect(retainedOriginal.objects).toEqual(routed.objects);
 

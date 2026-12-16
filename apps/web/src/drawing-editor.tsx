@@ -358,7 +358,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
       </nav>
       {discipline === 'Plumbing' && <HeatingSystemControl projectId={projectId} compact />}
     </header>
-    {riserPick && <div className="drawing-feedback actions riser-point-picking" role="status">{riserPick.message}<button className="secondary" onClick={()=>setRiserPick(undefined)}>Cancel placement</button></div>}
+    {riserPick && <div className="drawing-feedback actions riser-point-picking" role="status"><span>{riserPick.message}</span><button className="secondary" onClick={()=>setRiserPick(undefined)}>Cancel placement</button></div>}
     <div className="drawing-toolbar">
       <div className="drawing-tools" role="group" aria-label="Drawing tools">
         <div className="drawing-tool-buttons">

@@ -36,23 +36,23 @@ export type RiserOperation =
 export function effectiveLayout(draft: RiserDraft, floorId: string): Layout {
   const seen = new Set<string>();
   let id = floorId;
-  let fixtureFilter:Set<string>|null=null;
+  const fixtureFilters:Set<string>[]=[];
   while (true) {
     if (seen.has(id)) throw new RangeError('A floor cannot follow itself or a cycle.');
     seen.add(id);
     const row = draft.layouts.find(floor => floor.floorId === id) ?? {floorId:id,follows:null,risers:[],circles:[]};
     if (!row.follows) {
-      const risers=[...row.risers],circles=row.circles.filter(c=>fixtureFilter===null||fixtureFilter.has(c.riserId));
+      const risers=[...row.risers],circles=row.circles.filter(c=>fixtureFilters.every(set=>set.has(c.riserId)));
       for(const link of draft.rangeLinks.filter(link=>link.targetFloorId===id)){
         const source=draft.layouts.find(floor=>floor.floorId===link.sourceFloorId);
         const riser=source?.risers.find(r=>r.id===link.riserId);
         if(!riser)continue;
         if(!risers.some(r=>r.id===riser.id))risers.push(riser);
-        if((fixtureFilter===null||fixtureFilter.has(link.riserId))&&link.carryFixtures)circles.push(...(source?.circles.filter(c=>c.riserId===riser.id)??[]));
+        if(fixtureFilters.every(set=>set.has(link.riserId))&&link.carryFixtures)circles.push(...(source?.circles.filter(c=>c.riserId===riser.id)??[]));
       }
       return {...row,risers,circles};
     }
-    if(row.carryFixtures===false){const allowed=new Set(row.fixtureRiserIds??[]);fixtureFilter=fixtureFilter===null?allowed:new Set([...fixtureFilter].filter(id=>allowed.has(id)));}
+    if(row.carryFixtures===false)fixtureFilters.push(new Set(row.fixtureRiserIds??[]));
     id = row.follows;
   }
 }

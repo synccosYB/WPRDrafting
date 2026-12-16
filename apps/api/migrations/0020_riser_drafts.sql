@@ -11,4 +11,21 @@ CREATE TABLE project_riser_drafts (
   UNIQUE(actor_id,request_id)
 );
 
+--> statement-breakpoint
 ALTER TABLE floor_revisions ADD COLUMN riser_draft_id uuid REFERENCES project_riser_drafts(id);
+--> statement-breakpoint
+CREATE TRIGGER project_riser_drafts_immutable
+BEFORE UPDATE OR DELETE ON project_riser_drafts
+FOR EACH ROW EXECUTE FUNCTION refuse_immutable_change();
+--> statement-breakpoint
+CREATE TRIGGER project_riser_drafts_no_truncate
+BEFORE TRUNCATE ON project_riser_drafts
+FOR EACH STATEMENT EXECUTE FUNCTION refuse_immutable_change();
+--> statement-breakpoint
+CREATE TRIGGER project_heating_settings_immutable
+BEFORE UPDATE OR DELETE ON project_heating_settings
+FOR EACH ROW EXECUTE FUNCTION refuse_immutable_change();
+--> statement-breakpoint
+CREATE TRIGGER project_heating_settings_no_truncate
+BEFORE TRUNCATE ON project_heating_settings
+FOR EACH STATEMENT EXECUTE FUNCTION refuse_immutable_change();

@@ -86,7 +86,7 @@ export function DrawingSetExport({ projectId, floors }: { projectId: string; flo
     {!candidates.length ? <p>Save a drawing revision to export a drawing set.</p> : <>
       <fieldset className="form-stack" disabled={Boolean(busy)}>
         <legend>Sheets</legend>
-        <p>Select up to {maximumExportSheets} floors per export. Each PDF page keeps its saved scale and approval status.</p>
+        <p>Select up to {maximumExportSheets} floors per export. Each PDF page keeps its saved scale, approval status and pinned riser overlay (Plumbing or All disciplines).</p>
         <div className="actions">
           {candidates.length <= maximumExportSheets && <button className="secondary" type="button" onClick={() => {
             setSelected(Object.fromEntries(candidates.map(({ id, number }) => [id, number!])));

@@ -1,6 +1,7 @@
 import { PDFDocument, PrintScaling, StandardFonts, rgb } from 'pdf-lib';
 import type { PDFFont } from 'pdf-lib';
 import { MM_PER_PDF_POINT, worldToSheet } from '../../../src/domain/calibration.ts';
+import { riserLoad } from '../../../src/domain/risers.ts';
 import { isLine } from '../../../src/domain/drawing.ts';
 import { reviewLabels } from '../../../src/domain/review.ts';
 import type { RevisionOutput } from '../../../src/domain/revision-output.ts';
@@ -41,6 +42,15 @@ export async function drawingPdf(output: RevisionOutput, original: Buffer, pageN
       return { x: sheet.x, y: heightPoints - sheet.y };
     }),
   }));
+  const overlay = !discipline || discipline==='Plumbing' ? output.riserSnapshot : undefined;
+  const position=(point:Parameters<typeof worldToSheet>[0])=>{const sheet=worldToSheet(point,transform);return {x:sheet.x,y:heightPoints-sheet.y};};
+  const circles=overlay?.layout.circles.map(circle=>({circle,point:position(circle.center),radius:circle.radius/transform.scale}))??[];
+  const risers=overlay?.layout.risers.map(riser=>{
+    const point=position(riser.point),offset=riser.pair?(riser.system==='Cold'?-7:7):0;
+    const load=riserLoad(overlay.draft,overlay.layout,riser.id),counts=new Map<string,number>();
+    for(const fixture of load.fixtures)counts.set(fixture.type,(counts.get(fixture.type)??0)+1);
+    return {riser,point,offset,label:riser.name+[...counts].map(([type,count])=>' · '+count+' '+type).join('')};
+  })??[];
   const footer = 100;
   const leftPanel = 12;
   let minX = 0, minY = 0, maxX = Math.max(widthPoints, 410), maxY = heightPoints;
@@ -52,6 +62,10 @@ export async function drawingPdf(output: RevisionOutput, original: Buffer, pageN
       maxX = Math.max(maxX, point.x + (index === 0 && object.label ? 8 + object.label.length * 6 : 8));
       maxY = Math.max(maxY, point.y + 18);
     }
+  }
+  for(const {point,radius} of circles){minX=Math.min(minX,point.x-radius-3);maxX=Math.max(maxX,point.x+radius+3);minY=Math.min(minY,point.y-radius-3);maxY=Math.max(maxY,point.y+radius+3);}
+  for(const {point,label,offset} of risers){
+    minX=Math.min(minX,point.x+offset-12-(offset<0?label.length*8:0));maxX=Math.max(maxX,point.x+offset+12+(offset>=0?label.length*8:0));minY=Math.min(minY,point.y-8);maxY=Math.max(maxY,point.y+20);
   }
   const width = maxX - minX + leftPanel * 2;
   const height = maxY - minY + footer + 12;
@@ -97,6 +111,23 @@ export async function drawingPdf(output: RevisionOutput, original: Buffer, pageN
     const label = object.label || (object.kind === 'note' ? 'Note' : '');
     if (label) page.drawText(printable(regular, label), { x: start.x + 6, y: start.y + 5, size: 8, font: regular, color });
   }
+  for(const {circle,point,radius} of circles){
+    const x=point.x+dx,y=point.y+dy;
+    page.drawCircle({x,y,size:radius,borderColor:colors.Plumbing,borderWidth:0.8,borderDashArray:[4,3]});
+    for(const fixture of circle.fixtures){const p=position(fixture.point);page.drawRectangle({x:p.x+dx-1.5,y:p.y+dy-1.5,width:3,height:3,color:colors.Plumbing});}
+  }
+  for(const {riser,point,offset,label} of risers){
+    const hex=riser.color.match(/^#[0-9a-f]{6}$/i)?riser.color:'#17628b';
+    const color=rgb(parseInt(hex.slice(1,3),16)/255,parseInt(hex.slice(3,5),16)/255,parseInt(hex.slice(5,7),16)/255);
+    const x=point.x+dx+offset,y=point.y+dy;
+    if(offset)page.drawLine({start:{x:point.x+dx,y},end:{x,y},color,thickness:0.5});
+    const fill=riser.confirmed?color:undefined;
+    if(riser.shape==='circle')page.drawCircle({x,y,size:4,borderColor:color,borderWidth:1,color:fill});
+    else if(riser.shape==='square')page.drawRectangle({x:x-4,y:y-4,width:8,height:8,borderColor:color,borderWidth:1,color:fill});
+    else page.drawSvgPath('M 0 -5 L 5 0 L 0 5 L -5 0 Z',{x,y,borderColor:color,borderWidth:1,color:fill});
+    const text=printable(regular,label),labelX=offset<0?x-7-regular.widthOfTextAtSize(text,8):x+7;
+    page.drawText(text,{x:labelX,y:y+7,size:8,font:regular,color});
+  }
   const frameWidth = width - leftPanel * 2;
   const rightX = leftPanel + frameWidth * 0.55;
   const rightWidth = width - leftPanel - rightX;
@@ -122,6 +153,7 @@ export async function drawingPdf(output: RevisionOutput, original: Buffer, pageN
   page.drawText(`Scale 1:${ratio}  |  Print at Actual size (100%)${discipline ? '  |  ' + discipline + ' drawing objects' : ''}`, { x: 20, y: 25, size: 8, font: bold, color: ink });
   page.drawText(`Origin X ${transform.origin.x.toFixed(2)} / Y ${transform.origin.y.toFixed(2)} mm  |  Rotation ${(transform.rotation * 180 / Math.PI).toFixed(2)} deg  |  Y ${transform.handedness === -1 ? 'up' : 'down'}  |  0.01 mm precision`,
     { x: 20, y: 15, size: 8, font: regular, color: ink });
+  if(overlay)page.drawText('Riser draft v'+overlay.version+' | Pair markers offset for readability; anchor unchanged.',{x:20,y:5,size:6,font:regular,color:ink});
   pdf.setTitle(title);
   pdf.setAuthor(output.savedBy);
   return Buffer.from(await pdf.save());

@@ -6,6 +6,8 @@ import { useLoad, useWrite } from './api.ts';
 import type { Account } from './api.ts';
 import { ProjectRiserSettings } from './riser-workspace.tsx';
 import { HeatingSystemControl } from './heating-system.tsx';
+import { RiserSchedule } from './riser-schedule.tsx';
+import { ProjectArchiveOpen } from './project-archive.tsx';
 import { DrawingSetExport } from './drawing-set-export.tsx';
 
 export const dateFormat = new Intl.DateTimeFormat('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
@@ -29,7 +31,7 @@ export function ProjectList({ actor, query, page, setPage }: ProjectListProps) {
 
   return <>
     <div className="page-title"><h1>Projects</h1>
-      {actor.role === 'admin' && <button onClick={() => setCreate(true)}>New project</button>}
+      <div className="actions">{actor.role === 'admin' && <button onClick={() => setCreate(true)}>New project</button>}<ProjectArchiveOpen admin={actor.role==='admin'}/></div>
     </div>
     {create && <ProjectForm close={() => setCreate(false)} />}
     <section className="panel data-panel" aria-label="Project list">
@@ -130,6 +132,7 @@ export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
     <header className="page-title"><div><h1>{project.name}</h1><p className="page-subtitle">{project.code}</p></div>
       <div className="actions">
         {actor.role === 'admin' && <button className="secondary" onClick={() => setEdit(true)}>Edit project</button>}
+        <a className="secondary" href={`/api/projects/${id}/project-file`}>Save project file</a>
         <a className="primary-link" href={`/projects/${id}/plans`}>Plan Sets</a>
       </div>
     </header>
@@ -171,6 +174,7 @@ export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
           </tr>)}</tbody>
         </table>}
     </section>
+    <RiserSchedule projectId={id} />
     <DrawingSetExport projectId={id} floors={floors} />
   </>;
 }

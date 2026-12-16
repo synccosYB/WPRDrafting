@@ -12,6 +12,7 @@ import { registerAiUsage } from './ai-usage.ts';
 import { registerAiDrafting } from './ai-drafting.ts';
 import { startAiWorker } from './ai-jobs.ts';
 import type { AiRuntime } from './ai-jobs.ts';
+import { registerProjectArchive } from './project-archive.ts';
 import { registerDrawing } from './drawing.ts';
 import { registerWprRules } from './wpr-rules.ts';
 import { registerRuleValidation } from './rule-validation-routes.ts';
@@ -54,6 +55,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
       });
       registerAccounts(api, accounts);
       registerWorkspace(api, accounts);
+      registerProjectArchive(api,accounts,planStorage);
       registerFloorSetup(api, accounts.db, planStorage);
       const runtime = planStorage ? ai : undefined;
       registerDrawing(api, accounts.db, planStorage, runtime);

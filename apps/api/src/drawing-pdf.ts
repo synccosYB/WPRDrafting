@@ -30,7 +30,7 @@ function fitText(font: PDFFont, value: string, size: number, width: number) {
   return text.slice(0, length).trimEnd() + '…';
 }
 
-export async function drawingPdf(output: RevisionOutput, original: Buffer, pageNumber: number) {
+export async function drawingPdf(output: RevisionOutput, original: Buffer, pageNumber: number, discipline?: string) {
   const { revision, source } = output;
   const transform = revision.transform;
   if (!source || !transform || transform.status !== 'confirmed') throw new RangeError('Confirm the scale before exporting.');
@@ -119,7 +119,7 @@ export async function drawingPdf(output: RevisionOutput, original: Buffer, pageN
     { x: rightX + 8, y: 57, size: 8, font: bold, color: ink });
   page.drawText(fitText(regular, `Drafter: ${output.savedBy}`, 8, rightWidth - 16),
     { x: rightX + 8, y: 44, size: 8, font: regular, color: ink });
-  page.drawText(`Scale 1:${ratio}  |  Print at Actual size (100%)`, { x: 20, y: 25, size: 8, font: bold, color: ink });
+  page.drawText(`Scale 1:${ratio}  |  Print at Actual size (100%)${discipline ? '  |  ' + discipline + ' drawing objects' : ''}`, { x: 20, y: 25, size: 8, font: bold, color: ink });
   page.drawText(`Origin X ${transform.origin.x.toFixed(2)} / Y ${transform.origin.y.toFixed(2)} mm  |  Rotation ${(transform.rotation * 180 / Math.PI).toFixed(2)} deg  |  Y ${transform.handedness === -1 ? 'up' : 'down'}  |  0.01 mm precision`,
     { x: 20, y: 15, size: 8, font: regular, color: ink });
   pdf.setTitle(title);

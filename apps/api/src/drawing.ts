@@ -17,6 +17,7 @@ import { decisionStatus, getRevisionReview, submitRevision } from './drawing-rev
 import { aiSaveInput } from './ai-jobs.ts';
 import type { AiRuntime } from './ai-jobs.ts';
 import { drawingPdf } from './drawing-pdf.ts';
+import { planPlot } from './plan-plots.ts';
 import type { PlanStorage } from './plan-storage.ts';
 import { saveRevision } from './revision-store.ts';
 import { drawingPackages, floorCalibrations, floorDetailConfirmations, floorRevisions, floors, planFiles, planSets, planSheets, projects, users } from './schema.ts';
@@ -61,6 +62,7 @@ const edits = z.array(z.discriminatedUnion('type', [
 const saveInput = requestSchema.extend({
   baseRevision: version, mappingVersion: version, setupCalibrationId: version.nullable().optional(),
   packageVersion: uuid.nullable().optional(),
+  plotVersionId: uuid.nullable().optional(),
   aiReview: aiSaveInput.optional(), edits,
 });
 const packageInput = requestSchema.extend({
@@ -99,11 +101,15 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
       const [workingPackage] = await tx.select({ version: drawingPackages.version, drawing: drawingPackages.drawing })
         .from(drawingPackages).where(and(eq(drawingPackages.floorId, floorId), eq(drawingPackages.actorId, actor.id)));
       const source = await linkedSheet(tx, floor);
+      const plot = source ? await planPlot(tx, source.file) : null;
+      const plotVersionId = plot?.id ?? null;
       const savedTransform = revision?.mappingVersion === floor.mappingVersion ? revision.transform : null;
       return {
         projectName: project.name, floorName: details?.name ?? floor.name,
         mapping: { version: floor.mappingVersion, sourcePageId: floor.sourcePageId, sourceVersion: floor.sourceVersion, sourceChecksum: floor.sourceChecksum },
-        source: source ? calibrationSource(floor, source) : null,
+        source: source ? { ...calibrationSource(floor, source), imageUrl: calibrationSource(floor, source).imageUrl + '&plot=' + (plotVersionId ?? 'original') } : null,
+        plotVersionId,
+        pendingPlot: Boolean(plotVersionId && revision && revision.mappingVersion === floor.mappingVersion && revision.plotVersionId !== plotVersionId),
         calibration: verified?.transform ?? savedTransform,
         calibrationId: verified?.id ?? null,
         pendingCalibration: Boolean(verified && !sameCalibration(savedTransform, verified.transform)),
@@ -205,9 +211,9 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
   async function outputFor({ revision, floorId, project, projectId, actor }: Awaited<ReturnType<typeof authorizedRevision>>) {
     const transform = revision.transform;
     const checksum = revision.sourceChecksum;
-    const [underlay, details, review, drafter] = await Promise.all([
+    const [source, details, review, drafter] = await Promise.all([
       transform && checksum ? db.select({
-        setId: planSets.id, sheet: planSheets, storageKey: planFiles.storageKey,
+        setId: planSets.id, sheet: planSheets, file: planFiles,
       }).from(planSheets).innerJoin(planSets, eq(planSets.id, planSheets.planSetId))
         .innerJoin(planFiles, eq(planFiles.id, planSets.fileId)).where(and(
           eq(planSets.projectId, projectId), eq(planFiles.projectId, projectId), eq(planSheets.id, transform.sourcePageId),
@@ -220,6 +226,8 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
       getRevisionReview(db, revision, actor),
       db.select({ name: users.name }).from(users).where(eq(users.id, revision.savedBy)).then(([user]) => user),
     ]);
+    const plot = source ? await planPlot(db, source.file, revision.plotVersionId ?? null) : null;
+    const underlay = source && plot ? { ...source, storageKey: plot.storageKey, checksum: plot.sha256, plotId: plot.id } : null;
     const output: RevisionOutput = {
       revision, review, savedBy: drafter?.name ?? 'Unknown', createdAt: revision.createdAt.toISOString(),
       projectName: project.name, floorName: details?.decisions.floorName?.value || project.floorName,
@@ -228,7 +236,7 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
       source: underlay && transform ? {
         sourcePageId: transform.sourcePageId, sourceVersion: transform.sourceVersion,
         widthPoints: underlay.sheet.widthPoints, heightPoints: underlay.sheet.heightPoints,
-        imageUrl: `/api/projects/${projectId}/plan-sets/${underlay.setId}/pages/${underlay.sheet.page}/image?width=2000`,
+        imageUrl: `/api/projects/${projectId}/plan-sets/${underlay.setId}/pages/${underlay.sheet.page}/image?width=2000&plot=${underlay.plotId ?? 'original'}`,
       } : null,
     };
     return { output, underlay };
@@ -261,7 +269,7 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
   async function exportSheet(saved: Awaited<ReturnType<typeof authorizedRevision>>, previous?: SourceCopy) {
     if (saved.revision.transform?.status !== 'confirmed') throw new RequestError(409, 'Confirm the scale before exporting.');
     const { output, underlay } = await outputFor(saved);
-    const checksum = saved.revision.sourceChecksum;
+    const checksum = underlay?.checksum;
     if (!underlay || !planStorage || !checksum) throw new RequestError(503, 'The original plan for this revision is unavailable.');
     if (previous?.key === underlay.storageKey && previous.checksum === checksum) {
       return { output, page: underlay.sheet.page, source: previous };

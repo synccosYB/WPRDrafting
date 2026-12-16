@@ -7,6 +7,7 @@ import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput }
 import type { Database } from './db.ts';
 import { digest } from './password.ts';
 import { renderPlanPage } from './plan-pdf.ts';
+import { planPlot, regenerateDwgPlot } from './plan-plots.ts';
 import type { PlanStorage } from './plan-storage.ts';
 import { finishPlanUpload, planUploadStatus, savePlanChunk } from './plan-uploads.ts';
 import { floors, planFiles, planSets, planSheets, projects, sheetReviewReceipts } from './schema.ts';
@@ -115,31 +116,42 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
 
   app.get(`${route}/:setId/sheets`, async (request) => {
     const { projectId, setId } = readInput(setParams, request.params);
-    await requireProject(request, projectId);
+    const actor = await requireProject(request, projectId);
     const [set] = await setFile(projectId, setId);
     if (!set) throw new RequestError(404, 'Plan set was not found.');
+    const plot = await planPlot(db, set.file);
     const sheets = await db.select({
       ...sheetFields,
       floorId: floors.id,
     }).from(planSheets).leftJoin(floors, and(eq(floors.sourcePageId, planSheets.id), eq(floors.projectId, projectId)))
       .where(eq(planSheets.planSetId, setId)).orderBy(asc(planSheets.page));
-    return { id: setId, name: set.file.name, pageCount: set.plan.pageCount, sheets, cadSheets: set.file.cadSheets };
+    return { id: setId, name: set.file.name, pageCount: set.plan.pageCount, sheets, cadSheets: set.file.cadSheets,
+      plotVersionId: plot.id, canRegenerate: actor.role === 'admin' && Boolean(set.file.dwgSha256) };
+  });
+
+  app.post(`${route}/:setId/regenerate-plot`, { config: { rateLimit: { max: 3, timeWindow: '1 minute' } } }, async (request) => {
+    const { projectId, setId } = readInput(setParams, request.params);
+    const actor = await requireProject(request, projectId);
+    if (actor.role !== 'admin') throw new RequestError(403, 'Only administrators can regenerate CAD plots.');
+    writeInput(requestSchema, request);
+    return regenerateDwgPlot(db, requireStorage(), { projectId, setId, actorId: actor.id });
   });
 
   app.get(`${route}/:setId/pages/:page/image`, async (request, reply) => {
     const { projectId, setId, page } = readInput(pageParams, request.params);
     await requireProject(request, projectId);
-    const { width } = readInput(z.object({ width: z.coerce.number().pipe(z.union([
+    const { width, plot: requestedPlot } = readInput(z.object({ width: z.coerce.number().pipe(z.union([
       z.literal(200), z.literal(800), z.literal(1400), z.literal(2000),
-    ])).default(800) }), request.query);
+    ])).default(800), plot: z.union([z.literal('original'), uuid]).optional() }), request.query);
     const [set] = await setFile(projectId, setId);
     if (!set || page > set.plan.pageCount) throw new RequestError(404, 'Plan page was not found.');
     const store = requireStorage();
-    const key = `plans/projects/${projectId}/previews/v1/${set.file.sha256}/${page}-${width}.png`;
+    const plot = await planPlot(db, set.file, requestedPlot === 'original' ? null : requestedPlot);
+    const key = `plans/projects/${projectId}/previews/v1/${plot.sha256}/${page}-${width}.png`;
     let image = await store.read(key);
     if (!image) {
-      const pdf = await store.read(set.file.storageKey);
-      if (!pdf) throw new RequestError(503, 'The original plan is temporarily unavailable.');
+      const pdf = await store.read(plot.storageKey);
+      if (!pdf || digest(pdf) !== plot.sha256) throw new RequestError(503, 'The original plan is temporarily unavailable.');
       image = await renderPlanPage(pdf, page, width);
       try { await store.write(key, image); } catch { request.log.warn('Could not cache a plan preview'); }
     }

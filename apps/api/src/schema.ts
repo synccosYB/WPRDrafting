@@ -59,6 +59,7 @@ export const floorRevisions = pgTable('floor_revisions', {
   underlay: jsonb().notNull().$type<Revision['underlay']>(),
   transform: jsonb().$type<NonNullable<Revision['transform']>>(),
   sourceChecksum: text('source_checksum'),
+  plotVersionId: uuid('plot_version_id').references(() => planPlotVersions.id),
   mappingVersion: integer('mapping_version').notNull(),
   savedBy: uuid('saved_by').notNull().references(() => users.id),
   createdAt: createdAt(),
@@ -146,6 +147,16 @@ export const planFiles = pgTable('plan_files', {
   uploadedBy: uuid('uploaded_by').notNull().references(() => users.id),
   createdAt: createdAt(),
 }, (table) => [unique().on(table.projectId, table.sha256), unique().on(table.projectId, table.dwgSha256)]);
+
+export const planPlotVersions = pgTable('plan_plot_versions', {
+  id: uuid().primaryKey().defaultRandom(),
+  fileId: uuid('file_id').notNull().references(() => planFiles.id),
+  rendererVersion: text('renderer_version').notNull(),
+  sha256: text().notNull(),
+  storageKey: text('storage_key').notNull(),
+  generatedBy: uuid('generated_by').notNull().references(() => users.id),
+  createdAt: createdAt(),
+}, (table) => [unique().on(table.fileId, table.rendererVersion)]);
 
 export const planSets = pgTable('plan_sets', {
   id: uuid().primaryKey().defaultRandom(),

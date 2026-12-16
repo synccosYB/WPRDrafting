@@ -212,6 +212,15 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('slider', { name: 'Underlay opacity' }).dispatchEvent('pointerup');
   await page.getByRole('button', { name: 'Zoom in' }).click();
   await page.getByRole('button', { name: 'Fit drawing' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Draft autosaved' })).toBeVisible();
+  expect((await page.request.get(revisionUrl + '1')).status()).toBe(404);
+  await page.getByRole('link', { name: 'Project overview' }).click();
+  await page.getByRole('link', { name: /^Open drawing/ }).and(page.locator(`a[href="${draftUrl.pathname}"]`)).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Autosaved drawing reopened' })).toBeVisible();
+  await expect(page.getByLabel('Drawing object').locator('option')).toHaveCount(6);
+  await expect(page.getByLabel('Drawing object').locator('option').filter({ hasText: 'QA note' })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Layers', exact: true }).click();
+  await expect(page.getByRole('slider', { name: 'Underlay opacity' })).toHaveValue('50');
   await save.click();
   await expect(page.getByRole('status').filter({ hasText: 'Revision 1 saved.' })).toHaveCount(1);
   const first = await (await page.request.get(revisionUrl + '1')).json();
@@ -222,6 +231,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   expect(first.transform.status).toBe('confirmed');
   await page.reload();
   await expect(page.getByText('Plan review fixture · Revision 1')).toBeVisible();
+  await expect(page.getByText('Autosaved drawing reopened', { exact: true })).toHaveCount(0);
   await expect(page.getByLabel('Drawing object').locator('option')).toHaveCount(6);
   if (page.viewportSize()!.width > 1100) {
     expect(await page.evaluate(() => document.scrollingElement!.scrollHeight - innerHeight)).toBeLessThanOrEqual(1);
@@ -250,13 +260,16 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('button', { name: 'Layers', exact: true }).click();
   await page.getByRole('slider', { name: 'Underlay opacity' }).fill('65');
   await page.getByRole('slider', { name: 'Underlay opacity' }).dispatchEvent('pointerup');
+  await expect(page.getByRole('status').filter({ hasText: 'Draft autosaved' })).toBeVisible();
   await competitor.getByRole('button', { name: 'Layers', exact: true }).click();
   await competitor.getByRole('slider', { name: 'Underlay opacity' }).fill('80');
   await competitor.getByRole('slider', { name: 'Underlay opacity' }).dispatchEvent('pointerup');
+  await expect(competitor.getByRole('alert').filter({ hasText: 'Autosave failed' }))
+    .toContainText('This drawing package changed in another window.');
   await save.click();
   await expect(page.getByText('Plan review fixture · Revision 3')).toBeVisible();
   await competitor.getByRole('button', { name: /^Save revision/ }).click();
-  await expect(competitor.getByRole('alert')).toContainText('This floor was saved as revision 3');
+  await expect(competitor.getByRole('alert').filter({ hasText: 'This floor was saved as revision 3' })).toBeVisible();
   await expect(competitor.getByRole('slider', { name: 'Underlay opacity' })).toHaveValue('80');
   await expect(competitor.getByRole('button', { name: 'Save revision (1)' })).toBeEnabled();
   await competitor.close();

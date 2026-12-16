@@ -59,7 +59,7 @@ export function useWrite() {
       setBusy(false);
     }
   }
-  return { run, busy, error };
+  return { run, busy, error, clearError: () => setError('') };
 }
 
 export type Account = { id: string; name: string; email: string; role: 'admin' | 'drafter'; active: boolean; canReviewDrawings: boolean };

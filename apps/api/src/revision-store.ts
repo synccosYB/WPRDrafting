@@ -6,6 +6,8 @@ import type { Edit } from '../../../src/domain/revisions.ts';
 import { matchesSeedEdits, reviewedFixtures } from './ai-jobs.ts';
 import type { AiRuntime } from './ai-jobs.ts';
 import type { Database } from './db.ts';
+import { linkedSheet } from './floor-setup.ts';
+import { latestPlot } from './plan-plots.ts';
 import { aiDecisions, drawingPackages, floorCalibrations, floorRevisions, floors, requestReceipts } from './schema.ts';
 
 type SaveRequest = Readonly<{
@@ -13,6 +15,7 @@ type SaveRequest = Readonly<{
   baseRevision: number;
   mappingVersion: number;
   packageVersion?: string | null;
+  plotVersionId?: string | null;
   setupCalibrationId?: number | null;
   edits: readonly Edit[];
   aiReview?: { jobId: string; review: FixtureReview };
@@ -25,7 +28,7 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
   return db.transaction(async (tx) => {
     const payload = JSON.stringify({
       action: 'saveRevision', floorId: floorKey, baseRevision: request.baseRevision,
-      mappingVersion: request.mappingVersion, packageVersion: request.packageVersion, setupCalibrationId: request.setupCalibrationId, edits: request.edits, aiReview: request.aiReview,
+      mappingVersion: request.mappingVersion, plotVersionId: request.plotVersionId, packageVersion: request.packageVersion, setupCalibrationId: request.setupCalibrationId, edits: request.edits, aiReview: request.aiReview,
     });
     const [fingerprint] = (await tx.execute<{ hash: string }>(sql`
       select encode(sha256(convert_to((${payload}::jsonb)::text, 'UTF8')), 'hex') as hash
@@ -59,7 +62,15 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
       const seed = await reviewedFixtures(tx, floor, actor, request.aiReview, ai);
       if (!matchesSeedEdits(seed, request.edits)) throw new RangeError('The fixture edits do not match the reviewed analysis.');
     }
+    const source = await linkedSheet(tx, floor);
+    const plot = source ? await latestPlot(tx, source.file.id) : null;
+    const plotVersionId = plot?.id ?? null;
+    if ((request.plotVersionId ?? null) !== plotVersionId) throw new RevisionConflict('The CAD plot changed. Reload the drawing before saving.');
     const edits = [...request.edits];
+    if (!edits.length && previous && previous.mappingVersion === floor.mappingVersion && plotVersionId && previous.plotVersionId !== plotVersionId) {
+      // A plot-only draft revision pins the new visual underlay without altering linework or calibration.
+      edits.push({ type: 'underlay', value: previous.underlay });
+    }
     if (verified && !edits.some(({ type }) => type === 'calibration') &&
         (previous?.mappingVersion !== floor.mappingVersion || !sameCalibration(previous.transform, verified.transform))) {
       edits.push({ type: 'calibration', value: verified.transform });
@@ -80,7 +91,7 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
         throw new RevisionConflict('This drawing package changed in another window. Reopen the drawing before saving a revision.');
       }
     }
-    const [saved] = await tx.insert(floorRevisions).values({ ...revision, floorId: floorKey, savedBy: actor })
+    const [saved] = await tx.insert(floorRevisions).values({ ...revision, plotVersionId, floorId: floorKey, savedBy: actor })
       .returning({ revisionId: floorRevisions.id, number: floorRevisions.number });
     if (!saved) throw new Error('Revision insert did not return a result');
     if (request.aiReview) await tx.insert(aiDecisions).values({

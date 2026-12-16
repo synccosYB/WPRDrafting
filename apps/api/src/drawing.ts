@@ -295,7 +295,7 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
     }
   }
 
-  app.get(route + '/revisions/:number/pdf', { config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }, async (request, reply) => {
+  app.get(route + '/revisions/:number/pdf', { config: { rateLimit: { max: 24, timeWindow: '1 minute' } } }, async (request, reply) => {
     const saved = await authorizedRevision(request);
     const { output, page, source } = await exportSheet(saved);
     const bytes = await renderSheet(output, source, page);

@@ -541,7 +541,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   expect(setCsv).not.toContain('Technical room duct');
   selection.set('discipline', 'Plumbing');
   const filtered = await page.request.get(`${exportPath}/pdf?${selection}`);
-  expect(filtered.ok()).toBeTruthy();
+  expect(filtered.status(), filtered.ok() ? 'Filtered PDF response' : await filtered.text()).toBe(200);
   expect(await pdfText(await filtered.body(), 2)).not.toContain('Technical room duct');
   expect(await pdfText(await filtered.body(), 2)).toContain('Plumbing drawing objects');
   const foreignSelection = new URLSearchParams({ sheet: foreignFloor + ':1' });

@@ -229,7 +229,14 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
   });
 
   app.get('/api/projects/:projectId/drawing-set/:format', {
-    config: { rateLimit: { max: 6, timeWindow: '1 minute' } },
+    config: { rateLimit: {
+      max: 6,
+      timeWindow: '1 minute',
+      keyGenerator(request) {
+        const project = uuid.safeParse((request.params as { projectId?: string } | undefined)?.projectId);
+        return project.success ? `${request.ip}:${project.data.toLowerCase()}` : request.ip;
+      },
+    } },
   }, async (request, reply) => {
     const { projectId, format } = readInput(exportParams, request.params);
     const { sheet, discipline } = readInput(exportQuery, request.query);

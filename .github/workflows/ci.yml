@@ -38,6 +38,8 @@ jobs:
           python-version: "3.11"
       - run: npm ci
       - run: npm run setup:cad
+        env:
+          PIP_USER: "1"
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test

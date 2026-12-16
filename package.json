@@ -9,7 +9,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json && vite build --config apps/web/vite.config.ts",
-    "setup:cad": "python3 -m venv .cad-venv && .cad-venv/bin/python -m pip install -r requirements-cad.txt",
+    "setup:cad": "python3 -m venv .cad-venv && .cad-venv/bin/python -m pip install --no-user -r requirements-cad.txt",
     "start": "node dist/apps/api/src/main.js",
     "db:migrate": "node --experimental-strip-types apps/api/src/migrate.ts",
     "test": "node --test src/domain/*.test.ts",

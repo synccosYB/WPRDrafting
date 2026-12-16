@@ -21,7 +21,7 @@ async function pdfText(bytes: Buffer, number = 1) {
 }
 
 test('uploads, calibrates, drafts, saves and preserves the drawing after recalibration', async ({ page }) => {
-  test.setTimeout(90000);
+  test.setTimeout(120000);
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('Run browser tests against the migrated test database');
   const { db, pool } = openDatabase(url);
@@ -586,7 +586,33 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(sheetList.getByRole('listitem')).toHaveCount(50);
   await expect(page.getByRole('link', { name: 'Open QA typical third floor' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open QA typical fourth floor' })).toBeVisible();
-  await page.getByRole('link', { name: 'Open QA typical fourth floor' }).click();
+  const referenceSetup = await page.getByRole('link', {name:'Setup QA typical third floor'}).getAttribute('href');
+  const targetSetup = await page.getByRole('link', {name:'Setup QA typical fourth floor'}).getAttribute('href');
+  expect(referenceSetup).toBeTruthy();
+  expect(targetSetup).toBeTruthy();
+  const refCalibration = await page.request.post('/api'+referenceSetup!.replace(/\/setup$/, '/calibration'), {
+    headers:{'x-wpr-request':'1'}, data:{requestId:randomUUID(), mappingVersion:1, calibration:{method:'distance',
+      sheetAnchor:{x:50,y:20},sheetEnd:{x:150,y:20},distanceMm:1000,worldAnchor:{x:500,y:600},
+      handedness:-1,rotationDegrees:90,check:{sheet:{x:80,y:40},expected:{x:700,y:900}}}},
+  });
+  expect(refCalibration.status()).toBe(200);
+  await page.goto(targetSetup!);
+  await page.getByRole('button',{name:'3. Calibration'}).click();
+  await page.getByLabel('Reference floor',{exact:true}).selectOption({label:'QA typical third floor'});
+  for(const [name,x,y] of [['A','50','20'],['B','150','20'],['C','80','40']]) {
+    for(const side of ['Reference','Target']) {
+      await page.getByLabel(side+' '+name+' X',{exact:true}).fill(x!);
+      await page.getByLabel(side+' '+name+' Y',{exact:true}).fill(y!);
+    }
+  }
+  await expect(page.getByText(/Grid check passed/)).toBeVisible();
+  await page.getByLabel('I verified these are the same physical points on both plans.').check();
+  await page.getByRole('button',{name:'Apply building grid alignment'}).click();
+  await expect(page.getByText(/Aligned to building grid/)).toBeVisible();
+  await page.reload();
+  await page.getByRole('button',{name:'3. Calibration'}).click();
+  await expect(page.getByText(/Aligned to building grid/)).toBeVisible();
+  await page.getByRole('link', { name: 'Open drawing',exact:true }).click();
   await expect(page.getByRole('heading', { name: 'QA typical fourth floor', exact: true })).toBeVisible();
   const retainedOriginal = await (await page.request.get(revisionUrl + '5')).json();
   expect(retainedOriginal.objects).toEqual(routed.objects);

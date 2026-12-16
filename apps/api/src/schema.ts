@@ -1,3 +1,4 @@
+import type { GridEvidence } from '../../../src/domain/grid-alignment.ts';
 import type { CadSheet } from './plan-dwg.ts';
 import type { DrawingPackage } from '../../../src/domain/drawing.ts';
 import type { AcceptanceCheck } from '../../../src/domain/plan-acceptance.ts';
@@ -232,7 +233,15 @@ export const floorCalibrations = pgTable('floor_calibrations', {
   transform: jsonb().notNull().$type<Calibration>(),
   inputs: jsonb().notNull().$type<FloorCalibrationInput>(),
   verification: jsonb().notNull().$type<CalibrationCheck>(),
+  gridEvidence: jsonb('grid_evidence').$type<GridEvidence>(),
   confirmedBy: uuid('confirmed_by').notNull().references(() => users.id),
+  createdAt: createdAt(),
+});
+
+export const projectGrids = pgTable('project_grids', {
+  projectId: uuid('project_id').primaryKey().references(() => projects.id),
+  referenceFloorId: uuid('reference_floor_id').notNull().references(() => floors.id),
+  referenceCalibrationId: integer('reference_calibration_id').notNull().references(() => floorCalibrations.id),
   createdAt: createdAt(),
 });
 

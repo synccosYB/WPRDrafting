@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { MouseEvent } from 'react';
 import { sheetToWorld } from '../../../src/domain/calibration.ts';
+import type { GridEvidence } from '../../../src/domain/grid-alignment.ts';
 import type { Calibration, Point } from '../../../src/domain/calibration.ts';
 import { floorCalibrationTransform, verifyFloorCalibration } from '../../../src/domain/floor-setup.ts';
 import type { CalibrationCheck, CalibrationSource, FloorCalibrationDraft, FloorCalibrationInput } from '../../../src/domain/floor-setup.ts';
@@ -8,7 +9,7 @@ import { snapToPlanLine } from '../../../src/domain/plan-lines.ts';
 import type { PlanLine } from '../../../src/domain/plan-lines.ts';
 import { useLoad, useWrite } from './api.ts';
 
-export type SavedCalibration = { inputs: FloorCalibrationInput; verification: CalibrationCheck };
+export type SavedCalibration = { inputs: FloorCalibrationInput; verification: CalibrationCheck; gridEvidence?: GridEvidence | null };
 type SheetPoint = 'A' | 'B' | 'C';
 type PointInput = { x: string; y: string };
 const blank = { x: '', y: '' };

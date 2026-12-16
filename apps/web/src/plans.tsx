@@ -117,7 +117,7 @@ export function PlanSets({ id }: { id: string }) {
       onUploaded={(nextId) => { select(nextId, 1); index.reload(); }} /> : <LoadState {...destination} />}
     {!index.data ? <LoadState {...index} /> : index.data.planSets.length ? <>
       <label className="plan-picker">Plan set
-        <select value={activeId ?? ''} onChange={(event) => select(event.target.value, 1)}>
+        <select aria-label="Plan set" value={activeId ?? ''} onChange={(event) => select(event.target.value, 1)}>
           {groupedPlanSets(index.data.planSets.map((plan) => ({ ...plan, organization: organizations[plan.id] ?? plan.organization })))
             .map(({ group, label, items }) => <optgroup key={group} label={label}>
               {items.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {plan.pageCount} pages</option>)}

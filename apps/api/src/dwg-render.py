@@ -9,7 +9,9 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from ezdxf.addons.drawing import Frontend, RenderContext, config
+from ezdxf.addons.drawing import RenderContext, config
+from ezdxf.addons.drawing.frontend import UniversalFrontend
+from ezdxf.addons.drawing.pipeline import RenderPipeline2d
 from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
 from ezdxf.addons.drawing.properties import LayoutProperties
 from ezdxf.math import Vec2
@@ -18,6 +20,17 @@ from matplotlib.backends.backend_pdf import PdfPages
 MM_PER_UNIT = {1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000}
 SHEET_CODE = re.compile(r"[A-Z]{1,5}-\d{2,6}(?:\.\d{1,3})?", re.I)
 SHEET_TITLE = re.compile(r"\b(?:plans?|sections?|elevations?|details?|schedules?|index)\b", re.I)
+
+
+class PaperPlotPipeline(RenderPipeline2d):
+    """Preserve white annotation masks while plotting black linework."""
+    def get_backend_properties(self, properties):
+        resolved = super().get_backend_properties(properties)
+        # The BLACK policy also changes a paper-colored MTEXT background to
+        # black, making the overlaid black note or dimension unreadable.
+        if properties.color[:7].lower() == "#ffffff":
+            return resolved._replace(color=properties.color)
+        return resolved
 
 
 def text(entity):
@@ -149,7 +162,7 @@ def render(drawing, output_path, source_hash):
                 settings = config.Configuration(color_policy=config.ColorPolicy.BLACK,
                     image_policy=config.ImagePolicy.IGNORE, proxy_graphic_policy=config.ProxyGraphicPolicy.IGNORE,
                     hatching_timeout=1)
-                Frontend(RenderContext(drawing), MatplotlibBackend(ax,adjust_figure=False),settings).draw_layout(
+                UniversalFrontend(RenderContext(drawing), PaperPlotPipeline(MatplotlibBackend(ax,adjust_figure=False)),settings).draw_layout(
                     layout,layout_properties=props)
                 ax.set_xlim(bounds[0],bounds[2]); ax.set_ylim(bounds[1],bounds[3])
                 ax.set_aspect("equal")

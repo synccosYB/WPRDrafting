@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import { sheetToWorldRaw, worldToSheet } from '../../../src/domain/calibration.ts';
 import type { Point } from '../../../src/domain/calibration.ts';
+import { riserLoad } from '../../../src/domain/risers.ts';
+import type { Layout, RiserDraft } from '../../../src/domain/risers.ts';
 import { isLine } from '../../../src/domain/drawing.ts';
 import type { DraftSession } from '../../../src/domain/drawing.ts';
 import { snapToPlanLine } from '../../../src/domain/plan-lines.ts';
@@ -13,6 +15,7 @@ import type { Mark, Size, Tool, View } from './drawing-geometry.ts';
 type ShapeMark = { object: DrawingObject; kind: Mark };
 type CanvasProps = {
   proposals?: readonly DrawingObject[];
+  floorLocked?:boolean;fitRequest?:number;riserOverlay?:Layout;riserDraft?:RiserDraft;inheritedRisers?:boolean;inheritedRiserIds?:readonly string[];
   sanitaryPreview?: readonly DrawingObject[]; riser?: Point | null;
   session: DraftSession; objects: readonly DrawingObject[]; marks: readonly ShapeMark[]; underlay: Underlay;
   lines: readonly PlanLine[]; snap: boolean; frozen: boolean; fitMarks?: boolean;
@@ -100,6 +103,26 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
       }
     }
   }
+  if(props.riserOverlay&&props.riserDraft){
+    ctx.save();
+    ctx.globalAlpha=props.inheritedRisers?0.48:1;
+    for(const circle of props.riserOverlay.circles){
+      ctx.globalAlpha=props.inheritedRisers||props.inheritedRiserIds?.includes(circle.riserId)?0.48:1;
+      const center=toScreen(circle.center,view);ctx.beginPath();ctx.strokeStyle='#17628b';ctx.lineWidth=1.5;ctx.setLineDash([5,3]);ctx.arc(center.x,center.y,circle.radius*view.scale,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
+      for(const fixture of circle.fixtures){const p=toScreen(fixture.point,view);ctx.fillStyle='#17628b';ctx.fillRect(p.x-2,p.y-2,4,4);}
+    }
+    for(const riser of props.riserOverlay.risers){
+      ctx.globalAlpha=props.inheritedRisers||props.inheritedRiserIds?.includes(riser.id)?0.48:1;
+      const p=toScreen(riser.point,view);const offset=riser.pair?(riser.system==='Cold'?-7:7):0;const x=p.x+offset,y=p.y;
+      ctx.fillStyle=ctx.strokeStyle=riser.color;ctx.lineWidth=2;ctx.beginPath();
+      if(riser.shape==='circle')ctx.arc(x,y,5,0,Math.PI*2);else if(riser.shape==='square')ctx.rect(x-5,y-5,10,10);else{ctx.moveTo(x,y-6);ctx.lineTo(x+6,y);ctx.lineTo(x,y+6);ctx.lineTo(x-6,y);ctx.closePath();}
+      if(riser.confirmed)ctx.fill();else ctx.stroke();
+      const load=riserLoad(props.riserDraft,props.riserOverlay,riser.id);const counts=new Map<string,number>();for(const f of load.fixtures)counts.set(f.type,(counts.get(f.type)??0)+1);
+      const label=riser.name+[...counts].map(([type,count])=>' · '+count+' '+type).join('');
+      ctx.font='12px Inter Variable, system-ui, sans-serif';ctx.textAlign=riser.pair&&riser.system==='Cold'?'right':'left';ctx.fillText(label,x+(ctx.textAlign==='right'?-8:8),y-9);
+    }
+    ctx.restore();
+  }
   if (props.proposals?.length) {
     ctx.save();
     ctx.globalAlpha = 0.75;
@@ -162,6 +185,9 @@ export function DrawingCanvas(props: CanvasProps) {
   const view = useMemo(() => camera ?? fitView(size, fitObjects, props.session.source, props.session.calibration),
     [camera, size, fitObjects, props.session.source, props.session.calibration]);
   const wheelView = useRef(view);
+  const lockRef=useRef(props.floorLocked);lockRef.current=props.floorLocked;
+  const fitRef=useRef(props.fitRequest);
+  useEffect(()=>{if(fitRef.current!==props.fitRequest){fitRef.current=props.fitRequest;setCamera(undefined);}},[props.fitRequest]);
   wheelView.current = view;
 
   useEffect(() => {
@@ -175,6 +201,7 @@ export function DrawingCanvas(props: CanvasProps) {
     function zoom(event: WheelEvent) {
       if (!target) return;
       event.preventDefault();
+      if(lockRef.current)return;
       const box = target.getBoundingClientRect();
       const factor = Math.exp(-Math.max(-120, Math.min(120, event.deltaY)) * 0.007);
       setCamera(zoomAt(wheelView.current, { x: event.clientX - box.left, y: event.clientY - box.top }, factor));
@@ -260,7 +287,7 @@ export function DrawingCanvas(props: CanvasProps) {
     const dy = point.y - drag.start.y;
     if (Math.hypot(dx, dy) > 4) drag.moved = true;
     if (!drag.moved) return;
-    if (drag.type === 'pan') setCamera({ ...drag.camera, x: drag.camera.x + dx, y: drag.camera.y + dy });
+    if (drag.type === 'pan') {if(!props.floorLocked)setCamera({ ...drag.camera, x: drag.camera.x + dx, y: drag.camera.y + dy });}
     else setDragPreview(moveObject(drag, point));
   }
 
@@ -288,11 +315,11 @@ export function DrawingCanvas(props: CanvasProps) {
       onPointerCancel={(event) => finish(event, true)} onLostPointerCapture={(event) => finish(event, true)}
       onPointerLeave={() => props.setCursor(null)} />
     <div className="drawing-zoom" role="group" aria-label="Canvas zoom">
-      <button className="secondary" type="button" aria-label="Zoom out"
+      <button className="secondary" type="button" aria-label="Zoom out" disabled={props.floorLocked}
         onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 0.8))}>−</button>
-      <button className="secondary" type="button" aria-label="Zoom in"
+      <button className="secondary" type="button" aria-label="Zoom in" disabled={props.floorLocked}
         onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 1.25))}>+</button>
-      <button className="secondary" type="button" onClick={() => setCamera(fitView(size, fitObjects, props.session.source, props.session.calibration))}>Fit drawing</button>
+      <button className="secondary" type="button" disabled={props.floorLocked} onClick={() => setCamera(fitView(size, fitObjects, props.session.source, props.session.calibration))}>Fit drawing</button>
     </div>
     {imageError && props.underlay.visible && <p className="drawing-underlay-error" role="status">The plan preview could not load. Drawing geometry is still available.</p>}
   </div>;

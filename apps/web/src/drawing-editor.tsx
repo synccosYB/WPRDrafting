@@ -6,6 +6,8 @@ import type { PlanLine } from '../../../src/domain/plan-lines.ts';
 import { buildRevision } from '../../../src/domain/revisions.ts';
 import type { DrawingObject, Edit, Revision, Underlay } from '../../../src/domain/revisions.ts';
 import type { Point } from '../../../src/domain/calibration.ts';
+import { effectiveLayout } from '../../../src/domain/risers.ts';
+import { RiserWorkspace, useRiserWorkspace } from './riser-workspace.tsx';
 import { HeatingSystemControl } from './heating-system.tsx';
 import { AiDrafting } from './ai-drafting.tsx';
 import { useLoad, useWrite } from './api.ts';
@@ -38,7 +40,7 @@ export function DrawingEditor({ projectId, floorId }: { projectId: string; floor
   const path = `/projects/${projectId}/floors/${floorId}`;
   const load = useLoad<DraftSession>(path + '/drawing');
   if (!load.data) return <LoadState {...load} />;
-  return <Editor path={path} projectId={projectId} initial={load.data} reload={load.reload} />;
+  return <Editor key={floorId} path={path} projectId={projectId} floorId={floorId} initial={load.data} reload={load.reload} />;
 }
 
 function PlanLineCanvas({ path, ...props }: Parameters<typeof DrawingCanvas>[0] & { path: string }) {
@@ -46,9 +48,19 @@ function PlanLineCanvas({ path, ...props }: Parameters<typeof DrawingCanvas>[0] 
   return <DrawingCanvas {...props} lines={lines.data ?? props.lines} />;
 }
 
-function Editor({ path, projectId, initial, reload }: {
-  path: string; projectId: string; initial: DraftSession; reload: () => void;
+function Editor({ path, projectId, floorId, initial, reload }: {
+  path: string; projectId: string; floorId: string; initial: DraftSession; reload: () => void;
 }) {
+  const riserWorkspace = useRiserWorkspace(projectId);
+  const [riserOpen,setRiserOpen]=useState(false);
+  const [floorLocked,setFloorLocked]=useState(false);
+  const [riserPick,setRiserPick]=useState<{message:string;apply:(point:Point)=>void}>();
+  const riserState=riserWorkspace.state;
+  const gridFloor=riserState?.floors.find(f=>f.id===floorId);
+  const riserLayout=gridFloor?.aligned && riserState?effectiveLayout(riserState.draft,floorId):undefined;
+  const floorList=riserState?.floors.filter(f=>f.aligned)??[];
+  const floorIndex=floorList.findIndex(f=>f.id===floorId);
+  const [fitRequest,setFitRequest]=useState(0);
   const write = useWrite();
   const autosave = useWrite();
   const { workingPackage } = initial;
@@ -115,7 +127,8 @@ function Editor({ path, projectId, initial, reload }: {
     });
   }
 
-  const count = history.edits.length + Number(session.pendingCalibration) + Number(Boolean(session.pendingPlot));
+  const riserPending=Boolean(gridFloor?.aligned&&riserState?.id&&riserState.id!==base?.riserDraftId&&(riserState.draft.layouts.some(row=>row.floorId===floorId)||base?.riserDraftId));
+  const count = history.edits.length + Number(session.pendingCalibration) + Number(Boolean(session.pendingPlot)) + Number(riserPending);
   const draft = useMemo(() => history.edits.length ? buildRevision(base, session.mapping, {
     baseRevision: base?.number ?? 0, mappingVersion: session.mapping.version, edits: history.edits,
   }) : base, [base, history.edits, session.mapping]);
@@ -175,6 +188,7 @@ function Editor({ path, projectId, initial, reload }: {
 
   function chooseTool(next: Tool) {
     setTool(next);
+    setRiserPick(undefined);
     setPickingRiser(false);
     setAnchor(null);
     setFeedback('');
@@ -279,7 +293,7 @@ function Editor({ path, projectId, initial, reload }: {
   }
 
   function save() {
-    if (!count || write.busy || autosave.busy || stale || anchor) return;
+    if (!count || write.busy || autosave.busy || riserWorkspace.busy || stale || anchor || riserPick) return;
     const review = aiActive && aiStage ? {
       jobId: aiStage.jobId, review: {
         ...aiStage.review,
@@ -294,6 +308,7 @@ function Editor({ path, projectId, initial, reload }: {
     void write.run<{ revision: Revision }>(path + '/revisions', {
       baseRevision: base?.number ?? 0, mappingVersion: session.mapping.version,
       setupCalibrationId: session.calibrationId, plotVersionId: session.plotVersionId, packageVersion, edits: history.edits, aiReview: review,
+      riserDraftId:riserPending?riserState?.id??undefined:undefined,
     }, ({ revision }) => {
       setSession({ ...session, revision, pendingCalibration: false, pendingPlot: false, calibration: revision.transform });
       setHistory(emptyHistory);
@@ -311,6 +326,7 @@ function Editor({ path, projectId, initial, reload }: {
         (target instanceof HTMLElement && target.isContentEditable)) return;
     if (event.key === 'Escape') {
       setPickingRiser(false);
+      setRiserPick(undefined);
       setAnchor(null);
       setFeedback('');
       return;
@@ -325,8 +341,10 @@ function Editor({ path, projectId, initial, reload }: {
   const canvasProps = {
     session, objects: visible, marks, underlay, proposals: aiOpen ? aiPreview : undefined, lines: [], snap: layers.snap,
     sanitaryPreview: routingOpen ? sanitaryPreview : undefined, riser: routingOpen ? riser : undefined,
-    tool: pickingRiser ? 'fixture' as const : tool, frozen: write.busy,
-    selected, anchor, cursor, setCursor, select: setSelected, place: pickingRiser ? markRiser : place, move: replace,
+    tool: pickingRiser || riserPick ? 'fixture' as const : tool, frozen: write.busy || riserWorkspace.busy,
+    floorLocked:floorLocked||Boolean(riserPick),fitRequest,riserOverlay: layers.hidden.has('Plumbing')?undefined:riserLayout,
+    riserDraft:riserState?.draft, inheritedRiserIds:riserState?.draft.rangeLinks.filter(link=>link.targetFloorId===floorId).map(link=>link.riserId), inheritedRisers: Boolean(riserLayout&&riserLayout.floorId!==floorId),
+    selected, anchor, cursor, setCursor, select: setSelected, place: riserPick ? (point:Point)=>{setRiserPick(undefined);riserPick.apply(point);} : pickingRiser ? markRiser : place, move: replace,
   };
   const scaleReady = session.calibration?.status === 'confirmed' && session.source;
   return <section className="drawing-page" onKeyDown={key} aria-label="Drafting workspace">
@@ -340,6 +358,7 @@ function Editor({ path, projectId, initial, reload }: {
       </nav>
       {discipline === 'Plumbing' && <HeatingSystemControl projectId={projectId} compact />}
     </header>
+    {riserPick && <div className="drawing-feedback actions riser-point-picking" role="status"><span>{riserPick.message}</span><button className="secondary" onClick={()=>setRiserPick(undefined)}>Cancel placement</button></div>}
     <div className="drawing-toolbar">
       <div className="drawing-tools" role="group" aria-label="Drawing tools">
         <div className="drawing-tool-buttons">
@@ -356,7 +375,7 @@ function Editor({ path, projectId, initial, reload }: {
         <button type="button" className="secondary" disabled={!history.edits.length || write.busy} onClick={undo}>Undo</button>
         <button type="button" className="secondary" disabled={!history.redo.length || write.busy} onClick={redo}>Redo</button>
       </div>
-      <button type="button" className="drawing-save" disabled={!count || write.busy || autosave.busy || stale || Boolean(anchor)}
+      <button type="button" className="drawing-save" disabled={!count || write.busy || autosave.busy || riserWorkspace.busy || stale || Boolean(anchor) || Boolean(riserPick)}
         onClick={save}>{write.busy ? 'Saving…' : `Save revision${count ? ` (${count})` : ''}`}</button>
     </div>
     {stale && <div className="error drawing-feedback" role="alert">
@@ -384,6 +403,7 @@ function Editor({ path, projectId, initial, reload }: {
           {Boolean(fingerprint) && <span role="status">{autosave.busy ? 'Autosaving drawing…' :
             !unsynced ? persisted === reopenedFingerprint ? 'Autosaved drawing reopened' : 'Draft autosaved' : 'Draft edits pending autosave'}</span>}
           {session.pendingPlot && <span>Updated DWG plot pending save</span>}
+          {riserPending&&<span>Riser draft pending revision</span>}
           <span>{count} pending {count === 1 ? 'change' : 'changes'}</span>
         </div>
         {!pickingRiser && tool !== 'select' && tool !== 'pan' && <div className="drawing-placement">
@@ -407,6 +427,8 @@ function Editor({ path, projectId, initial, reload }: {
         </div>}
       </div>
       <div className="drawing-side">
+        <button type="button" className="secondary drawing-ai-toggle" aria-expanded={riserOpen} onClick={()=>{setRiserOpen(!riserOpen);setRiserPick(undefined);if(!riserOpen)riserWorkspace.reload();}}>Risers &amp; fixtures</button>
+        {riserOpen && (riserState ? <RiserWorkspace state={riserState} floorId={floorId} objects={base?.objects??emptyObjects} apply={riserWorkspace.apply} busy={riserWorkspace.busy} error={riserWorkspace.error} reload={riserWorkspace.reload} locked={floorLocked} setLocked={setFloorLocked} close={()=>{setRiserOpen(false);setRiserPick(undefined);}} pick={(message,apply)=>{setTool('select');setAnchor(null);setPickingRiser(false);setRiserPick({message,apply});}} /> : <p>{riserWorkspace.error||'Loading risers…'}</p>)}
         <button type="button" className="secondary drawing-ai-toggle" aria-expanded={aiOpen} onClick={() => setAiOpen(!aiOpen)}>AI drafting</button>
         {aiOpen && <AiDrafting path={path} session={session} busy={write.busy} staged={aiActive ? aiStage?.jobId ?? null : null}
           onStage={stageFixtures} setPreview={setAiPreview} />}
@@ -414,6 +436,7 @@ function Editor({ path, projectId, initial, reload }: {
           !session.pendingCalibration && <>
           <button type="button" className="secondary drawing-ai-toggle" aria-expanded={routingOpen}
             onClick={() => {
+              setRiserPick(undefined);
               setRoutingOpen(!routingOpen);
               setPickingRiser(false);
               if (routingOpen) setRiser(null);
@@ -429,5 +452,10 @@ function Editor({ path, projectId, initial, reload }: {
           value={inspectorWidth} onChange={(event) => setInspectorWidth(event.target.valueAsNumber)} /></label>
       </div>
     </div>
+    {floorIndex>=0&&<nav className="mobile-riser-nav" aria-label="Mobile floor and drafting controls">
+      <div className="actions">{floorIndex>0?<a aria-label="Previous floor" href={'/projects/'+projectId+'/floors/'+floorList[floorIndex-1]!.id+'/draft'}>←</a>:<span>←</span>}<strong>{gridFloor?.name} · {floorIndex+1} of {floorList.length}</strong>{floorIndex<floorList.length-1?<a aria-label="Next floor" href={'/projects/'+projectId+'/floors/'+floorList[floorIndex+1]!.id+'/draft'}>→</a>:<span>→</span>}</div>
+      <div className="actions"><button className="secondary" onClick={()=>{setRiserOpen(true);riserWorkspace.reload();}}>Riser</button><button className="secondary" onClick={()=>{setRiserOpen(true);riserWorkspace.reload();}}>Fixtures</button><button className="secondary" onClick={()=>chooseTool('pipe')}>Line</button><button aria-label="Mobile undo" className="secondary" disabled={!history.edits.length} onClick={undo}>Undo</button><button aria-label="Mobile redo" className="secondary" disabled={!history.redo.length} onClick={redo}>Redo</button>
+      <details><summary>More</summary><div className="mobile-more"><a href={'/projects/'+projectId+'/plans'}>Add PDF / plan</a><button className="secondary" disabled={floorLocked} onClick={()=>setFitRequest(n=>n+1)}>Fit plan to screen</button><button className="secondary" onClick={()=>{if(window.confirm('Clear this floor’s riser working draft only? Saved drawing revisions remain unchanged.'))riserWorkspace.apply({type:'reset',floorId});}}>Start over</button></div></details></div>
+    </nav>}
   </section>;
 }

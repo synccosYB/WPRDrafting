@@ -1,18 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { eq } from 'drizzle-orm';
 import { PDFDocument, PrintScaling } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { openDatabase } from '../apps/api/src/db.ts';
 import { hashPassword } from '../apps/api/src/password.ts';
-import { projectMembers, projects, userPermissions, users } from '../apps/api/src/schema.ts';
+import { floorRevisions, floors, projectMembers, projects, userPermissions, users } from '../apps/api/src/schema.ts';
 
 import { readPlanLines } from '../apps/api/src/plan-pdf.ts';
 import { MM_PER_PDF_POINT } from '../src/domain/calibration.ts';
 
-async function pdfText(bytes: Buffer) {
+async function pdfText(bytes: Buffer, number = 1) {
   const loading = getDocument({ data: new Uint8Array(bytes), disableFontFace: true });
   try {
-    const page = await (await loading.promise).getPage(1);
+    const page = await (await loading.promise).getPage(number);
     return (await page.getTextContent()).items.flatMap((item) => 'str' in item ? [item.str] : []).join(' ').replace(/\s+/g, ' ');
   } finally {
     await loading.destroy();
@@ -20,7 +21,7 @@ async function pdfText(bytes: Buffer) {
 }
 
 test('uploads, calibrates, drafts, saves and preserves the drawing after recalibration', async ({ page }) => {
-  test.setTimeout(75000);
+  test.setTimeout(90000);
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('Run browser tests against the migrated test database');
   const { db, pool } = openDatabase(url);
@@ -482,6 +483,69 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   } finally {
     await reviewerContext.close();
   }
+
+  const extraFloor = randomUUID();
+  const foreignFloor = randomUUID();
+  const originalFloor = revisionUrl.split('/floors/')[1]!.split('/')[0]!;
+  const exportDb = openDatabase(url);
+  let originalFloorName: string;
+  try {
+    const foreignProject = randomUUID();
+    await exportDb.db.insert(projects).values({ id: foreignProject, code: foreignProject, name: 'Separate export project' });
+    const [floor] = await exportDb.db.select({ name: floors.name }).from(floors).where(eq(floors.id, originalFloor));
+    originalFloorName = floor!.name;
+    await exportDb.db.insert(floors).values([
+      { id: extraFloor, projectId: id, name: 'QA export second floor' },
+      { id: foreignFloor, projectId: foreignProject, name: 'Foreign floor' },
+    ]);
+    await exportDb.db.insert(floorRevisions).values({
+      floorId: extraFloor, number: 1, savedBy: actor, mappingVersion: 1,
+      underlay: routed.underlay, sourceChecksum: routed.sourceChecksum,
+      transform: { ...routed.transform, scale: routed.transform.scale / 2 },
+      objects: [{ id: randomUUID(), kind: 'duct', discipline: 'Mechanical', label: 'Technical room duct',
+        points: [{ x: 2000, y: -4000 }, { x: 2300, y: -4000 }] }],
+    });
+  } finally { await exportDb.pool.end(); }
+  await page.goto(`/projects/${id}`);
+  const exportSet = page.getByRole('region', { name: 'Export drawing set' });
+  await exportSet.getByRole('button', { name: 'Select latest for all floors' }).click();
+  await exportSet.getByRole('button', { name: `Choose revision for ${originalFloorName}`, exact: true }).click();
+  await exportSet.getByRole('combobox', { name: `Saved revision for ${originalFloorName}`, exact: true }).selectOption('1');
+  const exportPath = `/api/projects/${id}/drawing-set`;
+  const selection = new URLSearchParams([['sheet', originalFloor + ':1'], ['sheet', extraFloor + ':1']]);
+  const full = await page.request.get(`${exportPath}/pdf?${selection}`);
+  expect(full.ok()).toBeTruthy();
+  expect(full.headers()['content-disposition']).toContain('NOT-APPROVED');
+  const fullBytes = await full.body();
+  const set = await PDFDocument.load(fullBytes);
+  expect(set.getPageCount()).toBe(2);
+  expect(set.getPage(0).getSize()).toEqual((await PDFDocument.load(await pdfDownload.body())).getPage(0).getSize());
+  expect(set.catalog.getOrCreateViewerPreferences().getPrintScaling()).toBe(PrintScaling.None);
+  const firstExportText = await pdfText(fullBytes, 1);
+  const secondExportText = await pdfText(fullBytes, 2);
+  expect(firstExportText).not.toContain('NOT APPROVED');
+  expect(firstExportText).toContain('Scale 1:100');
+  expect(secondExportText).toContain('NOT APPROVED');
+  expect(secondExportText).toContain('Scale 1:50');
+  expect(secondExportText).toContain('Technical room duct');
+
+  await exportSet.getByRole('combobox', { name: 'Export discipline' }).selectOption('Plumbing');
+  const response = page.waitForResponse((out) => out.url().includes('/drawing-set/csv?'));
+  await exportSet.getByRole('button', { name: 'Download set takeoff CSV' }).click();
+  const filteredCsv = await response;
+  expect(filteredCsv.ok()).toBeTruthy();
+  const setCsv = await filteredCsv.text();
+  expect(setCsv).toContain('Floor,Sheet,Revision,Discipline');
+  expect(setCsv).toContain('1000.10');
+  expect(setCsv).not.toContain('Mechanical');
+  expect(setCsv).not.toContain('Technical room duct');
+  selection.set('discipline', 'Plumbing');
+  const filtered = await page.request.get(`${exportPath}/pdf?${selection}`);
+  expect(filtered.ok()).toBeTruthy();
+  expect(await pdfText(await filtered.body(), 2)).not.toContain('Technical room duct');
+  expect(await pdfText(await filtered.body(), 2)).toContain('Plumbing drawing objects');
+  const foreignSelection = new URLSearchParams({ sheet: foreignFloor + ':1' });
+  expect((await page.request.get(`${exportPath}/pdf?${foreignSelection}`)).status()).toBe(404);
 
   if (page.viewportSize()!.width <= 760) await page.getByRole('button', { name: 'Open workspace menu' }).click();
   await page.getByRole('link', { name: 'AI Usage', exact: true }).click();

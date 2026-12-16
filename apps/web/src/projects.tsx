@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useLoad, useWrite } from './api.ts';
 import type { Account } from './api.ts';
+import { DrawingSetExport } from './drawing-set-export.tsx';
 
 export const dateFormat = new Intl.DateTimeFormat('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
 type Project = { id: string; code: string; name: string; address: string | null };
@@ -166,5 +167,6 @@ export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
           </tr>)}</tbody>
         </table>}
     </section>
+    <DrawingSetExport projectId={id} floors={floors} />
   </>;
 }

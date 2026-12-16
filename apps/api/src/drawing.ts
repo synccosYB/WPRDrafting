@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { and, desc, eq, lte, sql } from 'drizzle-orm';
+import { PDFDocument, PrintScaling } from 'pdf-lib';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { worldPoint } from '../../../src/domain/calibration.ts';
 import { disciplines, drawingKinds, isLine, maxCoordinateMm, maxDrawingEdits, maxDrawingPoints, sameCalibration } from '../../../src/domain/drawing.ts';
 import type { DraftSession } from '../../../src/domain/drawing.ts';
-import { materialTakeoff, takeoffCsv } from '../../../src/domain/revision-output.ts';
+import { drawingSetTakeoff, materialTakeoff, maximumExportSheets, takeoffCsv } from '../../../src/domain/revision-output.ts';
 import type { RevisionOutput } from '../../../src/domain/revision-output.ts';
 import { RevisionConflict } from '../../../src/domain/revisions.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
@@ -25,6 +26,12 @@ const route = '/api/projects/:projectId/floors/:floorId';
 const params = z.object({ projectId: uuid, floorId: uuid });
 const revisionNumber = z.object({ number: z.coerce.number().int().positive().max(2147483647) });
 const revisionPage = z.object({ page: z.coerce.number().int().positive().max(1_000_000).default(1) });
+const exportParams = z.object({ projectId: uuid, format: z.enum(['pdf', 'csv']) });
+const exportQuery = z.object({
+  sheet: z.preprocess((input) => typeof input === 'string' ? [input] : input,
+    z.array(z.string().regex(/^[a-f0-9-]{36}:\d{1,10}$/i)).min(1).max(maximumExportSheets)),
+  discipline: z.enum(disciplines).optional(),
+});
 const revisionPageSize = 50;
 const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', dateStyle: 'short' });
 
@@ -115,13 +122,17 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
     };
   });
 
-  async function authorizedRevision(request: FastifyRequest) {
-    const { actor, floorId, project, projectId } = await access(request);
-    const { number } = readInput(revisionNumber, request.params);
+  async function revisionFor(floorId: string, number: number) {
     const [revision] = await db.select().from(floorRevisions)
       .where(and(eq(floorRevisions.floorId, floorId), eq(floorRevisions.number, number)));
     if (!revision) throw new RequestError(404, 'Revision was not found.');
-    return { revision, floorId, project, projectId, actor };
+    return revision;
+  }
+
+  async function authorizedRevision(request: FastifyRequest) {
+    const accessResult = await access(request);
+    const { number } = readInput(revisionNumber, request.params);
+    return { ...accessResult, revision: await revisionFor(accessResult.floorId, number) };
   }
 
   app.get(route + '/revisions/:number', async (request) => (await authorizedRevision(request)).revision);
@@ -180,26 +191,108 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
       .type('text/csv; charset=utf-8').send(takeoffCsv(materialTakeoff(revision)));
   });
 
-  app.get(route + '/revisions/:number/pdf', { config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }, async (request, reply) => {
-    const saved = await authorizedRevision(request);
+  type SourceCopy = { key: string; checksum: string; bytes: Buffer };
+
+  async function exportSheet(saved: Awaited<ReturnType<typeof authorizedRevision>>, previous?: SourceCopy) {
     if (saved.revision.transform?.status !== 'confirmed') throw new RequestError(409, 'Confirm the scale before exporting.');
     const { output, underlay } = await outputFor(saved);
-    const original = underlay && planStorage && await planStorage.read(underlay.storageKey);
-    if (!original || !underlay || createHash('sha256').update(original).digest('hex') !== saved.revision.sourceChecksum) {
+    const checksum = saved.revision.sourceChecksum;
+    if (!underlay || !planStorage || !checksum) throw new RequestError(503, 'The original plan for this revision is unavailable.');
+    if (previous?.key === underlay.storageKey && previous.checksum === checksum) {
+      return { output, page: underlay.sheet.page, source: previous };
+    }
+    const bytes = await planStorage.read(underlay.storageKey);
+    if (!bytes || createHash('sha256').update(bytes).digest('hex') !== checksum) {
       throw new RequestError(503, 'The original plan for this revision is unavailable.');
     }
-    let bytes: Buffer;
-    try { bytes = await drawingPdf(output, original, underlay.sheet.page); }
+    return { output, page: underlay.sheet.page, source: { key: underlay.storageKey, checksum, bytes } };
+  }
+
+  async function renderSheet(output: RevisionOutput, source: SourceCopy, page: number, discipline?: string) {
+    try { return await drawingPdf(output, source.bytes, page, discipline); }
     catch (error) {
       if (error instanceof RangeError) throw new RequestError(422, error.message);
       throw error;
     }
+  }
+
+  app.get(route + '/revisions/:number/pdf', { config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const saved = await authorizedRevision(request);
+    const { output, page, source } = await exportSheet(saved);
+    const bytes = await renderSheet(output, source, page);
     const { preview } = readInput(z.object({ preview: z.literal('1').optional() }), request.query);
     const filename = [filenamePart(saved.project.code, 'WPR'), filenamePart(output.floorName, 'Floor'), filenamePart(output.sheetNumber, 'Sheet'),
       'R' + saved.revision.number, ...(output.review.status === 'approved' ? [] : ['NOT-APPROVED']),
       dayFormat.format(saved.revision.createdAt)].join('_') + '.pdf';
     return reply.header('Content-Disposition', `${preview ? 'inline' : 'attachment'}; filename="${filename}"`)
       .header('X-Content-Type-Options', 'nosniff').type('application/pdf').send(bytes);
+  });
+
+  app.get('/api/projects/:projectId/drawing-set/:format', {
+    config: { rateLimit: { max: 6, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
+    const { projectId, format } = readInput(exportParams, request.params);
+    const { sheet, discipline } = readInput(exportQuery, request.query);
+    const actor = await requireUser(db, request);
+    const [project] = await db.select({ name: projects.name, code: projects.code }).from(projects)
+      .where(and(eq(projects.id, projectId), projectVisibility(db, actor)));
+    if (!project) throw new RequestError(404, 'Project was not found.');
+    const entries = sheet.map((value) => {
+      const [floorId, number] = value.split(':');
+      return { floorId: readInput(uuid, floorId), ...readInput(revisionNumber, { number }) };
+    });
+    if (new Set(entries.map(({ floorId }) => floorId)).size !== entries.length) {
+      throw new RequestError(400, 'Select one saved revision per floor.');
+    }
+    const projectFloors = await db.select({ id: floors.id, name: floors.name }).from(floors).where(eq(floors.projectId, projectId));
+    const names = new Map(projectFloors.map(({ id, name }) => [id, name]));
+    const selected = await Promise.all(entries.map(async ({ floorId, number }) => {
+      const floorName = names.get(floorId);
+      if (!floorName) throw new RequestError(404, 'A selected floor was not found in this project.');
+      return { actor, project: { ...project, floorName }, projectId, floorId, revision: await revisionFor(floorId, number) };
+    }));
+    const pdf = format === 'pdf' ? await PDFDocument.create() : null;
+    pdf?.catalog.getOrCreateViewerPreferences().setPrintScaling(PrintScaling.None);
+    pdf?.setTitle(`${project.name} · ${discipline ?? 'All disciplines'} · Drawing set`);
+    const takeoff: Parameters<typeof drawingSetTakeoff>[0][number][] = [];
+    let source: SourceCopy | undefined;
+    let notApproved = false;
+    let renderedBytes = 0;
+    for (const entry of selected) {
+      try {
+        const rendered = await exportSheet(entry, source);
+        source = rendered.source;
+        const { output, page } = rendered;
+        notApproved ||= output.review.status !== 'approved';
+        const revision = discipline
+          ? { ...output.revision, objects: output.revision.objects.filter((object) => object.discipline === discipline) }
+          : output.revision;
+        if (pdf) {
+          const bytes = await renderSheet({ ...output, revision }, source, page, discipline);
+          renderedBytes += bytes.length;
+          if (renderedBytes > 48 * 1024 * 1024) throw new RequestError(422, 'The PDF set is too large. Export fewer sheets at once.');
+          const [pageCopy] = await pdf.copyPages(await PDFDocument.load(bytes), [0]);
+          pdf.addPage(pageCopy!);
+        } else {
+          takeoff.push({ floorName: output.floorName, sheetNumber: output.sheetNumber, revision: revision.number,
+            rows: discipline ? materialTakeoff(revision) : output.takeoff });
+        }
+      } catch (error) {
+        if (error instanceof RequestError) {
+          throw new RequestError(error.statusCode, `${entry.project.floorName} · Revision ${entry.revision.number}: ${error.message}`);
+        }
+        throw error;
+      }
+    }
+    const filename = [filenamePart(project.code, 'WPR'), filenamePart(discipline ?? 'All-disciplines', 'Drawing'),
+      'drawing-set', ...(notApproved ? ['NOT-APPROVED'] : [])].join('_');
+    reply.header('X-Content-Type-Options', 'nosniff');
+    if (pdf) {
+      return reply.header('Content-Disposition', `attachment; filename="${filename}.pdf"`)
+        .type('application/pdf').send(Buffer.from(await pdf.save()));
+    }
+    return reply.header('Content-Disposition', `attachment; filename="${filename}_takeoff.csv"`)
+      .type('text/csv; charset=utf-8').send(drawingSetTakeoff(takeoff));
   });
 
   app.post(route + '/revisions', { bodyLimit: 8 * 1024 * 1024 }, async (request, reply) => {

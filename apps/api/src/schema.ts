@@ -35,6 +35,20 @@ export const projects = pgTable('projects', {
   createdAt: createdAt(),
 });
 
+export const projectHeatingSettings = pgTable('project_heating_settings', {
+  projectId: uuid('project_id').notNull().references(() => projects.id),
+  version: integer().notNull(),
+  mode: text().notNull().$type<'central' | 'individual'>(),
+  actorId: uuid('actor_id').notNull().references(() => users.id),
+  requestId: uuid('request_id').notNull(),
+  createdAt: createdAt(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.version] }),
+  unique().on(table.actorId, table.requestId),
+  check('project_heating_version_positive', sql`${table.version} > 0`),
+  check('project_heating_mode_valid', sql`${table.mode} in ('central', 'individual')`),
+]);
+
 export const floors = pgTable('floors', {
   id: uuid().primaryKey().defaultRandom(),
   projectId: uuid('project_id').notNull().references(() => projects.id),

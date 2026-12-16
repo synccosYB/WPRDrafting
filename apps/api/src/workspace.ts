@@ -7,7 +7,7 @@ import { createPasswordLink, email, name, publicUserFields, readInput, requestSc
 import type { Database } from './db.ts';
 import type { AccountOptions } from './accounts.ts';
 import { digest } from './password.ts';
-import { floors, permissionChanges, projectChangeReceipts, projectMembers, projects, sessions, userPermissions, users } from './schema.ts';
+import { floors, permissionChanges, projectChangeReceipts, projectHeatingSettings, projectMembers, projects, sessions, userPermissions, users } from './schema.ts';
 
 const projectInput = requestSchema.extend({
   code: z.string().trim().min(1).max(40),
@@ -75,6 +75,37 @@ export function registerWorkspace(app: FastifyInstance, { db, secret, sendLink }
       }).from(floors).where(eq(floors.projectId, id)).orderBy(asc(floors.name)),
     ]);
     return { project, members, floors: projectFloors.sort(compareFloorNames) };
+  });
+
+  app.get('/api/projects/:id/heating-system', async request => {
+    const actor = await requireUser(db, request);
+    const {id} = readInput(idParam, request.params);
+    const [project] = await db.select({id:projects.id}).from(projects).where(and(eq(projects.id,id), projectVisibility(db,actor)));
+    if (!project) throw new RequestError(404,'Project was not found.');
+    const [current] = await db.select({mode:projectHeatingSettings.mode,version:projectHeatingSettings.version})
+      .from(projectHeatingSettings).where(eq(projectHeatingSettings.projectId,id)).orderBy(desc(projectHeatingSettings.version)).limit(1);
+    return current ?? {mode:null,version:0};
+  });
+  app.post('/api/projects/:id/heating-system', async request => {
+    const actor = await requireUser(db,request);
+    const {id} = readInput(idParam,request.params);
+    const input = writeInput(requestSchema.extend({mode:z.enum(['central','individual']),version:z.number().int().nonnegative()}),request);
+    return db.transaction(async tx => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'project-heating:'+actor.id+':'+input.requestId},0))`);
+      const [project] = await tx.select({id:projects.id}).from(projects).where(and(eq(projects.id,id),projectVisibility(db,actor))).for('update');
+      if (!project) throw new RequestError(404,'Project was not found.');
+      const [prior] = await tx.select().from(projectHeatingSettings).where(and(eq(projectHeatingSettings.actorId,actor.id),eq(projectHeatingSettings.requestId,input.requestId)));
+      if (prior) {
+        if(prior.projectId!==id || prior.mode!==input.mode || prior.version!==input.version+1) throw new RequestError(409,'That request ID was already used.');
+        return {mode:prior.mode,version:prior.version};
+      }
+      const [current] = await tx.select().from(projectHeatingSettings).where(eq(projectHeatingSettings.projectId,id)).orderBy(desc(projectHeatingSettings.version)).limit(1);
+      if ((current?.version??0)!==input.version) throw new RequestError(409,'The heating system was changed. Reload before saving.');
+      if(current?.mode===input.mode) return {mode:current.mode,version:current.version};
+      const version=input.version+1;
+      await tx.insert(projectHeatingSettings).values({projectId:id,version,mode:input.mode,actorId:actor.id,requestId:input.requestId});
+      return {mode:input.mode,version};
+    });
   });
 
   app.post('/api/projects', async (request, reply) => {

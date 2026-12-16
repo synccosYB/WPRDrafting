@@ -5,7 +5,7 @@ import type { Detection, DraftingPin, FixtureReview } from '../../../src/domain/
 import type { Calibration } from "../../../src/domain/calibration.ts";
 import type { CalibrationCheck, FloorCalibrationInput, FloorDecisions, FloorSuggestions } from "../../../src/domain/floor-setup.ts";
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, doublePrecision, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import type { Revision } from '../../../src/domain/revisions.ts';
 import type { ReadFromPlan, SheetPurpose } from "../../../src/domain/plan-sheets.ts";
 import type { AiBatch } from './ai-batches.ts';
@@ -39,11 +39,12 @@ export const floors = pgTable('floors', {
   projectId: uuid('project_id').notNull().references(() => projects.id),
   name: text().notNull(),
   mappingVersion: integer('mapping_version').notNull().default(0),
-  sourcePageId: uuid('source_page_id').unique(),
+  sourcePageId: uuid('source_page_id'),
   sourceVersion: integer('source_version'),
   sourceChecksum: text('source_checksum'),
   createdAt: createdAt(),
 }, (table) => [
+  index('floors_source_page_idx').on(table.sourcePageId),
   check('floor_mapping_version_valid', sql`${table.mappingVersion} >= 0`),
   check('floor_source_complete', sql`
     (${table.sourcePageId} is null and ${table.sourceVersion} is null and ${table.sourceChecksum} is null)

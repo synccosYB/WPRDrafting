@@ -9,7 +9,7 @@ import { LoadState } from './projects.tsx';
 
 type Setup = {
   floor: { id: string; name: string; sourcePageId: string | null; mappingVersion: number };
-  sheets: { id: string; label: string; assignedTo: { id: string; name: string } | null }[];
+  sheets: { id: string; label: string; purpose: string; linkedFloors: { id: string; name: string }[] }[];
   source: (CalibrationSource & { imageUrl: string }) | null;
   details: { decisions: FloorDecisions | null; suggestions: FloorSuggestions; evidenceAvailable: boolean };
   calibration: SavedCalibration | null;
@@ -54,15 +54,17 @@ function SheetStep({ setup, path, next, onSaved }: {
   const write = useWrite();
   const current = setup.floor.sourcePageId;
   const picked = setup.sheets.find(({ id }) => id === selection);
-  const assigned = picked?.assignedTo?.id !== setup.floor.id ? picked?.assignedTo : null;
+  const linked = picked?.linkedFloors.filter(({ id }) => id !== setup.floor.id) ?? [];
+  const assigned = linked.length === 1 ? linked[0] : undefined;
+  const canShare = linked.length > 0 && picked?.purpose === 'floor_plan';
   const notice = 'Saved drawing geometry and revision history stay in place. Floor details and calibration will need to be reviewed again.';
-  function save(sheetId: string | null) {
-    const confirmation = assigned && sheetId ? `Move this sheet from ${assigned.name} to this floor? ${notice} This also removes the sheet from ${assigned.name}.`
+  function save(sheetId: string | null, share = false) {
+    const confirmation = share ? `Use this same source sheet on this floor as well? ${notice} The other floors are unchanged.` : assigned && sheetId ? `Move this sheet from ${assigned.name} to this floor? ${notice} This also removes the sheet from ${assigned.name}.`
       : current ? `${sheetId ? 'Change' : 'Unlink'} the plan sheet? ${notice}` : '';
     if (confirmation && !window.confirm(confirmation)) return;
     void write.run(path + '/page', {
       sourcePageId: sheetId, mappingVersion: setup.floor.mappingVersion,
-      ...(assigned && sheetId ? { moveFromFloorId: assigned.id } : {}),
+      ...(share && sheetId ? { shareSource: true } : assigned && sheetId ? { moveFromFloorId: assigned.id } : {}),
     }, () => onSaved(Boolean(sheetId)));
   }
   return <section className="panel setup-panel form-stack">
@@ -70,7 +72,7 @@ function SheetStep({ setup, path, next, onSaved }: {
     <label>Reviewed sheet<select value={selection} disabled={write.busy} onChange={(event) => setSelection(event.target.value)}>
       <option value="">Select a reviewed sheet</option>
       {setup.sheets.map((sheet) => <option value={sheet.id} key={sheet.id}>{sheet.label}
-        {sheet.assignedTo && sheet.assignedTo.id !== setup.floor.id ? ` (linked to ${sheet.assignedTo.name})` : ''}</option>)}
+        {sheet.linkedFloors.some(({ id }) => id !== setup.floor.id) ? ` (linked to ${sheet.linkedFloors.filter(({ id }) => id !== setup.floor.id).map(({ name }) => name).join(', ')})` : ''}</option>)}
     </select></label>
     {!setup.sheets.length && <p>Review a PDF sheet in <a href={path.split('/floors/')[0] + '/plans'}>Plan Sets</a> to link it here.</p>}
     {write.error && <p className="error" role="alert">{write.error}</p>}
@@ -78,8 +80,11 @@ function SheetStep({ setup, path, next, onSaved }: {
       {current && <button type="button" className="secondary" disabled={write.busy} onClick={() => save(null)}>Unlink sheet</button>}
       {current && selection === current
         ? <button type="button" onClick={next}>Continue to floor details</button>
-        : <button type="button" disabled={!selection || write.busy} onClick={() => save(selection)}>
-          {assigned ? 'Move it to this floor' : current ? 'Change sheet' : 'Link sheet'}</button>}
+        : <>
+          {canShare && <button type="button" disabled={write.busy} onClick={() => save(selection, true)}>Share sheet with this floor</button>}
+          {linked.length <= 1 && <button type="button" disabled={!selection || write.busy} onClick={() => save(selection)}>
+            {assigned ? 'Move it to this floor' : current ? 'Change sheet' : 'Link sheet'}</button>}
+        </>}
     </div>
   </section>;
 }

@@ -15,6 +15,7 @@ type SheetReviewFields = Pick<SheetOrderInput, 'purpose' | 'sheetNumber' | 'titl
 type Sheet = {
   id: string; page: number; sheetNumber: string | null; title: string | null; purpose: SheetPurpose;
   excludedFromDrafting: boolean; floorRange: string | null; readFromPlan: ReadFromPlan; reviewVersion: number; reviewedAt: string | null; floorId: string | null;
+  linkedFloors: { id: string; name: string }[];
 };
 type CadDimension = { id: string; label: string; lengthMm: number };
 type CadSheet = { layout: string; scale: number; dimensions: CadDimension[] };
@@ -212,7 +213,7 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
         </div> : <p>No sheets were found.</p>}
       </nav>
       {active && <SheetReview key={active.id} path={path} sheet={active} scopeBusy={writeScope.busy} includeForDrafting={included(active)}
-        floorPath={floorPath} cad={index.data.cadSheets?.[active.page - 1]} plotVersionId={index.data.plotVersionId}
+        floorPath={floorPath} projectPath={projectPath} cad={index.data.cadSheets?.[active.page - 1]} plotVersionId={index.data.plotVersionId}
         onSaved={(floorCreated, updated) => {
           onOrganizationChanged(planSetOrder(sheets.map((sheet) => sheet.id === active.id ? { ...sheet, ...updated } : sheet)));
           if (floorCreated) setPending((current) => ({ ...current, [active.page]: true }));
@@ -223,9 +224,9 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
   </>;
 }
 
-function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, cad, plotVersionId, onSaved }: {
+function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, projectPath, cad, plotVersionId, onSaved }: {
   path: string; sheet: Sheet; scopeBusy: boolean; includeForDrafting: boolean;
-  floorPath?: string; cad?: CadSheet; plotVersionId?: string | null; onSaved: (floorCreated: boolean, updated: SheetReviewFields) => void;
+  floorPath?: string; projectPath: string; cad?: CadSheet; plotVersionId?: string | null; onSaved: (floorCreated: boolean, updated: SheetReviewFields) => void;
 }) {
   const [purpose, setPurpose] = useState<SheetPurpose>(sheet.purpose);
   const [createFloor, setCreateFloor] = useState(false);
@@ -234,7 +235,7 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, ca
   const [previewError, setPreviewError] = useState(false);
   const [retry, setRetry] = useState(0);
   const write = useWrite();
-  const mayCreateFloor = includeForDrafting && !sheet.excludedFromDrafting && !sheet.floorId;
+  const mayCreateFloor = includeForDrafting && !sheet.excludedFromDrafting;
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -244,7 +245,8 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, ca
       title: String(form.get('title') ?? '').trim() || null, floorRange: String(form.get('floorRange') ?? '').trim() || null };
     void write.run<{ floorId: string | null }>(`${path}/sheets/${sheet.page}`, {
       reviewVersion: sheet.reviewVersion, ...updated, createFloor: shouldCreate, floorName: form.get('floorName') ?? undefined,
-    }, (result) => onSaved(shouldCreate && Boolean(result.floorId), updated));
+      ...(shouldCreate && sheet.floorId ? { createAdditionalFloor: true } : {}),
+    }, (result) => { setCreateFloor(false); onSaved(shouldCreate && Boolean(result.floorId), updated); });
   }
 
   function source(field: keyof ReadFromPlan) {
@@ -292,7 +294,7 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, ca
     <section className="panel">
       <div className="page-title">
         <h2>Review sheet</h2>
-        {floorPath && <a className="primary-link" href={floorPath + '/draft'}>Open drawing</a>}
+        {floorPath && sheet.linkedFloors.length === 1 && <a className="primary-link" href={floorPath + '/draft'}>Open drawing</a>}
       </div>
       <form className="form-stack" onSubmit={save}>
         <div className="sheet-fields">
@@ -305,10 +307,19 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, ca
           }}>{sheetPurposes.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>{source('purpose')}</div>
           <div><label>Floor or level range<input name="floorRange" defaultValue={sheet.floorRange ?? ''} maxLength={80} /></label>{source('floorRange')}</div>
         </div>
-        {floorPath ? <p>To exclude this page from drafting, unlink it in <a href={floorPath + '/setup'}>Floor setup</a>.</p> : !mayCreateFloor ? null : <>
+        {floorPath && sheet.linkedFloors.length === 1 && <p>To exclude this page from drafting, unlink it in <a href={floorPath + '/setup'}>Floor setup</a>.</p>}
+        {sheet.linkedFloors.length > 1 && <div className="form-stack">
+          <strong>Linked drafting floors ({sheet.linkedFloors.length})</strong>
+          {sheet.linkedFloors.map((floor) => <div className="actions" key={floor.id}>
+            <a href={projectPath + '/floors/' + floor.id + '/draft'}>Open {floor.name}</a>
+            <a href={projectPath + '/floors/' + floor.id + '/setup'}>Setup {floor.name}</a>
+          </div>)}
+          <p>Each floor has its own calibration and drawing revisions. Unlink every floor before excluding this sheet.</p>
+        </div>}
+        {mayCreateFloor && <>
           <label className="inline"><input type="checkbox" checked={createFloor} disabled={purpose !== 'floor_plan'}
-            onChange={(event) => setCreateFloor(event.target.checked)} />Create a drafting floor from this sheet</label>
-          {createFloor && <label>Floor name<input name="floorName" required maxLength={120} defaultValue={sheet.floorRange ?? ''} /></label>}
+            onChange={(event) => setCreateFloor(event.target.checked)} />{sheet.floorId ? 'Create another drafting floor from this sheet' : 'Create a drafting floor from this sheet'}</label>
+          {createFloor && <label>Floor name<input name="floorName" required maxLength={120} defaultValue={sheet.floorId ? '' : sheet.floorRange ?? ''} /></label>}
         </>}
         {write.error && <p className="error" role="alert">{write.error}</p>}
         <button disabled={write.busy || scopeBusy}>{write.busy ? 'Saving…' : 'Save sheet'}</button>

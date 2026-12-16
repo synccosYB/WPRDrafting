@@ -258,4 +258,29 @@ test('resumes a partial 50-page PDF upload, deduplicates and reviews with projec
   assert.deepEqual((await post(secondFloor + '/page', move)).json(), moved.json());
   assert.equal((await get(floorUrl + '/setup')).json().floor.sourcePageId, null);
   assert.equal((await get(floorUrl + '/setup')).json().floor.mappingVersion, 5);
+
+  // Sharing a typical source never creates another sheet or moves an existing floor.
+  const currentSheet = (await get(sheetUrl)).json().sheets[0];
+  const additional = { ...review, requestId: randomUUID(), reviewVersion: currentSheet.reviewVersion,
+    floorRange: '3RD-6TH FLR', floorName: 'Third floor', createAdditionalFloor: true };
+  const created = await post(sheetUrl + '/1', additional);
+  assert.equal(created.statusCode, 200, created.body);
+  assert.deepEqual((await post(sheetUrl + '/1', additional)).json(), created.json());
+  const thirdFloor = collection + '/' + created.json().floorId;
+  const sharedIndex = (await get(sheetUrl)).json().sheets;
+  assert.equal(sharedIndex.length, 50);
+  assert.equal(sharedIndex[0].id, sheets[0].id);
+  assert.equal(sharedIndex[0].linkedFloors.length, 2);
+  assert.equal((await get(secondFloor + '/setup')).json().floor.sourcePageId, sheets[0].id);
+  assert.equal((await get(thirdFloor + '/setup')).json().floor.sourcePageId, sheets[0].id);
+  const duplicate = await post(sheetUrl + '/1', { ...additional, requestId: randomUUID(),
+    reviewVersion: sharedIndex[0].reviewVersion, floorName: ' third FLOOR ' });
+  assert.equal(duplicate.statusCode, 409);
+  const share = await post(floorUrl + '/page', { sourcePageId: sheets[0].id, mappingVersion: 5, shareSource: true });
+  assert.equal(share.statusCode, 200, share.body);
+  assert.equal((await get(sheetUrl)).json().sheets[0].linkedFloors.length, 3);
+  assert.equal((await post(thirdFloor + '/page', { sourcePageId: null, mappingVersion: 1 })).statusCode, 200);
+  assert.equal((await get(sheetUrl)).json().sheets[0].linkedFloors.length, 2);
+  assert.equal((await get(secondFloor + '/setup')).json().floor.sourcePageId, sheets[0].id);
+  assert.deepEqual((await db.select().from(floorRevisions).where(eq(floorRevisions.floorId, floor.id)).orderBy(floorRevisions.number)).map(({ objects }) => objects), [[pipe], [pipe], [pipe]]);
 });

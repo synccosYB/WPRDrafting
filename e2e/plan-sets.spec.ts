@@ -618,6 +618,15 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByText(/Aligned to building grid/)).toBeVisible();
   await page.getByRole('link', { name: 'Open drawing',exact:true }).click();
   await expect(page.getByRole('heading', { name: 'QA typical fourth floor', exact: true })).toBeVisible();
+  await expect(page.getByText('Heating system: Not selected',{exact:true})).toBeVisible();
+  await page.getByRole('combobox',{name:'Heating system',exact:true}).selectOption('central');
+  await page.getByRole('button',{name:'Save heating system',exact:true}).click();
+  await expect(page.getByText('Heating system: Central',{exact:true})).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Heating system: Central',{exact:true})).toBeVisible();
+  await page.getByRole('combobox',{name:'Heating system',exact:true}).selectOption('individual');
+  await page.getByRole('button',{name:'Save heating system',exact:true}).click();
+  await expect(page.getByText('Heating system: Individual',{exact:true})).toBeVisible();
   const retainedOriginal = await (await page.request.get(revisionUrl + '5')).json();
   expect(retainedOriginal.objects).toEqual(routed.objects);
 

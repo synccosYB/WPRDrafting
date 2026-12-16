@@ -1,0 +1,33 @@
+import { useState } from 'react';
+import { useLoad, useWrite } from './api.ts';
+
+type Mode = 'central' | 'individual';
+type Setting = { mode: Mode | null; version: number };
+const labels = { central: 'Central', individual: 'Individual' } as const;
+export function HeatingSystemControl({projectId}:{projectId:string}) {
+  const path='/projects/'+projectId+'/heating-system';
+  const state=useLoad<Setting>(path);
+  const [selection,setSelection]=useState<Mode|''>('');
+  const write=useWrite();
+  if(state.error) return <div className="actions"><span>Heating setting unavailable.</span><button className="secondary" onClick={state.reload}>Retry heating setting</button></div>;
+  if(!state.data) return <p className="subtle">Loading heating system…</p>;
+  const {mode,version}=state.data;
+  return <section aria-label="Project heating system" className="actions">
+    <div className="actions">
+      <strong>Heating system: {mode?labels[mode]:'Not selected'}</strong>
+      {!mode&&<span>Choose the project heating system for plumbing riser setup.</span>}
+    </div>
+    <form className="actions" onSubmit={event=>{
+      event.preventDefault();
+      if(selection && selection!==mode) void write.run<Setting>(path,{mode:selection,version},()=>{setSelection('');state.reload();});
+    }}>
+      <label>Heating system<select aria-label="Heating system" value={selection||mode||''} disabled={write.busy}
+        onChange={event=>setSelection(event.target.value==='central'?'central':event.target.value==='individual'?'individual':'')}>
+        <option value="">Select heating system</option><option value="central">Central (cold and hot pair)</option>
+        <option value="individual">Individual (single riser)</option>
+      </select></label>
+      <button type="submit" disabled={!selection||selection===mode||write.busy}>{write.busy?'Saving…':'Save heating system'}</button>
+    </form>
+    {write.error&&<div role="alert" className="error">{write.error} <button className="secondary" onClick={()=>{write.clearError();setSelection('');state.reload();}}>Reload heating setting</button></div>}
+  </section>;
+}

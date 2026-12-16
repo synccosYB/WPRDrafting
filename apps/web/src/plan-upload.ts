@@ -4,7 +4,7 @@ import { api, ApiError } from './api.ts';
 type UploadState = { received: number; total: number; planSetId: string | null };
 
 function uploadPart(path: string, file: File, requestId: string, offset: number, progress: (received: number) => void): Promise<UploadState> {
-  const chunk = file.slice(offset, offset + planChunkBytes, 'application/pdf');
+  const chunk = file.slice(offset, offset + planChunkBytes, /\.dwg$/i.test(file.name) ? 'application/octet-stream' : 'application/pdf');
   const body = new FormData();
   body.append('requestId', requestId);
   body.append('name', file.name);
@@ -47,8 +47,8 @@ export async function uploadPlanFile(
   update: (status: string, percent: number) => void,
 ) {
   const { file } = job;
-  if (!/\.pdf$/i.test(file.name) || file.size === 0 || file.size > maxPlanBytes) {
-    throw new ApiError(422, 'Choose a PDF no larger than 100 MB.');
+  if (!/\.(?:pdf|dwg)$/i.test(file.name) || file.size === 0 || file.size > maxPlanBytes) {
+    throw new ApiError(422, 'Choose a PDF or DWG no larger than 100 MB.');
   }
   if (!job.resumeKey) {
     update('Checking file…', 0);
@@ -72,7 +72,7 @@ export async function uploadPlanFile(
     if (next.received <= state.received) throw new Error('The upload did not advance. Try again to resume.');
     state = next;
   }
-  update('Indexing sheets…', 100);
+  update(/\.dwg$/i.test(file.name) ? 'Plotting DWG sheets…' : 'Indexing sheets…', 100);
   const result = state.planSetId ? { id: state.planSetId } : await api<{ id: string }>(`${uploadPath}/finish`, {
     method: 'POST', headers: { 'X-WPR-Request': '1', 'Content-Type': 'application/json' },
     body: JSON.stringify({ requestId }),

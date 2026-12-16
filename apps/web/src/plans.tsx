@@ -12,7 +12,9 @@ type Sheet = {
   id: string; page: number; sheetNumber: string | null; title: string | null; purpose: SheetPurpose;
   excludedFromDrafting: boolean; floorRange: string | null; readFromPlan: ReadFromPlan; reviewVersion: number; reviewedAt: string | null; floorId: string | null;
 };
-type PlanIndex = Plan & { sheets: Sheet[] };
+type CadDimension = { id: string; label: string; lengthMm: number };
+type CadSheet = { layout: string; scale: number; dimensions: CadDimension[] };
+type PlanIndex = Plan & { sheets: Sheet[]; cadSheets?: CadSheet[] | null };
 type QueuedFile = PlanUploadJob & { key: string; percent: number; result?: 'done' | 'retry' | 'invalid'; message: string };
 const purposes = Object.fromEntries(sheetPurposes);
 const imageWidths = [800, 1400, 2000] as const;
@@ -70,7 +72,9 @@ function UploadPlanSet({ path, project, onUploaded }: {
       onDrop={(event) => { event.preventDefault(); setDragging(false); select(Array.from(event.dataTransfer.files)); }}>
       <label>Choose PDFs<input type="file" accept="application/pdf,.pdf" multiple disabled={working} aria-describedby="plan-upload-destination"
         onChange={(event) => { select(Array.from(event.target.files ?? [])); event.target.value = ''; }} /></label>
-      <p>Drop PDFs here or choose files. Up to 100 MB and 200 pages per PDF.</p>
+      <label>Choose DWGs<input type="file" accept=".dwg" multiple disabled={working} aria-describedby="plan-upload-destination"
+        onChange={(event) => { select(Array.from(event.target.files ?? [])); event.target.value = ''; }} /></label>
+      <p>Drop PDFs or plotted DWGs here. Up to 100 MB per file. Bind any DWG external references before uploading.</p>
     </div>
     {!!jobs.length && <ul className="upload-list" aria-label="Plan uploads">
       {jobs.map((job) => <li key={job.key}>
@@ -185,7 +189,7 @@ function SheetIndex({ path, projectPath, selected, select }: {
         </ol> : <p>No sheets were found.</p>}
       </nav>
       {active && <SheetReview key={active.id} path={path} sheet={active} scopeBusy={writeScope.busy} includeForDrafting={included(active)}
-        floorPath={floorPath}
+        floorPath={floorPath} cad={index.data.cadSheets?.[active.page - 1]}
         onSaved={(floorCreated) => {
           if (floorCreated) setPending((current) => ({ ...current, [active.page]: true }));
           setNotice(floorCreated ? 'Sheet review saved and linked to a drafting floor.' : 'Sheet review saved.');
@@ -195,9 +199,9 @@ function SheetIndex({ path, projectPath, selected, select }: {
   </>;
 }
 
-function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, onSaved }: {
+function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, cad, onSaved }: {
   path: string; sheet: Sheet; scopeBusy: boolean; includeForDrafting: boolean;
-  floorPath?: string; onSaved: (floorCreated: boolean) => void;
+  floorPath?: string; cad?: CadSheet; onSaved: (floorCreated: boolean) => void;
 }) {
   const [purpose, setPurpose] = useState<SheetPurpose>(sheet.purpose);
   const [createFloor, setCreateFloor] = useState(false);
@@ -235,6 +239,18 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, on
           <button className="secondary" aria-label="Zoom in" disabled={zoom === 2} onClick={() => setZoom(zoom + 1)}>+</button>
         </div>
       </div>
+      {cad && <div className="cad-plan-details">
+        <p>DWG layout {cad.layout} · Main viewport 1:{cad.scale}</p>
+        {cad.dimensions.length > 0 && <details>
+          <summary>Native CAD dimensions ({cad.dimensions.length})</summary>
+          <table aria-label="Native CAD dimensions">
+            <thead><tr><th>Drawing label</th><th>CAD measurement (mm)</th></tr></thead>
+            <tbody>{cad.dimensions.map(({ id, label, lengthMm }) => <tr key={id}>
+              <td>{label || 'Unlabeled'} <small>({id})</small></td><td>{lengthMm.toFixed(2)}</td>
+            </tr>)}</tbody>
+          </table>
+        </details>}
+      </div>}
       {previewError && <p role="alert">The page preview could not load. <button className="secondary" onClick={() => { setPreviewError(false); setRetry(retry + 1); }}>Retry preview</button></p>}
       <div className="sheet-preview">
         <div className="sheet-image" style={{ width: `${100 + zoom * 50}%` }}>

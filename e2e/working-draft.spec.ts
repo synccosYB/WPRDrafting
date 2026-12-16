@@ -41,8 +41,10 @@ test('autosaves and reopens a QA drawing with the numbered revision unchanged', 
 
   await app(page, email);
   const picker = page.getByRole('combobox', { name: 'Drawing tool', exact: true });
+  const note = page.getByRole('button', { name: 'Note', exact: true });
+  await expect(picker.or(note)).toBeVisible();
   if (await picker.isVisible()) await picker.selectOption({ label: 'Note' });
-  else await page.getByRole('button', { name: 'Note', exact: true }).click();
+  else await note.click();
   await page.getByText('Enter coordinates').click();
   await page.getByLabel('Place X (mm)').fill('125');
   await page.getByLabel('Place Y (mm)').fill('250');

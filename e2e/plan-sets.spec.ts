@@ -4,8 +4,8 @@ import { eq } from 'drizzle-orm';
 import { PDFDocument, PrintScaling } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { openDatabase } from '../apps/api/src/db.ts';
-import { hashPassword } from '../apps/api/src/password.ts';
-import { floorRevisions, floors, projectMembers, projects, userPermissions, users } from '../apps/api/src/schema.ts';
+import { digest, hashPassword } from '../apps/api/src/password.ts';
+import { floorRevisions, floors, projectMembers, projects, sessions, userPermissions, users } from '../apps/api/src/schema.ts';
 
 import { readPlanLines } from '../apps/api/src/plan-pdf.ts';
 import { MM_PER_PDF_POINT } from '../src/domain/calibration.ts';
@@ -31,12 +31,14 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   const password = 'Fixture plan reviewer passphrase';
   const archiveAdmin=randomUUID();
   const archiveAdminEmail='archive-admin-'+archiveAdmin+'@example.invalid';
+  const archiveSession=randomUUID()+randomUUID();
   const reviewer = randomUUID();
   const reviewerEmail = `plan-reviewer-${reviewer}@example.invalid`;
   try {
     await db.insert(users).values({ id: actor, email, name: 'Plan Drafter', role: 'drafter', passwordHash: await hashPassword(password) });
     await db.insert(projects).values({ id, code: id, name: 'Plan review fixture' });
     await db.insert(users).values({id:archiveAdmin,email:archiveAdminEmail,name:'Archive QA Administrator',role:'admin',passwordHash:await hashPassword(password)});
+    await db.insert(sessions).values({userId:archiveAdmin,tokenHash:digest(archiveSession),expiresAt:new Date(Date.now()+15*60*1000)});
     await db.insert(users).values({ id: reviewer, email: reviewerEmail, name: 'Independent Reviewer', role: 'drafter', passwordHash: await hashPassword(password) });
     await db.insert(projectMembers).values([{ projectId: id, userId: actor }, { projectId: id, userId: reviewer }]);
     await db.insert(userPermissions).values({ userId: reviewer, canReviewDrawings: true });
@@ -729,7 +731,9 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   expect((await page.request.post('/api/project-files/open',{headers:{'x-wpr-request':'1'},data:{requestId:restoreId,file:archive,code:'M6-'+restoreId.slice(0,8)}})).status()).toBe(403);
   const archiveContext=await page.context().browser()!.newContext({baseURL:new URL(page.url()).origin});
   const adminRequest=archiveContext.request;
-  expect((await adminRequest.post('/api/auth/sign-in',{headers:{'x-wpr-request':'1'},data:{requestId:randomUUID(),email:archiveAdminEmail,password}})).status()).toBe(200);
+  // Seed only this isolated QA session to avoid exhausting the shared IP login throttle in parallel desktop/phone tests.
+  await archiveContext.addCookies([{name:'wpr_session',value:archiveSession,url:new URL(page.url()).origin,httpOnly:true,sameSite:'Lax'}]);
+  expect((await adminRequest.get('/api/auth/session')).status()).toBe(200);
   const restore=await adminRequest.post('/api/project-files/open',{headers:{'x-wpr-request':'1'},data:{requestId:restoreId,file:archive,code:'M6-'+restoreId.slice(0,8)}});
   expect(restore.status(),await restore.text()).toBe(201);
   const restored=await (await adminRequest.get('/api/projects/'+restoreId)).json();

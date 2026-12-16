@@ -49,9 +49,10 @@ export function compareFloorNames(a: { name: string }, b: { name: string }): num
 }
 
 export function planSetOrder(sheets: readonly SheetOrderInput[]): SheetOrder {
-  if (!sheets.length) return { group: 'unknown', level: unknownLevel };
   const ordered = sheets.map(sheetOrder);
-  const group = ordered[0].group;
+  const first = ordered[0];
+  if (!first) return { group: 'unknown', level: unknownLevel };
+  const group = first.group;
   if (ordered.some((entry) => entry.group !== group)) return { group: 'mixed', level: unknownLevel };
   return { group, level: Math.min(...ordered.map((entry) => entry.level)) };
 }

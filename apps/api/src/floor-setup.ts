@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { compareFloorNames } from '../../../src/domain/sheet-order.ts';
 import { floorFields, verifyFloorCalibration } from '../../../src/domain/floor-setup.ts';
 import type { FloorDecisions, FloorSuggestions } from '../../../src/domain/floor-setup.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
@@ -148,7 +149,7 @@ export function registerFloorSetup(app: FastifyInstance, db: Database, storage?:
     const params = readInput(floorParams, request.params);
     const { projectId, floorId } = params;
     const actor = await authorize(request, projectId);
-    const input = writeInput(versioned.extend({ sourcePageId: uuid.nullable(), moveFromFloorId: uuid.optional() }), request);
+    const input = writeInput(versioned.extend({ sourcePageId: uuid.nullable(), moveFromFloorId: uuid.optional(), shareSource: z.boolean().optional() }), request);
     return write(actor.id, params, 'page', input, async (tx) => {
       // The Plan Sets review route also locks the sheet before creating its floor.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'floor-mapping:' + projectId}, 0))`);
@@ -163,13 +164,19 @@ export function registerFloorSetup(app: FastifyInstance, db: Database, storage?:
       if (next.sourcePageId === floor.sourcePageId && next.sourceVersion === floor.sourceVersion &&
           next.sourceChecksum === floor.sourceChecksum) return { floorId, mappingVersion: floor.mappingVersion };
       if (source) {
-        const [assigned] = await tx.select({ id: floors.id }).from(floors).where(eq(floors.sourcePageId, source.sheet.id));
-        if (assigned && assigned.id !== floorId) {
-          if (assigned.id !== input.moveFromFloorId) throw new RequestError(409, 'Confirm the move from the floor currently using this sheet.');
+        const assigned = (await tx.select({ id: floors.id }).from(floors)
+          .where(and(eq(floors.projectId, projectId), eq(floors.sourcePageId, source.sheet.id)))).filter(({ id }) => id !== floorId);
+        if (input.shareSource) {
+          if (input.moveFromFloorId || source.sheet.purpose !== 'floor_plan') throw new RequestError(409, 'Only floor-plan sheets can be shared without moving them.');
+        } else if (assigned.length) {
+          const existing = assigned[0];
+          if (assigned.length !== 1 || !existing || existing.id !== input.moveFromFloorId) {
+            throw new RequestError(409, 'Confirm a move from the only linked floor or explicitly share the floor plan.');
+          }
           await tx.update(floors).set({
             sourcePageId: null, sourceVersion: null, sourceChecksum: null,
             mappingVersion: sql`${floors.mappingVersion} + 1`,
-          }).where(forFloor(projectId, assigned.id));
+          }).where(forFloor(projectId, existing.id));
         } else if (input.moveFromFloorId) {
           throw new RequestError(409, 'The sheet assignment changed. Reload floor setup before moving it.');
         }
@@ -204,12 +211,13 @@ export function registerFloorSetup(app: FastifyInstance, db: Database, storage?:
         .where(and(eq(floorCalibrations.floorId, floorId), eq(floorCalibrations.mappingVersion, floor.mappingVersion)))
         .orderBy(desc(floorCalibrations.id)).limit(1),
     ]);
-    const assignments = new Map(occupied.map((item) => [item.sheetId, item]));
     return {
       floor,
       sheets: sheets.map(({ sheet, file }) => ({
         id: sheet.id, label: [file.name, `Page ${sheet.page}`, sheet.sheetNumber, sheet.title].filter(Boolean).join(' · '),
-        assignedTo: assignments.get(sheet.id) ?? null,
+        purpose: sheet.purpose,
+        assignedTo: occupied.filter((floor) => floor.sheetId === sheet.id).sort(compareFloorNames)[0] ?? null,
+        linkedFloors: occupied.filter((floor) => floor.sheetId === sheet.id).sort(compareFloorNames).map(({ id, name }) => ({ id, name })),
       })),
       source: source ? calibrationSource(floor, source) : null,
       details: await getDetails(floor, source), calibration: savedCalibration ?? null,

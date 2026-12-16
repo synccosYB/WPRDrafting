@@ -8,7 +8,7 @@ import type { AiRuntime } from './ai-jobs.ts';
 import type { Database } from './db.ts';
 import { linkedSheet } from './floor-setup.ts';
 import { latestPlot } from './plan-plots.ts';
-import { aiDecisions, drawingPackages, floorCalibrations, floorRevisions, floors, requestReceipts } from './schema.ts';
+import { aiDecisions, drawingPackages, floorCalibrations, floorRevisions, floors, projectRiserDrafts, projects, requestReceipts } from './schema.ts';
 
 type SaveRequest = Readonly<{
   requestId: string;
@@ -16,6 +16,7 @@ type SaveRequest = Readonly<{
   mappingVersion: number;
   packageVersion?: string | null;
   plotVersionId?: string | null;
+  riserDraftId?: string;
   setupCalibrationId?: number | null;
   edits: readonly Edit[];
   aiReview?: { jobId: string; review: FixtureReview };
@@ -28,7 +29,7 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
   return db.transaction(async (tx) => {
     const payload = JSON.stringify({
       action: 'saveRevision', floorId: floorKey, baseRevision: request.baseRevision,
-      mappingVersion: request.mappingVersion, plotVersionId: request.plotVersionId, packageVersion: request.packageVersion, setupCalibrationId: request.setupCalibrationId, edits: request.edits, aiReview: request.aiReview,
+      mappingVersion: request.mappingVersion, riserDraftId:request.riserDraftId, plotVersionId: request.plotVersionId, packageVersion: request.packageVersion, setupCalibrationId: request.setupCalibrationId, edits: request.edits, aiReview: request.aiReview,
     });
     const [fingerprint] = (await tx.execute<{ hash: string }>(sql`
       select encode(sha256(convert_to((${payload}::jsonb)::text, 'UTF8')), 'hex') as hash
@@ -47,6 +48,12 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
       return receipt.result;
     }
 
+    if(request.riserDraftId){
+      const [target]=await tx.select({projectId:floors.projectId}).from(floors).where(eq(floors.id,floorKey));
+      if(!target)throw new RangeError('Floor was not found');
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'floor-mapping:'+target.projectId},0))`);
+      await tx.select({id:projects.id}).from(projects).where(eq(projects.id,target.projectId)).for('update');
+    }
     const [floor] = await tx.select().from(floors).where(eq(floors.id, floorKey)).for('update');
     if (!floor) throw new RangeError('Floor was not found');
     const [previous] = await tx.select().from(floorRevisions)
@@ -67,6 +74,13 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
     const plotVersionId = plot?.id ?? null;
     if ((request.plotVersionId ?? null) !== plotVersionId) throw new RevisionConflict('The CAD plot changed. Reload the drawing before saving.');
     const edits = [...request.edits];
+    if(request.riserDraftId){
+      const [riserEvent]=await tx.select().from(projectRiserDrafts).where(eq(projectRiserDrafts.projectId,floor.projectId)).orderBy(desc(projectRiserDrafts.version)).limit(1);
+      if(!riserEvent||riserEvent.id!==request.riserDraftId)throw new RevisionConflict('The riser draft changed. Reload before saving a drawing revision.');
+      if(!riserEvent.draft.layouts.some(row=>row.floorId===floor.id)&&!previous?.riserDraftId)throw new RangeError('No riser draft for this floor.');
+      if(verified?.transform.status!=='confirmed')throw new RangeError('Confirm calibration before saving riser geometry.');
+      if(previous?.riserDraftId!==riserEvent.id&&!edits.length)edits.push({type:'underlay',value:previous?.underlay??{visible:true,opacity:0.35}});
+    }
     if (!edits.length && previous && previous.mappingVersion === floor.mappingVersion && plotVersionId && previous.plotVersionId !== plotVersionId) {
       // A plot-only draft revision pins the new visual underlay without altering linework or calibration.
       edits.push({ type: 'underlay', value: previous.underlay });
@@ -91,7 +105,7 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
         throw new RevisionConflict('This drawing package changed in another window. Reopen the drawing before saving a revision.');
       }
     }
-    const [saved] = await tx.insert(floorRevisions).values({ ...revision, plotVersionId, floorId: floorKey, savedBy: actor })
+    const [saved] = await tx.insert(floorRevisions).values({ ...revision, plotVersionId, riserDraftId:request.riserDraftId??previous?.riserDraftId??null, floorId: floorKey, savedBy: actor })
       .returning({ revisionId: floorRevisions.id, number: floorRevisions.number });
     if (!saved) throw new Error('Revision insert did not return a result');
     if (request.aiReview) await tx.insert(aiDecisions).values({

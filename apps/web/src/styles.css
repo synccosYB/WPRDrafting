@@ -539,3 +539,11 @@ a.primary-link:hover { background: var(--navy-selected); }
   .mobile-more { position:absolute;bottom:100%;right:0;background:var(--surface);padding:8px;border:1px solid var(--line);display:grid;gap:4px;min-width:140px; }
   .riser-workspace { position:relative; max-height:55dvh; }
 }
+
+@media (max-width:760px) {
+  .drawing-page:has(.mobile-riser-nav) { padding-bottom:84px; }
+  .mobile-riser-nav { position:fixed;left:0;right:0;bottom:0; }
+  .riser-workspace { position:fixed;left:0;right:0;bottom:0;z-index:15;max-height:57dvh;margin:0;border-radius:14px 14px 0 0;box-shadow:var(--floating-shadow); }
+  .drawing-page:has(.riser-point-picking) .riser-workspace { display:none; }
+  .drawing-save { border-radius:999px; }
+}

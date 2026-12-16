@@ -127,7 +127,8 @@ function Editor({ path, projectId, floorId, initial, reload }: {
     });
   }
 
-  const count = history.edits.length + Number(session.pendingCalibration) + Number(Boolean(session.pendingPlot));
+  const riserPending=Boolean(gridFloor?.aligned&&riserState?.id&&riserState.id!==base?.riserDraftId&&(riserState.draft.layouts.some(row=>row.floorId===floorId)||base?.riserDraftId));
+  const count = history.edits.length + Number(session.pendingCalibration) + Number(Boolean(session.pendingPlot)) + Number(riserPending);
   const draft = useMemo(() => history.edits.length ? buildRevision(base, session.mapping, {
     baseRevision: base?.number ?? 0, mappingVersion: session.mapping.version, edits: history.edits,
   }) : base, [base, history.edits, session.mapping]);
@@ -292,7 +293,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
   }
 
   function save() {
-    if (!count || write.busy || autosave.busy || stale || anchor) return;
+    if (!count || write.busy || autosave.busy || riserWorkspace.busy || stale || anchor || riserPick) return;
     const review = aiActive && aiStage ? {
       jobId: aiStage.jobId, review: {
         ...aiStage.review,
@@ -307,6 +308,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
     void write.run<{ revision: Revision }>(path + '/revisions', {
       baseRevision: base?.number ?? 0, mappingVersion: session.mapping.version,
       setupCalibrationId: session.calibrationId, plotVersionId: session.plotVersionId, packageVersion, edits: history.edits, aiReview: review,
+      riserDraftId:riserPending?riserState?.id??undefined:undefined,
     }, ({ revision }) => {
       setSession({ ...session, revision, pendingCalibration: false, pendingPlot: false, calibration: revision.transform });
       setHistory(emptyHistory);
@@ -356,7 +358,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
       </nav>
       {discipline === 'Plumbing' && <HeatingSystemControl projectId={projectId} compact />}
     </header>
-    {riserPick && <div className="drawing-feedback actions" role="status">{riserPick.message}<button className="secondary" onClick={()=>setRiserPick(undefined)}>Cancel placement</button></div>}
+    {riserPick && <div className="drawing-feedback actions riser-point-picking" role="status">{riserPick.message}<button className="secondary" onClick={()=>setRiserPick(undefined)}>Cancel placement</button></div>}
     <div className="drawing-toolbar">
       <div className="drawing-tools" role="group" aria-label="Drawing tools">
         <div className="drawing-tool-buttons">
@@ -373,7 +375,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
         <button type="button" className="secondary" disabled={!history.edits.length || write.busy} onClick={undo}>Undo</button>
         <button type="button" className="secondary" disabled={!history.redo.length || write.busy} onClick={redo}>Redo</button>
       </div>
-      <button type="button" className="drawing-save" disabled={!count || write.busy || autosave.busy || stale || Boolean(anchor)}
+      <button type="button" className="drawing-save" disabled={!count || write.busy || autosave.busy || riserWorkspace.busy || stale || Boolean(anchor) || Boolean(riserPick)}
         onClick={save}>{write.busy ? 'Saving…' : `Save revision${count ? ` (${count})` : ''}`}</button>
     </div>
     {stale && <div className="error drawing-feedback" role="alert">
@@ -401,6 +403,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
           {Boolean(fingerprint) && <span role="status">{autosave.busy ? 'Autosaving drawing…' :
             !unsynced ? persisted === reopenedFingerprint ? 'Autosaved drawing reopened' : 'Draft autosaved' : 'Draft edits pending autosave'}</span>}
           {session.pendingPlot && <span>Updated DWG plot pending save</span>}
+          {riserPending&&<span>Riser draft pending revision</span>}
           <span>{count} pending {count === 1 ? 'change' : 'changes'}</span>
         </div>
         {!pickingRiser && tool !== 'select' && tool !== 'pan' && <div className="drawing-placement">
@@ -452,7 +455,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
     {floorIndex>=0&&<nav className="mobile-riser-nav" aria-label="Mobile floor and drafting controls">
       <div className="actions">{floorIndex>0?<a aria-label="Previous floor" href={'/projects/'+projectId+'/floors/'+floorList[floorIndex-1]!.id+'/draft'}>←</a>:<span>←</span>}<strong>{gridFloor?.name} · {floorIndex+1} of {floorList.length}</strong>{floorIndex<floorList.length-1?<a aria-label="Next floor" href={'/projects/'+projectId+'/floors/'+floorList[floorIndex+1]!.id+'/draft'}>→</a>:<span>→</span>}</div>
       <div className="actions"><button className="secondary" onClick={()=>{setRiserOpen(true);riserWorkspace.reload();}}>Riser</button><button className="secondary" onClick={()=>{setRiserOpen(true);riserWorkspace.reload();}}>Fixtures</button><button className="secondary" onClick={()=>chooseTool('pipe')}>Line</button><button aria-label="Mobile undo" className="secondary" disabled={!history.edits.length} onClick={undo}>Undo</button><button aria-label="Mobile redo" className="secondary" disabled={!history.redo.length} onClick={redo}>Redo</button>
-      <details><summary>More</summary><div className="mobile-more"><a href={'/projects/'+projectId+'/plans'}>Add PDF / plan</a><button className="secondary" onClick={()=>setFitRequest(n=>n+1)}>Fit plan to screen</button><button className="secondary" onClick={()=>{if(window.confirm('Clear this floor’s riser working draft only? Saved drawing revisions remain unchanged.'))riserWorkspace.apply({type:'reset',floorId});}}>Start over</button></div></details></div>
+      <details><summary>More</summary><div className="mobile-more"><a href={'/projects/'+projectId+'/plans'}>Add PDF / plan</a><button className="secondary" disabled={floorLocked} onClick={()=>setFitRequest(n=>n+1)}>Fit plan to screen</button><button className="secondary" onClick={()=>{if(window.confirm('Clear this floor’s riser working draft only? Saved drawing revisions remain unchanged.'))riserWorkspace.apply({type:'reset',floorId});}}>Start over</button></div></details></div>
     </nav>}
   </section>;
 }

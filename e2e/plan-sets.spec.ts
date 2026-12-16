@@ -639,6 +639,11 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('img',{name:'Drawing canvas',exact:true}).click({position:{x:120,y:120}});
   await expect(riserPanel.getByText('C1',{exact:true})).toBeVisible();
   await expect(riserPanel.getByText(/Riser draft saved/)).toBeVisible();
+  await riserPanel.getByRole('button',{name:'Close risers'}).click();
+  const savedRiser=page.waitForResponse(r=>r.url().endsWith('/revisions')&&r.request().method()==='POST');
+  await page.getByRole('button',{name:/^Save revision/}).click();
+  const pinnedResponse=await savedRiser;expect(pinnedResponse.status(),await pinnedResponse.text()).toBe(201);
+  const pinned=await pinnedResponse.json();expect(pinned.revision.riserDraftId).toBeTruthy();
   const riserPath='/api/projects/'+id+'/risers';
   let riserState=await (await page.request.get(riserPath)).json();
   const alignedFloor=targetSetup!.split('/floors/')[1]!.split('/')[0]!;
@@ -648,6 +653,9 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
     expect(response.status(),await response.text()).toBe(200);riserState=await response.json();
   };
   await op({type:'follow',floorId:alignedFloor,targets:[referenceFloor],carryFixtures:true});
+  const pinnedOutput=await page.request.get('/api'+targetSetup!.replace(/\/setup$/,'/revisions/'+pinned.number+'/output'));
+  expect(pinnedOutput.status()).toBe(200);
+  expect((await pinnedOutput.json()).riserSnapshot.version).toBe(riserState.version-1);
   expect(riserState.draft.layouts.find((row:{floorId:string})=>row.floorId===referenceFloor).risers).toEqual([]);
   await page.reload();
   await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click();

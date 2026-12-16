@@ -8,6 +8,7 @@ import { disciplines, drawingKinds, isLine, maxCoordinateMm, maxDrawingEdits, ma
 import type { DraftSession } from '../../../src/domain/drawing.ts';
 import { drawingSetTakeoff, materialTakeoff, maximumExportSheets, takeoffCsv } from '../../../src/domain/revision-output.ts';
 import type { RevisionOutput } from '../../../src/domain/revision-output.ts';
+import { effectiveLayout } from '../../../src/domain/risers.ts';
 import { buildRevision, RevisionConflict } from '../../../src/domain/revisions.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
 import type { Database } from './db.ts';
@@ -20,7 +21,7 @@ import { drawingPdf } from './drawing-pdf.ts';
 import { planPlot } from './plan-plots.ts';
 import type { PlanStorage } from './plan-storage.ts';
 import { saveRevision } from './revision-store.ts';
-import { drawingPackages, floorCalibrations, floorDetailConfirmations, floorRevisions, floors, planFiles, planSets, planSheets, projects, users } from './schema.ts';
+import { drawingPackages, floorCalibrations, floorDetailConfirmations, floorRevisions, floors, planFiles, planSets, planSheets, projectRiserDrafts, projects, users } from './schema.ts';
 import { projectVisibility } from './workspace.ts';
 
 const route = '/api/projects/:projectId/floors/:floorId';
@@ -63,6 +64,7 @@ const saveInput = requestSchema.extend({
   baseRevision: version, mappingVersion: version, setupCalibrationId: version.nullable().optional(),
   packageVersion: uuid.nullable().optional(),
   plotVersionId: uuid.nullable().optional(),
+  riserDraftId: uuid.optional(),
   aiReview: aiSaveInput.optional(), edits,
 });
 const packageInput = requestSchema.extend({
@@ -228,8 +230,10 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
     ]);
     const plot = source ? await planPlot(db, source.file, revision.plotVersionId ?? null) : null;
     const underlay = source && plot ? { ...source, storageKey: plot.storageKey, checksum: plot.sha256, plotId: plot.id } : null;
+    const [riserEvent] = revision.riserDraftId ? await db.select().from(projectRiserDrafts).where(and(eq(projectRiserDrafts.id,revision.riserDraftId),eq(projectRiserDrafts.projectId,projectId))) : [];
+    const riserSnapshot=riserEvent?{version:riserEvent.version,layout:effectiveLayout(riserEvent.draft,floorId),draft:riserEvent.draft}:undefined;
     const output: RevisionOutput = {
-      revision, review, savedBy: drafter?.name ?? 'Unknown', createdAt: revision.createdAt.toISOString(),
+      revision, riserSnapshot, review, savedBy: drafter?.name ?? 'Unknown', createdAt: revision.createdAt.toISOString(),
       projectName: project.name, floorName: details?.decisions.floorName?.value || project.floorName,
       sheetNumber: details?.decisions.sheetNumber?.value || underlay?.sheet.sheetNumber || null,
       takeoff: materialTakeoff(revision),

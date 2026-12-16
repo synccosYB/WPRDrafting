@@ -36,23 +36,25 @@ type Query=Database | Parameters<Parameters<Database['transaction']>[0]>[0];
 
 async function gridFloors(db:Query,projectId:string):Promise<GridFloor[]> {
   const [grid]=await db.select().from(projectGrids).where(eq(projectGrids.projectId,projectId));
-  const rows=await db.select({id:floors.id,name:floors.name,source:floors.sourceChecksum,version:floors.mappingVersion,sourceVersion:floors.sourceVersion,sourcePage:floors.sourcePageId,
-    calibrationId:sql<number|null>`(select c.id from floor_calibrations c where c.floor_id = ${floors.id} and c.mapping_version = ${floors.mappingVersion} order by c.id desc limit 1)`,
-  }).from(floors).where(eq(floors.projectId,projectId)).orderBy(asc(floors.name));
-  const root=rows.find(r=>r.id===grid?.referenceFloorId);
-  const validRoot=grid && root?.calibrationId===grid.referenceCalibrationId;
+  const rows=await db.select().from(floors).where(eq(floors.projectId,projectId)).orderBy(asc(floors.name));
+  const calibrated=[];
+  for(const row of rows){
+    const [calibration]=await db.select().from(floorCalibrations).where(and(eq(floorCalibrations.floorId,row.id),eq(floorCalibrations.mappingVersion,row.mappingVersion))).orderBy(desc(floorCalibrations.id)).limit(1);
+    calibrated.push({row,calibration});
+  }
+  const root=calibrated.find(item=>item.row.id===grid?.referenceFloorId);
+  const validRoot=grid && root?.calibration?.id===grid.referenceCalibrationId && root.calibration.transform.status==='confirmed';
   const result:GridFloor[]=[];
-  for(const row of rows) {
-    const [calibration]=row.calibrationId ? await db.select().from(floorCalibrations).where(eq(floorCalibrations.id,row.calibrationId)) : [];
-    const aligned=Boolean(validRoot && grid && calibration?.transform.status==='confirmed' && calibration.transform.sourceVersion===row.sourceVersion && calibration.transform.sourcePageId===row.sourcePage && (calibration.id===grid.referenceCalibrationId || calibration.gridEvidence?.rootCalibrationId===grid.referenceCalibrationId));
-    result.push({id:row.id,name:row.name,aligned,gridKey:aligned?String(grid?.referenceCalibrationId):null,layoutKey:row.source&&row.sourcePage?row.sourcePage+':'+row.sourceVersion+':'+row.source:null});
+  for(const {row,calibration} of calibrated) {
+    const aligned=Boolean(validRoot && grid && calibration?.transform.status==='confirmed' && calibration.transform.sourceVersion===row.sourceVersion && calibration.transform.sourcePageId===row.sourcePageId && (calibration.id===grid.referenceCalibrationId || calibration.gridEvidence?.rootCalibrationId===grid.referenceCalibrationId));
+    result.push({id:row.id,name:row.name,aligned,gridKey:aligned?String(grid?.referenceCalibrationId):null,layoutKey:row.sourceChecksum&&row.sourcePageId?row.sourcePageId+':'+row.sourceVersion+':'+row.sourceChecksum:null});
   }
   return result.sort(compareFloorNames);
 }
 async function readState(db:Query,id:string) {
   const [latest]=await db.select().from(projectRiserDrafts).where(eq(projectRiserDrafts.projectId,id)).orderBy(desc(projectRiserDrafts.version)).limit(1);
   const [heating]=await db.select({mode:projectHeatingSettings.mode,version:projectHeatingSettings.version}).from(projectHeatingSettings).where(eq(projectHeatingSettings.projectId,id)).orderBy(desc(projectHeatingSettings.version)).limit(1);
-  return {draft:latest?.draft??emptyRiserDraft,version:latest?.version??0,heating:heating??{mode:null,version:0},floors:await gridFloors(db,id)};
+  return {id:latest?.id??null,draft:latest?.draft??emptyRiserDraft,version:latest?.version??0,heating:heating??{mode:null,version:0},floors:await gridFloors(db,id)};
 }
 export function registerRisers(app:FastifyInstance,{db}:AccountOptions) {
   app.get('/api/projects/:id/risers',async request=>{
@@ -61,7 +63,7 @@ export function registerRisers(app:FastifyInstance,{db}:AccountOptions) {
     if(!project)throw new RequestError(404,'Project was not found.');
     return readState(db,id);
   });
-  app.post('/api/projects/:id/risers',async request=>{
+  app.post('/api/projects/:id/risers',{bodyLimit:1024*1024},async request=>{
     const actor=await requireUser(db,request);const {id}=readInput(params,request.params);const input=writeInput(writeSchema,request);
     return db.transaction(async tx=>{
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'project-riser:'+actor.id+':'+input.requestId},0))`);
@@ -86,8 +88,8 @@ export function registerRisers(app:FastifyInstance,{db}:AccountOptions) {
       // Verify every follower resolves; geometry is stored only on its active source.
       for(const layout of draft.layouts)effectiveLayout(draft,layout.floorId);
       const version=current.version+1;
-      await tx.insert(projectRiserDrafts).values({projectId:id,version,actorId:actor.id,requestId:input.requestId,payloadHash,draft});
-      return {...current,version,draft};
+      const [event]=await tx.insert(projectRiserDrafts).values({projectId:id,version,actorId:actor.id,requestId:input.requestId,payloadHash,draft}).returning({id:projectRiserDrafts.id});
+      return {...current,id:event!.id,version,draft};
     });
   });
 }

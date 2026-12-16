@@ -56,7 +56,9 @@ test('drawing endpoints authorize project access and serialize saves by differen
   const getRisers=(cookie:string)=>app.inject({url:riserPath,headers:{cookie}});
   const changeRisers=(cookie:string,payload:object)=>app.inject({method:'POST',url:riserPath,headers:{cookie,'x-wpr-request':'1'},payload});
   assert.equal((await getRisers(outsider)).statusCode,404);
-  assert.equal((await getRisers(first)).json().version,0);
+  const initialRisers=await getRisers(first);
+  assert.equal(initialRisers.statusCode,200,initialRisers.body);
+  assert.equal(initialRisers.json().version,0);
   const units={requestId:randomUUID(),version:0,heatingVersion:2,operation:{type:'units',units:[{type:'WC',cold:2,hot:0}]}};
   assert.equal((await changeRisers(outsider,units)).statusCode,404);
   assert.equal((await changeRisers(first,units)).statusCode,200);

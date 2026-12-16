@@ -51,6 +51,7 @@ export const projectHeatingSettings = pgTable('project_heating_settings', {
 ]);
 
 export const projectRiserDrafts = pgTable('project_riser_drafts', {
+  id: uuid().notNull().defaultRandom().unique(),
   projectId: uuid('project_id').notNull().references(() => projects.id),
   version: integer().notNull(),
   actorId: uuid('actor_id').notNull().references(() => users.id),
@@ -83,6 +84,7 @@ export const floorRevisions = pgTable('floor_revisions', {
   floorId: uuid('floor_id').notNull().references(() => floors.id),
   number: integer().notNull(),
   objects: jsonb().notNull().$type<Revision['objects']>(),
+  riserDraftId: uuid('riser_draft_id').references(() => projectRiserDrafts.id),
   underlay: jsonb().notNull().$type<Revision['underlay']>(),
   transform: jsonb().$type<NonNullable<Revision['transform']>>(),
   sourceChecksum: text('source_checksum'),

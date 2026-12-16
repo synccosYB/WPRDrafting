@@ -31,6 +31,7 @@ export type Revision = Readonly<{
   mappingVersion: number;
   sourceChecksum: string | null;
   plotVersionId?: string | null;
+  riserDraftId?: string | null;
   objects: readonly DrawingObject[];
   underlay: Underlay;
   transform: Calibration | null;

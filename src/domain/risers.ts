@@ -47,7 +47,7 @@ export function effectiveLayout(draft: RiserDraft, floorId: string): Layout {
 export function riserLoad(draft: RiserDraft, layout: Layout, riserId: string) {
   const riser = layout.risers.find(row => row.id === riserId);
   const fixtures = new Map<string,Fixture>();
-  for (const circle of layout.circles.filter(c => c.riserId === riserId)) for (const fixture of circle.fixtures) fixtures.set(fixture.sourceObjectId ?? fixture.tag.toLowerCase(),fixture);
+  for (const circle of layout.circles.filter(c => c.riserId === riserId)) for (const fixture of circle.fixtures) fixtures.set(fixture.tag.trim().toLowerCase(),fixture);
   let cold=0, hot=0; const missing=new Set<string>();
   for (const fixture of fixtures.values()) {
     const unit=draft.units.find(row=>row.type.toLowerCase()===fixture.type.toLowerCase());
@@ -128,7 +128,8 @@ export function applyRiserOperation(previous:RiserDraft, operation:RiserOperatio
     }
     case 'circle': {
       const c=operation.circle;if(!layout.risers.some(r=>r.id===c.riserId)||c.radius<=0)fail('Choose a riser and positive circle radius.');
-      const ids=new Set(c.fixtures.map(f=>f.sourceObjectId??f.tag.toLowerCase()));if(ids.size!==c.fixtures.length)fail('A fixture appears more than once.');
+      if(c.fixtures.some(f=>Math.hypot(f.point.x-c.center.x,f.point.y-c.center.y)>c.radius+0.02))fail('Each marked fixture must be inside the circle.');
+      const ids=new Set(c.fixtures.map(f=>f.tag.trim().toLowerCase()));if(ids.size!==c.fixtures.length)fail('A fixture appears more than once.');
       // One fixture per same system, but the cold and hot members of a pair may serve the same fixture.
       const system=layout.risers.find(r=>r.id===c.riserId)?.system;
       if(layout.circles.some(other=>other.id!==c.id&&other.riserId!==c.riserId&&layout.risers.find(r=>r.id===other.riserId)?.system===system&&other.fixtures.some(f=>ids.has(f.sourceObjectId??f.tag.toLowerCase()))))fail('A fixture is already assigned to another riser of this system.');

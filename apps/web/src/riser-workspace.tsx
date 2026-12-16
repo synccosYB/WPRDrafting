@@ -5,7 +5,7 @@ import { effectiveLayout, riserLoad, riserSystems, riserZones, tagShapes } from 
 import type { Fixture, FixtureCircle, FixtureUnit, GridFloor, HeatingMode, RiserDraft, RiserOperation, RiserPatch, RiserSystem, RiserZone, TagShape } from '../../../src/domain/risers.ts';
 import { useLoad, useWrite } from './api.ts';
 
-export type RiserState={draft:RiserDraft;version:number;heating:{mode:HeatingMode|null;version:number};floors:GridFloor[]};
+export type RiserState={id:string|null;draft:RiserDraft;version:number;heating:{mode:HeatingMode|null;version:number};floors:GridFloor[]};
 export type RiserPicker=(message:string,apply:(point:Point)=>void)=>void;
 export function useRiserWorkspace(projectId:string) {
   const path='/projects/'+projectId+'/risers';
@@ -90,7 +90,7 @@ export function RiserWorkspace({state,floorId,objects,apply,pick,busy,locked,set
       const load=riserLoad(draft,layout,r.id);
       const served=floors.filter(f=>effectiveLayout(draft,f.id).risers.some(item=>item.id===r.id)).map(f=>f.name);
       const connected=draft.feeds.find(f=>f.floorId===floorId&&f.riserId===r.id);
-      return <label key={r.id} className="riser-row"><input type="checkbox" checked={chosen.includes(r.id)} onChange={()=>toggle(r.id)}/><span><strong style={{color:r.color}}>{r.name}</strong> · {r.system} · {r.zone}{r.confirmed?' · Confirmed':''}<br/>{served.join(', ')}<br/>{load.count} fixtures · {load.applicable===null?'HWR pending':load.missing.length?'WSFU incomplete':load.applicable+' WSFU'}<br/>{connected&&pipes.some(p=>p.id===connected.pipeId)?'Feed linked':(connected?'Feed needs review':'No '+r.zone.toLowerCase()+' '+r.system.toLowerCase()+' line yet')}</span></label>;
+      return <label key={r.id} className="riser-row"><input type="checkbox" checked={chosen.includes(r.id)} onChange={()=>toggle(r.id)}/><span><strong style={{color:r.color}}>{r.name}</strong> · {r.system} · {r.zone}{r.confirmed?' · Placement confirmed':''}<br/>{served.join(', ')}<br/>{load.count} fixtures · {load.applicable===null?'HWR pending':load.missing.length?'WSFU incomplete':load.applicable+' WSFU'}<br/>{connected&&pipes.some(p=>p.id===connected.pipeId)?'Feed linked':(connected?'Feed needs review':'No '+r.zone.toLowerCase()+' '+r.system.toLowerCase()+' line yet')}</span></label>;
     })}</div>
     {selected.length>0&&<details open><summary>More · {selected.length===1?selected[0]!.name:'Set several risers at once'}</summary>
       <div className="riser-placement-grid">

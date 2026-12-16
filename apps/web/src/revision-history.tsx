@@ -71,7 +71,7 @@ function RevisionDetails({ path, selected, latest, refresh }: { path: string; se
   const exportPath = '/api' + path + '/' + selected;
   return <section className="panel revision-preview">
     <header className="page-title">
-      <h2>Revision {selected} · Read only</h2>
+      <h2>Revision {selected} · Read only</h2>{output.riserSnapshot&&<p>Riser draft version {output.riserSnapshot.version} · {output.riserSnapshot.layout.risers.length} risers</p>}
       <div className="actions">
         {latest && latest !== selected && <button type="button" className="secondary" aria-pressed={comparing}
           onClick={() => setComparing(!comparing)}>Compare with latest</button>}
@@ -167,6 +167,7 @@ function ReadOnlyCanvas({ output, changes = [] }: { output: RevisionOutput; chan
     calibration: revision.transform, calibrationId: null, pendingCalibration: false,
   };
   return <DrawingCanvas key={revision.number} session={session} objects={revision.objects} marks={changes}
+    riserOverlay={output.riserSnapshot?.layout} riserDraft={output.riserSnapshot?.draft}
     underlay={revision.underlay} lines={[]} snap={false} frozen={false} tool="pan" selected=""
     anchor={null} cursor={null} setCursor={ignore} select={ignore} place={ignore} move={ignore} fitMarks />;
 }

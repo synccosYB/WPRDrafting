@@ -279,6 +279,23 @@ test('resumes a partial 50-page PDF upload, deduplicates and reviews with projec
   const share = await post(floorUrl + '/page', { sourcePageId: sheets[0].id, mappingVersion: 5, shareSource: true });
   assert.equal(share.statusCode, 200, share.body);
   assert.equal((await get(sheetUrl)).json().sheets[0].linkedFloors.length, 3);
+  // Establish a building grid from a new independently confirmed reference floor.
+  assert.equal((await post(secondFloor + '/calibration', { mappingVersion: 1, calibration })).statusCode, 200);
+  const gridOptions = (await get(thirdFloor + '/grid-alignment')).json();
+  const reference = gridOptions.references.find((r: {floorId:string}) => r.floorId === recreated.json().floorId);
+  assert.ok(reference);
+  const matches = [{reference:{x:50,y:20},target:{x:50,y:20}}, {reference:{x:150,y:20},target:{x:150,y:20}},
+    {reference:{x:80,y:40},target:{x:80,y:40}}];
+  const payload = {mappingVersion:1,referenceFloorId:reference.floorId,referenceCalibrationId:reference.calibrationId,matches};
+  assert.equal((await post(thirdFloor + '/grid-alignment', {...payload,matches:[...matches.slice(0,2),{...matches[2]!,target:{x:81,y:40}}]})).statusCode,422);
+  assert.equal((await get(thirdFloor + '/setup')).json().calibration,null);
+  assert.equal((await post(thirdFloor + '/grid-alignment',payload)).statusCode,200);
+  const gridSaved=(await get(thirdFloor + '/setup')).json().calibration;
+  assert.equal(gridSaved.verification.passed,true);
+  assert.equal(gridSaved.gridEvidence.errorsMm.length,3);
+  assert.ok(gridSaved.gridEvidence.errorsMm.every((e:number)=>e<=2));
+  assert.equal((await post(thirdFloor + '/grid-alignment',payload)).statusCode,409);
+  assert.equal((await post(secondFloor + '/calibration',{mappingVersion:1,calibration})).statusCode,409);
   assert.equal((await post(thirdFloor + '/page', { sourcePageId: null, mappingVersion: 1 })).statusCode, 200);
   assert.equal((await get(sheetUrl)).json().sheets[0].linkedFloors.length, 2);
   assert.equal((await get(secondFloor + '/setup')).json().floor.sourcePageId, sheets[0].id);

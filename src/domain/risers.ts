@@ -18,6 +18,9 @@ export type RangeLink = {sourceFloorId:string;targetFloorId:string;riserId:strin
 export type RiserDraft = { layouts: Layout[]; feeds: Feed[]; units: FixtureUnit[]; rangeLinks: RangeLink[] };
 export const emptyRiserDraft: RiserDraft = { layouts: [], feeds: [], units: [], rangeLinks: [] };
 export type GridFloor = { id: string; name: string; aligned: boolean; gridKey: string | null; layoutKey: string | null };
+/** Server-controlled history contains only version pointers, never duplicate writable geometry. */
+export type RiserHistory = { context: string; undo: number[]; redo: number[] };
+export type RiserCommand = RiserOperation | { type: 'undo' } | { type: 'redo' };
 export type RiserPatch = Partial<Pick<Riser,'name'|'system'|'zone'|'color'|'shape'|'confirmed'>>;
 export type RiserOperation =
   | { type: 'place'; floorId: string; point: Point; ids: string[]; pair: string | null; system: RiserSystem; zone: RiserZone }

@@ -2,22 +2,23 @@ import { useState } from 'react';
 import type { Point } from '../../../src/domain/calibration.ts';
 import type { DrawingObject } from '../../../src/domain/revisions.ts';
 import { effectiveLayout, riserLoad, riserSystems, riserZones, tagShapes } from '../../../src/domain/risers.ts';
-import type { Fixture, FixtureCircle, FixtureUnit, GridFloor, HeatingMode, RiserDraft, RiserOperation, RiserPatch, RiserSystem, RiserZone, TagShape } from '../../../src/domain/risers.ts';
+import type { Fixture, FixtureCircle, FixtureUnit, GridFloor, HeatingMode, RiserDraft, RiserCommand, RiserOperation, RiserPatch, RiserSystem, RiserZone, TagShape } from '../../../src/domain/risers.ts';
 import { useLoad, useWrite } from './api.ts';
 
-export type RiserState={id:string|null;draft:RiserDraft;version:number;heating:{mode:HeatingMode|null;version:number};floors:GridFloor[]};
+export type RiserState={id:string|null;draft:RiserDraft;version:number;heating:{mode:HeatingMode|null;version:number};floors:GridFloor[];canUndo:boolean;canRedo:boolean};
 export type RiserPicker=(message:string,apply:(point:Point)=>void)=>void;
 export function useRiserWorkspace(projectId:string) {
   const path='/projects/'+projectId+'/risers';
   const load=useLoad<RiserState>(path);
   const write=useWrite();
   const [saved,setSaved]=useState<RiserState>();
+  const [historyEpoch,setHistoryEpoch]=useState(0);
   const current=saved??load.data;
-  function apply(operation:RiserOperation,onSuccess?:(state:RiserState)=>void) {
+  function apply(operation:RiserCommand,onSuccess?:(state:RiserState)=>void) {
     if(!current||write.busy)return;
-    void write.run<RiserState>(path,{version:current.version,heatingVersion:current.heating.version,operation},result=>{setSaved(result);onSuccess?.(result);});
+    void write.run<RiserState>(path,{version:current.version,heatingVersion:current.heating.version,operation},result=>{setSaved(result);if(operation.type==='undo'||operation.type==='redo')setHistoryEpoch(n=>n+1);onSuccess?.(result);});
   }
-  return {state:current,error:load.error?.message||write.error,busy:write.busy,apply,reload:()=>{write.clearError();setSaved(undefined);load.reload();}};
+  return {state:current,historyEpoch,error:load.error?.message||write.error,busy:write.busy,apply,reload:()=>{write.clearError();setSaved(undefined);load.reload();}};
 }
 
 function unitEditorRows(draft:RiserDraft) {
@@ -39,7 +40,7 @@ export function Units({draft,apply,busy}:{draft:RiserDraft;apply:(operation:Rise
 }
 
 export function RiserWorkspace({state,floorId,objects,apply,pick,busy,locked,setLocked,error,reload,close}:{
-  state:RiserState;floorId:string;objects:readonly DrawingObject[];apply:(operation:RiserOperation,onSuccess?:(state:RiserState)=>void)=>void;pick:RiserPicker;
+  state:RiserState;floorId:string;objects:readonly DrawingObject[];apply:(operation:RiserCommand,onSuccess?:(state:RiserState)=>void)=>void;pick:RiserPicker;
   busy:boolean;locked:boolean;setLocked:(value:boolean)=>void;error?:string;reload:()=>void;close:()=>void;
 }) {
   const {draft,floors,heating}=state;
@@ -81,6 +82,8 @@ export function RiserWorkspace({state,floorId,objects,apply,pick,busy,locked,set
   return <section className="panel riser-workspace" aria-label="Plumbing risers">
     <div className="actions"><h2>Plumbing risers</h2><button className="secondary" type="button" onClick={close}>Close risers</button></div>
     <p role="status">{busy?'Saving riser draft…':state.version?'Riser draft saved · version '+state.version:'No saved riser points'}</p>
+    <div className="actions" aria-label="Project riser history"><button className="secondary" disabled={busy||!state.canUndo} onClick={()=>{setCircle(undefined);setChosen([]);setCarryPrompt(undefined);apply({type:'undo'});}}>Undo riser edit</button><button className="secondary" disabled={busy||!state.canRedo} onClick={()=>{setCircle(undefined);setChosen([]);setCarryPrompt(undefined);apply({type:'redo'});}}>Redo riser edit</button></div>
+    <p className="subtle">Riser history applies to your latest project riser changes, including linked floors. Saved drawing revisions are unchanged.</p>
     {error&&<p role="alert" className="error">{error} <button className="secondary" onClick={reload}>Reload risers</button></p>}
     {!floor?.aligned&&<p className="error">Confirm this floor on the common building grid before placing risers.</p>}
     {following&&<p>Follows another floor here: {floors.find(f=>f.id===layout.floorId)?.name}. <button disabled={busy||!floor?.aligned} onClick={()=>apply({type:'activate',floorId})}>Make active on this floor</button></p>}

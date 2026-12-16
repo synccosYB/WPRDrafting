@@ -1,4 +1,4 @@
-import type { RiserDraft } from '../../../src/domain/risers.ts';
+import type { RiserDraft, RiserHistory } from '../../../src/domain/risers.ts';
 import type { GridEvidence } from '../../../src/domain/grid-alignment.ts';
 import type { CadSheet } from './plan-dwg.ts';
 import type { DrawingPackage } from '../../../src/domain/drawing.ts';
@@ -58,6 +58,7 @@ export const projectRiserDrafts = pgTable('project_riser_drafts', {
   requestId: uuid('request_id').notNull(),
   payloadHash: text('payload_hash').notNull(),
   draft: jsonb().notNull().$type<RiserDraft>(),
+  history: jsonb().$type<RiserHistory>(),
   createdAt: createdAt(),
 }, (table) => [primaryKey({columns:[table.projectId,table.version]}), unique().on(table.actorId,table.requestId), check('project_riser_version_positive',sql`${table.version} > 0`)]);
 

@@ -169,6 +169,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
   }
 
   function undo() {
+    if (riserOpen) { if(!riserPick&&!write.busy&&riserState?.canUndo&&!riserWorkspace.busy) riserWorkspace.apply({type:'undo'}); return; }
     if (write.busy) return;
     setAnchor(null);
     setHistory((state) => {
@@ -178,6 +179,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
   }
 
   function redo() {
+    if (riserOpen) { if(!riserPick&&!write.busy&&riserState?.canRedo&&!riserWorkspace.busy) riserWorkspace.apply({type:'redo'}); return; }
     if (write.busy) return;
     setAnchor(null);
     setHistory((state) => {
@@ -187,6 +189,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
   }
 
   function chooseTool(next: Tool) {
+    setRiserOpen(false);
     setTool(next);
     setRiserPick(undefined);
     setPickingRiser(false);
@@ -331,7 +334,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
       setFeedback('');
       return;
     }
-    if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); remove(); }
+    if (!riserOpen && (event.key === 'Delete' || event.key === 'Backspace')) { event.preventDefault(); remove(); }
     if (!(event.ctrlKey || event.metaKey)) return;
     if (event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
     if (event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); }
@@ -372,8 +375,8 @@ function Editor({ path, projectId, floorId, initial, reload }: {
           }}>
           {tools.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
         </select>
-        <button type="button" className="secondary" disabled={!history.edits.length || write.busy} onClick={undo}>Undo</button>
-        <button type="button" className="secondary" disabled={!history.redo.length || write.busy} onClick={redo}>Redo</button>
+        <button type="button" className="secondary" disabled={write.busy || (riserOpen?Boolean(riserPick)||riserWorkspace.busy||!riserState?.canUndo:!history.edits.length)} title={riserOpen?'Undo project riser edit':'Undo drawing edit'} onClick={undo}>Undo</button>
+        <button type="button" className="secondary" disabled={write.busy || (riserOpen?Boolean(riserPick)||riserWorkspace.busy||!riserState?.canRedo:!history.redo.length)} title={riserOpen?'Redo project riser edit':'Redo drawing edit'} onClick={redo}>Redo</button>
       </div>
       <button type="button" className="drawing-save" disabled={!count || write.busy || autosave.busy || riserWorkspace.busy || stale || Boolean(anchor) || Boolean(riserPick)}
         onClick={save}>{write.busy ? 'Saving…' : `Save revision${count ? ` (${count})` : ''}`}</button>
@@ -428,7 +431,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
       </div>
       <div className="drawing-side">
         <button type="button" className="secondary drawing-ai-toggle" aria-expanded={riserOpen} onClick={()=>{setRiserOpen(!riserOpen);setRiserPick(undefined);if(!riserOpen)riserWorkspace.reload();}}>Risers &amp; fixtures</button>
-        {riserOpen && (riserState ? <RiserWorkspace state={riserState} floorId={floorId} objects={base?.objects??emptyObjects} apply={riserWorkspace.apply} busy={riserWorkspace.busy} error={riserWorkspace.error} reload={riserWorkspace.reload} locked={floorLocked} setLocked={setFloorLocked} close={()=>{setRiserOpen(false);setRiserPick(undefined);}} pick={(message,apply)=>{setTool('select');setAnchor(null);setPickingRiser(false);setRiserPick({message,apply});}} /> : <p>{riserWorkspace.error||'Loading risers…'}</p>)}
+        {riserOpen && (riserState ? <RiserWorkspace key={riserWorkspace.historyEpoch} state={riserState} floorId={floorId} objects={base?.objects??emptyObjects} apply={riserWorkspace.apply} busy={riserWorkspace.busy} error={riserWorkspace.error} reload={riserWorkspace.reload} locked={floorLocked} setLocked={setFloorLocked} close={()=>{setRiserOpen(false);setRiserPick(undefined);}} pick={(message,apply)=>{setTool('select');setAnchor(null);setPickingRiser(false);setRiserPick({message,apply});}} /> : <p>{riserWorkspace.error||'Loading risers…'}</p>)}
         <button type="button" className="secondary drawing-ai-toggle" aria-expanded={aiOpen} onClick={() => setAiOpen(!aiOpen)}>AI drafting</button>
         {aiOpen && <AiDrafting path={path} session={session} busy={write.busy} staged={aiActive ? aiStage?.jobId ?? null : null}
           onStage={stageFixtures} setPreview={setAiPreview} />}
@@ -454,7 +457,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
     </div>
     {floorIndex>=0&&<nav className="mobile-riser-nav" aria-label="Mobile floor and drafting controls">
       <div className="actions">{floorIndex>0?<a aria-label="Previous floor" href={'/projects/'+projectId+'/floors/'+floorList[floorIndex-1]!.id+'/draft'}>←</a>:<span>←</span>}<strong>{gridFloor?.name} · {floorIndex+1} of {floorList.length}</strong>{floorIndex<floorList.length-1?<a aria-label="Next floor" href={'/projects/'+projectId+'/floors/'+floorList[floorIndex+1]!.id+'/draft'}>→</a>:<span>→</span>}</div>
-      <div className="actions"><button className="secondary" onClick={()=>{setRiserOpen(true);riserWorkspace.reload();}}>Riser</button><button className="secondary" onClick={()=>{setRiserOpen(true);riserWorkspace.reload();}}>Fixtures</button><button className="secondary" onClick={()=>chooseTool('pipe')}>Line</button><button aria-label="Mobile undo" className="secondary" disabled={!history.edits.length} onClick={undo}>Undo</button><button aria-label="Mobile redo" className="secondary" disabled={!history.redo.length} onClick={redo}>Redo</button>
+      <div className="actions"><button className="secondary" onClick={()=>{setRiserOpen(true);riserWorkspace.reload();}}>Riser</button><button className="secondary" onClick={()=>{setRiserOpen(true);riserWorkspace.reload();}}>Fixtures</button><button className="secondary" onClick={()=>chooseTool('pipe')}>Line</button><button aria-label="Mobile undo" className="secondary" disabled={write.busy||(riserOpen?Boolean(riserPick)||riserWorkspace.busy||!riserState?.canUndo:!history.edits.length)} onClick={undo}>Undo</button><button aria-label="Mobile redo" className="secondary" disabled={write.busy||(riserOpen?Boolean(riserPick)||riserWorkspace.busy||!riserState?.canRedo:!history.redo.length)} onClick={redo}>Redo</button>
       <details><summary>More</summary><div className="mobile-more"><a href={'/projects/'+projectId+'/plans'}>Add PDF / plan</a><button className="secondary" disabled={floorLocked} onClick={()=>setFitRequest(n=>n+1)}>Fit plan to screen</button><button className="secondary" onClick={()=>{if(window.confirm('Clear this floor’s riser working draft only? Saved drawing revisions remain unchanged.'))riserWorkspace.apply({type:'reset',floorId});}}>Start over</button></div></details></div>
     </nav>}
   </section>;

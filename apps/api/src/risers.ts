@@ -2,7 +2,7 @@ import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { applyRiserOperation, emptyRiserDraft, effectiveLayout, riserSystems, riserZones, tagShapes } from '../../../src/domain/risers.ts';
-import type { GridFloor, RiserOperation } from '../../../src/domain/risers.ts';
+import type { GridFloor, RiserCommand, RiserHistory } from '../../../src/domain/risers.ts';
 import { compareFloorNames } from '../../../src/domain/sheet-order.ts';
 import { maxCoordinateMm } from '../../../src/domain/drawing.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
@@ -19,6 +19,7 @@ const fixture=z.object({id:uuid,tag,type:tag,point,sourceObjectId:z.string().min
 const circle=z.object({id:uuid,riserId:uuid,center:point,radius:z.number().positive().max(maxCoordinateMm),fixtures:z.array(fixture).max(300)});
 const ids=z.array(uuid).min(1).max(200);
 const operationSchema=z.discriminatedUnion('type',[
+  z.object({type:z.literal('undo')}),z.object({type:z.literal('redo')}),
   z.object({type:z.literal('place'),floorId:uuid,point,ids:z.array(uuid).min(1).max(2),pair:uuid.nullable(),system,zone}),
   z.object({type:z.literal('edit'),floorId:uuid,ids,patch:z.object({name:tag.optional(),system:system.optional(),zone:zone.optional(),color:z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),shape:z.enum(tagShapes).optional(),confirmed:z.boolean().optional()})}),
   z.object({type:z.literal('delete'),floorId:uuid,ids}),
@@ -36,7 +37,7 @@ const writeSchema=requestSchema.extend({version:z.number().int().nonnegative(),h
 const params=z.object({id:uuid});
 type Query=Database | Parameters<Parameters<Database['transaction']>[0]>[0];
 
-async function gridFloors(db:Query,projectId:string):Promise<GridFloor[]> {
+async function gridFloors(db:Query,projectId:string):Promise<(GridFloor & {calibrationId:number|null;mappingVersion:number})[]> {
   const [grid]=await db.select().from(projectGrids).where(eq(projectGrids.projectId,projectId));
   const rows=await db.select().from(floors).where(eq(floors.projectId,projectId)).orderBy(asc(floors.name));
   const calibrated=[];
@@ -46,24 +47,28 @@ async function gridFloors(db:Query,projectId:string):Promise<GridFloor[]> {
   }
   const root=calibrated.find(item=>item.row.id===grid?.referenceFloorId);
   const validRoot=grid && root?.calibration?.id===grid.referenceCalibrationId && root.calibration.transform.status==='confirmed'&&root.calibration.transform.sourcePageId===root.row.sourcePageId&&root.calibration.transform.sourceVersion===root.row.sourceVersion;
-  const result:GridFloor[]=[];
+  const result:(GridFloor & {calibrationId:number|null;mappingVersion:number})[]=[];
   for(const {row,calibration} of calibrated) {
     const aligned=Boolean(validRoot && grid && calibration?.transform.status==='confirmed' && calibration.transform.sourceVersion===row.sourceVersion && calibration.transform.sourcePageId===row.sourcePageId && (calibration.id===grid.referenceCalibrationId || calibration.gridEvidence?.rootCalibrationId===grid.referenceCalibrationId));
-    result.push({id:row.id,name:row.name,aligned,gridKey:aligned?String(grid?.referenceCalibrationId):null,layoutKey:row.sourceChecksum&&row.sourcePageId?row.sourcePageId+':'+row.sourceVersion+':'+row.sourceChecksum:null});
+    result.push({id:row.id,name:row.name,calibrationId:calibration?.id??null,mappingVersion:row.mappingVersion,aligned,gridKey:aligned?String(grid?.referenceCalibrationId):null,layoutKey:row.sourceChecksum&&row.sourcePageId?row.sourcePageId+':'+row.sourceVersion+':'+row.sourceChecksum:null});
   }
   return result.sort(compareFloorNames);
 }
-async function readState(db:Query,id:string) {
+async function readState(db:Query,id:string,actorId:string) {
   const [latest]=await db.select().from(projectRiserDrafts).where(eq(projectRiserDrafts.projectId,id)).orderBy(desc(projectRiserDrafts.version)).limit(1);
   const [heating]=await db.select({mode:projectHeatingSettings.mode,version:projectHeatingSettings.version}).from(projectHeatingSettings).where(eq(projectHeatingSettings.projectId,id)).orderBy(desc(projectHeatingSettings.version)).limit(1);
-  return {id:latest?.id??null,draft:latest?.draft??emptyRiserDraft,version:latest?.version??0,heating:heating??{mode:null,version:0},floors:await gridFloors(db,id)};
+  const alignedFloors=await gridFloors(db,id);
+  const context=digest(JSON.stringify([heating?.version??0,alignedFloors.map(f=>[f.id,f.gridKey,f.layoutKey,f.mappingVersion,f.calibrationId]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))]));
+  const history:RiserHistory=latest?.actorId===actorId&&latest.history?.context===context?latest.history:{context,undo:[],redo:[]};
+  const state={id:latest?.id??null,draft:latest?.draft??emptyRiserDraft,version:latest?.version??0,heating:heating??{mode:null,version:0},floors:alignedFloors,canUndo:history.undo.length>0,canRedo:history.redo.length>0};
+  return {state,history};
 }
 export function registerRisers(app:FastifyInstance,{db}:AccountOptions) {
   app.get('/api/projects/:id/risers',async request=>{
     const actor=await requireUser(db,request);const {id}=readInput(params,request.params);
     const [project]=await db.select({id:projects.id}).from(projects).where(and(eq(projects.id,id),projectVisibility(db,actor)));
     if(!project)throw new RequestError(404,'Project was not found.');
-    return readState(db,id);
+    return (await readState(db,id,actor.id)).state;
   });
   app.post('/api/projects/:id/risers',{bodyLimit:1024*1024},async request=>{
     const actor=await requireUser(db,request);const {id}=readInput(params,request.params);const input=writeInput(writeSchema,request);
@@ -74,10 +79,10 @@ export function registerRisers(app:FastifyInstance,{db}:AccountOptions) {
       if(!project)throw new RequestError(404,'Project was not found.');
       const payloadHash=digest(JSON.stringify([id,input.version,input.heatingVersion,input.operation]));
       const [prior]=await tx.select().from(projectRiserDrafts).where(and(eq(projectRiserDrafts.actorId,actor.id),eq(projectRiserDrafts.requestId,input.requestId)));
-      const current=await readState(tx,id);
+      const {state:current,history}=await readState(tx,id,actor.id);
       if(prior){if(prior.projectId!==id||prior.payloadHash!==payloadHash)throw new RequestError(409,'Request ID already used.');return current;}
       if(input.version!==current.version||input.heatingVersion!==current.heating.version)throw new RequestError(409,'Riser draft or heating system changed. Reload before editing.');
-      const op:RiserOperation=input.operation;
+      const op:RiserCommand=input.operation;
       if(op.type==='feed'&&op.pipeId || op.type==='circle'&&op.circle.fixtures.some(f=>f.sourceObjectId)) {
         const [floor]=await tx.select().from(floors).where(and(eq(floors.id,op.floorId),eq(floors.projectId,id))).for('update');
         const [revision]=floor?await tx.select().from(floorRevisions).where(and(eq(floorRevisions.floorId,floor.id),eq(floorRevisions.mappingVersion,floor.mappingVersion))).orderBy(desc(floorRevisions.number)).limit(1):[];
@@ -85,13 +90,25 @@ export function registerRisers(app:FastifyInstance,{db}:AccountOptions) {
         if(op.type==='circle'&&op.circle.fixtures.some(f=>f.sourceObjectId&&!revision?.objects.some(o=>o.id===f.sourceObjectId&&o.kind==='fixture'&&o.discipline==='Plumbing'&&o.points[0]?.x===f.point.x&&o.points[0]?.y===f.point.y)))throw new RequestError(422,'A selected fixture is not in the current saved floor revision.');
       }
       let draft;
-      try{draft=applyRiserOperation(current.draft,op,current.floors,current.heating.mode);}catch(error){if(error instanceof RangeError)throw new RequestError(422,error.message);throw error;}
+      let nextHistory:RiserHistory;
+      if(op.type==='undo'||op.type==='redo'){
+        const target=history[op.type].at(-1);
+        if(target===undefined)throw new RequestError(409,'No eligible '+op.type+' in your current project riser history.');
+        const [snapshot]=target===0?[]:await tx.select({draft:projectRiserDrafts.draft}).from(projectRiserDrafts).where(and(eq(projectRiserDrafts.projectId,id),eq(projectRiserDrafts.version,target)));
+        if(target!==0&&!snapshot)throw new RequestError(409,'Riser history is unavailable.');
+        draft=snapshot?.draft??emptyRiserDraft;
+        // A restore is another append-only version. Work by other actors and grid/heating changes invalidate the previous stack.
+        nextHistory=op.type==='undo'?{...history,undo:history.undo.slice(0,-1),redo:[...history.redo,current.version]}:{...history,redo:history.redo.slice(0,-1),undo:[...history.undo,current.version].slice(-100)};
+      }else{
+        try{draft=applyRiserOperation(current.draft,op,current.floors,current.heating.mode);}catch(error){if(error instanceof RangeError)throw new RequestError(422,error.message);throw error;}
+        nextHistory={context:history.context,undo:[...history.undo,current.version].slice(-100),redo:[]};
+      }
       if(JSON.stringify(draft).length>2_000_000)throw new RequestError(422,'Riser workspace exceeds the supported size.');
       // Verify every follower resolves; geometry is stored only on its active source.
       for(const layout of draft.layouts)effectiveLayout(draft,layout.floorId);
       const version=current.version+1;
-      const [event]=await tx.insert(projectRiserDrafts).values({projectId:id,version,actorId:actor.id,requestId:input.requestId,payloadHash,draft}).returning({id:projectRiserDrafts.id});
-      return {...current,id:event!.id,version,draft};
+      const [event]=await tx.insert(projectRiserDrafts).values({projectId:id,version,actorId:actor.id,requestId:input.requestId,payloadHash,draft,history:nextHistory}).returning({id:projectRiserDrafts.id});
+      return {...current,id:event!.id,version,draft,canUndo:nextHistory.undo.length>0,canRedo:nextHistory.redo.length>0};
     });
   });
 }

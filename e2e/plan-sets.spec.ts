@@ -639,6 +639,14 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('img',{name:'Drawing canvas',exact:true}).click({position:{x:120,y:120},timeout:10000});
   await expect(riserPanel.getByText('C1',{exact:true})).toBeVisible();
   await expect(riserPanel.getByText(/Riser draft saved/)).toBeVisible();
+  // Both desktop and mobile use the same persisted project history.
+  await riserPanel.getByRole('button',{name:'Undo riser edit',exact:true}).click();
+  await expect(riserPanel.getByText('C1',{exact:true})).toHaveCount(0);
+  await expect(riserPanel.getByRole('button',{name:'Redo riser edit',exact:true})).toBeEnabled();
+  await page.reload();
+  await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click({timeout:10000});
+  await riserPanel.getByRole('button',{name:'Redo riser edit',exact:true}).click();
+  await expect(riserPanel.getByText('C1',{exact:true})).toBeVisible();
   await riserPanel.getByRole('button',{name:'Close risers'}).click({timeout:10000});
   const savedRiser=page.waitForResponse(r=>r.url().endsWith('/revisions')&&r.request().method()==='POST',{timeout:15000});
   await expect(page.getByRole('button',{name:/^Save revision/})).toBeEnabled();
@@ -664,6 +672,14 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await op({type:'circle',floorId:alignedFloor,circle:{id:randomUUID(),riserId:placedId,center:{x:100,y:100},radius:200,fixtures:[{id:randomUUID(),tag:'WC QA-01',type:'WC',point:{x:100,y:100},sourceObjectId:null}]}});
   await op({type:'units',units:[{type:'WC',cold:2,hot:0}]});
   await op({type:'carry',floorId:alignedFloor,riserId:placedId,targets:[referenceFloor]});
+  const carried=structuredClone(riserState.draft);
+  await op({type:'undo'});
+  expect(riserState.canRedo).toBe(true);
+  await op({type:'undo'});
+  expect(riserState.draft.units).toEqual([]);
+  await op({type:'redo'});
+  await op({type:'redo'});
+  expect(riserState.draft).toEqual(carried);
   expect(riserState.draft.layouts.find((row:{floorId:string})=>row.floorId===referenceFloor).risers).toEqual([]);
   await page.reload();
   await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click({timeout:10000});

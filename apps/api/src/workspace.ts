@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, exists, ilike, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import { compareFloorNames } from '../../../src/domain/sheet-order.ts';
 import type { ReviewStatus } from '../../../src/domain/review.ts';
 import { z } from 'zod';
 import { createPasswordLink, email, name, publicUserFields, readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
@@ -73,7 +74,7 @@ export function registerWorkspace(app: FastifyInstance, { db, secret, sendLink }
           order by r.number desc limit 1), false)`,
       }).from(floors).where(eq(floors.projectId, id)).orderBy(asc(floors.name)),
     ]);
-    return { project, members, floors: projectFloors };
+    return { project, members, floors: projectFloors.sort(compareFloorNames) };
   });
 
   app.post('/api/projects', async (request, reply) => {

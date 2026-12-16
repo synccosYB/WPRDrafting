@@ -49,6 +49,12 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
       sheet.drawLine({ start: { x: 50, y: 700 }, end: { x: 150, y: 700 }, thickness: 1 });
       sheet.drawText('TITLE: FIRST FLOOR PLAN', { x: 420, y: 48, size: 9 });
       sheet.drawText('SCALE: 1:100', { x: 420, y: 110, size: 9 });
+    } else if (i >= 1 && i <= 3) {
+      const levels = ['ROOF', 'CELLAR', 'SECOND FLOOR'];
+      sheet.drawText(`TITLE: ${levels[i - 1]} FLOOR PLAN`, { x: 420, y: 48, size: 9 });
+      sheet.drawText(`LEVELS: ${levels[i - 1]}`, { x: 420, y: 30, size: 9 });
+    } else if (i === 4) {
+      sheet.drawText('TITLE: DOOR SCHEDULE', { x: 420, y: 48, size: 9 });
     }
   }
 
@@ -69,6 +75,12 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
     return sheetList.getByRole('listitem').count();
   }, { timeout: 18_000 }).toBe(50);
   await expect(sheetList.getByRole('button', { name: /A-150/ })).toHaveCount(1);
+  const floorGroup = sheetList.getByRole('region', { name: 'Floor plans', exact: true });
+  await expect(floorGroup.getByRole('button')).toHaveText([/A-103/, /A-101/, /A-104/, /A-102/]);
+  await expect(sheetList.getByRole('region', { name: 'Schedules', exact: true }).getByRole('button', { name: /^A-105 / })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Plan set', exact: true }).locator('optgroup')).toHaveAttribute('label', 'Multi-purpose plan sets');
+  await floorGroup.getByRole('button', { name: /^A-103 / }).click();
+  await expect(page.getByRole('heading', { name: 'Page 3', exact: true })).toBeVisible();
   const selectAll = sheetList.getByRole('checkbox', { name: 'Select all editable sheets', exact: true });
   const firstSheet = sheetList.getByRole('checkbox', { name: 'Use page 1 (A-101) for drafting', exact: true });
   const secondSheet = sheetList.getByRole('checkbox', { name: 'Use page 2 (A-102) for drafting', exact: true });

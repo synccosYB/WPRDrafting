@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { groupedPlanSets, groupedSheets, planSetOrder } from '../../../src/domain/sheet-order.ts';
+import type { SheetOrder, SheetOrderInput } from '../../../src/domain/sheet-order.ts';
 import { sheetPurposes } from '../../../src/domain/plan-sheets.ts';
 import type { ReadFromPlan, SheetEvidence, SheetPurpose } from '../../../src/domain/plan-sheets.ts';
 import { ApiError, useLoad, useWrite } from './api.ts';
@@ -8,6 +10,8 @@ import type { PlanUploadJob } from './plan-upload.ts';
 import { LoadState } from './projects.tsx';
 
 type Plan = { id: string; name: string; pageCount: number };
+type PlanSummary = Plan & { organization: SheetOrder };
+type SheetReviewFields = Pick<SheetOrderInput, 'purpose' | 'sheetNumber' | 'title' | 'floorRange'>;
 type Sheet = {
   id: string; page: number; sheetNumber: string | null; title: string | null; purpose: SheetPurpose;
   excludedFromDrafting: boolean; floorRange: string | null; readFromPlan: ReadFromPlan; reviewVersion: number; reviewedAt: string | null; floorId: string | null;
@@ -90,7 +94,8 @@ export function PlanSets({ id }: { id: string }) {
   const projectPath = `/projects/${encodeURIComponent(id)}`;
   const destination = useLoad<{ project: { name: string; code: string } }>(projectPath);
   const path = `${projectPath}/plan-sets`;
-  const index = useLoad<{ planSets: Plan[] }>(path);
+  const index = useLoad<{ planSets: PlanSummary[] }>(path);
+  const [organizations, setOrganizations] = useState<Record<string, SheetOrder>>({});
   const params = new URLSearchParams(window.location.search);
   const [setId, setSetId] = useState(params.get('set'));
   const [page, setPage] = useState(Number(params.get('page')) || 1);
@@ -112,20 +117,25 @@ export function PlanSets({ id }: { id: string }) {
       onUploaded={(nextId) => { select(nextId, 1); index.reload(); }} /> : <LoadState {...destination} />}
     {!index.data ? <LoadState {...index} /> : index.data.planSets.length ? <>
       <label className="plan-picker">Plan set
-        <select value={activeId ?? ''} onChange={(event) => select(event.target.value, 1)}>
-          {index.data.planSets.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {plan.pageCount} pages</option>)}
+        <select aria-label="Plan set" value={activeId ?? ''} onChange={(event) => select(event.target.value, 1)}>
+          {groupedPlanSets(index.data.planSets.map((plan) => ({ ...plan, organization: organizations[plan.id] ?? plan.organization })))
+            .map(({ group, label, items }) => <optgroup key={group} label={label}>
+              {items.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {plan.pageCount} pages</option>)}
+            </optgroup>)}
         </select>
       </label>
       {activeId && <SheetIndex key={activeId} path={`${path}/${activeId}`} projectPath={projectPath}
-        selected={page} select={(number) => select(activeId, number)} />}
+        selected={page} select={(number) => select(activeId, number)}
+        onOrganizationChanged={(organization) => setOrganizations((current) => ({ ...current, [activeId]: organization }))} />}
     </> : <p>No plan sets have been uploaded.</p>}
   </>;
 }
 
 const imageUrl = (path: string, page: number, width: number, plot?: string | null) => `/api${path}/pages/${page}/image?width=${width}&plot=${plot ?? 'original'}`;
 
-function SheetIndex({ path, projectPath, selected, select }: {
+function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged }: {
   path: string; projectPath: string; selected: number; select: (page: number) => void;
+  onOrganizationChanged: (organization: SheetOrder) => void;
 }) {
   const index = useLoad<PlanIndex>(`${path}/sheets`);
   const [notice, setNotice] = useState('');
@@ -180,8 +190,10 @@ function SheetIndex({ path, projectPath, selected, select }: {
             {writeScope.busy ? 'Saving…' : 'Save drafting selection'}
           </button>
         </div>
-        {sheets.length ? <ol className="sheet-list">
-          {sheets.map((sheet) => <li key={sheet.id} className="sheet-select-row">
+        {sheets.length ? <div className="sheet-list">
+          {groupedSheets(sheets).map(({ group, label, items }) => <section key={group} className="sheet-group" aria-label={label}>
+            <h3>{label}</h3><ol>
+              {items.map((sheet) => <li key={sheet.id} className="sheet-select-row">
             <input type="checkbox" aria-label={`Use page ${sheet.page}${sheet.sheetNumber ? ` (${sheet.sheetNumber})` : ''} for drafting`}
               title={sheet.floorId ? 'This sheet is linked to a floor.' : 'Use for drafting'}
               checked={included(sheet)} disabled={Boolean(sheet.floorId) || writeScope.busy} onChange={(event) => {
@@ -194,12 +206,15 @@ function SheetIndex({ path, projectPath, selected, select }: {
               <span><strong>{sheet.sheetNumber || `Page ${sheet.page}`}</strong><small>{sheet.title || 'Title not found'}</small>
                 <small>{purposes[sheet.purpose]}</small></span>
             </button>
-          </li>)}
-        </ol> : <p>No sheets were found.</p>}
+              </li>)}
+            </ol>
+          </section>)}
+        </div> : <p>No sheets were found.</p>}
       </nav>
       {active && <SheetReview key={active.id} path={path} sheet={active} scopeBusy={writeScope.busy} includeForDrafting={included(active)}
         floorPath={floorPath} cad={index.data.cadSheets?.[active.page - 1]} plotVersionId={index.data.plotVersionId}
-        onSaved={(floorCreated) => {
+        onSaved={(floorCreated, updated) => {
+          onOrganizationChanged(planSetOrder(sheets.map((sheet) => sheet.id === active.id ? { ...sheet, ...updated } : sheet)));
           if (floorCreated) setPending((current) => ({ ...current, [active.page]: true }));
           setNotice(floorCreated ? 'Sheet review saved and linked to a drafting floor.' : 'Sheet review saved.');
           index.reload();
@@ -210,7 +225,7 @@ function SheetIndex({ path, projectPath, selected, select }: {
 
 function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, cad, plotVersionId, onSaved }: {
   path: string; sheet: Sheet; scopeBusy: boolean; includeForDrafting: boolean;
-  floorPath?: string; cad?: CadSheet; plotVersionId?: string | null; onSaved: (floorCreated: boolean) => void;
+  floorPath?: string; cad?: CadSheet; plotVersionId?: string | null; onSaved: (floorCreated: boolean, updated: SheetReviewFields) => void;
 }) {
   const [purpose, setPurpose] = useState<SheetPurpose>(sheet.purpose);
   const [createFloor, setCreateFloor] = useState(false);
@@ -225,10 +240,11 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, ca
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const shouldCreate = createFloor && purpose === 'floor_plan' && mayCreateFloor;
+    const updated = { purpose, sheetNumber: String(form.get('sheetNumber') ?? '').trim() || null,
+      title: String(form.get('title') ?? '').trim() || null, floorRange: String(form.get('floorRange') ?? '').trim() || null };
     void write.run<{ floorId: string | null }>(`${path}/sheets/${sheet.page}`, {
-      reviewVersion: sheet.reviewVersion, purpose, sheetNumber: form.get('sheetNumber'), title: form.get('title'),
-      floorRange: form.get('floorRange'), createFloor: shouldCreate, floorName: form.get('floorName') ?? undefined,
-    }, (result) => onSaved(shouldCreate && Boolean(result.floorId)));
+      reviewVersion: sheet.reviewVersion, ...updated, createFloor: shouldCreate, floorName: form.get('floorName') ?? undefined,
+    }, (result) => onSaved(shouldCreate && Boolean(result.floorId), updated));
   }
 
   function source(field: keyof ReadFromPlan) {

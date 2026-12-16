@@ -119,6 +119,13 @@ test('resumes a partial 50-page PDF upload, deduplicates and reviews with projec
   assert.equal((await db.select().from(planFiles).where(eq(planFiles.projectId, projectId))).length, 1);
   assert.equal((await db.select().from(planSets).where(eq(planSets.projectId, projectId))).length, 1);
 
+  const listed = await app.inject({ url: base, headers: { cookie } });
+  assert.equal(listed.statusCode, 200, listed.body);
+  assert.equal(listed.json().planSets.length, 1);
+  assert.equal(listed.json().planSets[0].id, id);
+  assert.deepEqual(listed.json().planSets[0].organization, { group: 'mixed', level: 10001 });
+  assert.equal((await app.inject({ url: `/api/projects/${hiddenId}/plan-sets`, headers: { cookie } })).statusCode, 404);
+
   const sheetUrl = `${base}/${id}/sheets`;
   assert.equal((await app.inject(sheetUrl)).statusCode, 401);
   assert.equal((await app.inject({ url: `/api/projects/${hiddenId}/plan-sets/${id}/sheets`, headers: { cookie } })).statusCode, 404);

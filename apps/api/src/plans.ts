@@ -2,6 +2,8 @@ import multipart from '@fastify/multipart';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { planSetOrder } from '../../../src/domain/sheet-order.ts';
+import type { SheetOrderInput } from '../../../src/domain/sheet-order.ts';
 import { maxPlanBytes, maxPlanPages, planChunkBytes, sheetPurposes } from '../../../src/domain/plan-sheets.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
 import type { Database } from './db.ts';
@@ -69,10 +71,22 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
   app.get(route, async (request) => {
     const { projectId } = readInput(projectParams, request.params);
     await requireProject(request, projectId);
-    return { planSets: await db.select({
-      id: planSets.id, pageCount: planSets.pageCount, name: planFiles.name, createdAt: planSets.createdAt,
-    }).from(planSets).innerJoin(planFiles, eq(planSets.fileId, planFiles.id))
-      .where(eq(planSets.projectId, projectId)).orderBy(desc(planSets.createdAt), asc(planSets.id)) };
+    const [sets, sheets] = await Promise.all([
+      db.select({ id: planSets.id, pageCount: planSets.pageCount, name: planFiles.name, createdAt: planSets.createdAt })
+        .from(planSets).innerJoin(planFiles, eq(planSets.fileId, planFiles.id))
+        .where(eq(planSets.projectId, projectId)).orderBy(desc(planSets.createdAt), asc(planSets.id)),
+      db.select({ setId: planSheets.planSetId, page: planSheets.page, purpose: planSheets.purpose, floorRange: planSheets.floorRange,
+        title: planSheets.title, sheetNumber: planSheets.sheetNumber })
+        .from(planSheets).innerJoin(planSets, eq(planSets.id, planSheets.planSetId))
+        .where(eq(planSets.projectId, projectId)),
+    ]);
+    const bySet = new Map<string, SheetOrderInput[]>();
+    for (const sheet of sheets) {
+      const entries = bySet.get(sheet.setId) ?? [];
+      entries.push(sheet);
+      bySet.set(sheet.setId, entries);
+    }
+    return { planSets: sets.map((set) => ({ ...set, organization: planSetOrder(bySet.get(set.id) ?? []) })) };
   });
 
   app.post(route, { bodyLimit: planChunkBytes + 16 * 1024 }, async (request, reply) => {

@@ -746,48 +746,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await archivePage.getByRole('button',{name:'Open project file',exact:true}).click();
   await archivePage.getByLabel('WPR project file').setInputFiles({name:'fixture.wprproject',mimeType:'application/json',buffer:Buffer.from(archive)});
   await archivePage.getByRole('button',{name:'Open file',exact:true}).click();
-  await expect(archivePage).toHaveURL(new RegExp('/projects/'+id+'
-  expect(retainedOriginal.objects).toEqual(routed.objects);
-
-  if (page.viewportSize()!.width <= 760) await page.getByRole('button', { name: 'Open workspace menu' }).click();
-  await page.getByRole('link', { name: 'AI Usage', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'AI Usage' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Usage totals' })).toContainText('$0.026');
-  await expect(page.getByText(/model usage cost plus|30% markup/i)).toHaveCount(0);
-  await expect(page.getByText('120 input · 25 output', { exact: true })).toHaveCount(2);
-  expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
-});
-));
-  await archiveContext.close();
-  await page.goto('/projects/'+id);
-  await page.getByRole('button',{name:'Open riser schedule',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Riser schedule'})).toContainText('Riser draft version '+schedule.version);
-  await expect(page.getByRole('link',{name:'Download Excel schedule'})).toBeVisible();
-  const retainedOriginal = await (await page.request.get(revisionUrl + '5')).json();
-  expect(retainedOriginal.objects).toEqual(routed.objects);
-
-  if (page.viewportSize()!.width <= 760) await page.getByRole('button', { name: 'Open workspace menu' }).click();
-  await page.getByRole('link', { name: 'AI Usage', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'AI Usage' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Usage totals' })).toContainText('$0.026');
-  await expect(page.getByText(/model usage cost plus|30% markup/i)).toHaveCount(0);
-  await expect(page.getByText('120 input · 25 output', { exact: true })).toHaveCount(2);
-  expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
-});
-));
-  await archiveContext.close();
-  const retainedOriginal = await (await page.request.get(revisionUrl + '5')).json();
-  expect(retainedOriginal.objects).toEqual(routed.objects);
-
-  if (page.viewportSize()!.width <= 760) await page.getByRole('button', { name: 'Open workspace menu' }).click();
-  await page.getByRole('link', { name: 'AI Usage', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'AI Usage' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Usage totals' })).toContainText('$0.026');
-  await expect(page.getByText(/model usage cost plus|30% markup/i)).toHaveCount(0);
-  await expect(page.getByText('120 input · 25 output', { exact: true })).toHaveCount(2);
-  expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
-});
-));
+  await expect(archivePage).toHaveURL(new URL('/projects/'+id,page.url()).href);
   await archiveContext.close();
   await page.goto('/projects/'+id);
   await page.getByRole('button',{name:'Open riser schedule',exact:true}).click();

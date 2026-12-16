@@ -78,7 +78,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   const floorGroup = sheetList.getByRole('region', { name: 'Floor plans', exact: true });
   await expect(floorGroup.getByRole('button')).toHaveText([/A-103/, /A-101/, /A-104/, /A-102/]);
   await expect(sheetList.getByRole('region', { name: 'Schedules', exact: true }).getByRole('button', { name: /^A-105 / })).toBeVisible();
-  await expect(page.getByLabel('Plan set', { exact: true }).locator('optgroup')).toHaveAttribute('label', 'Multi-purpose plan sets');
+  await expect(page.getByRole('combobox', { name: 'Plan set', exact: true }).locator('optgroup')).toHaveAttribute('label', 'Multi-purpose plan sets');
   await floorGroup.getByRole('button', { name: /^A-103 / }).click();
   await expect(page.getByRole('heading', { name: 'Page 3', exact: true })).toBeVisible();
   const selectAll = sheetList.getByRole('checkbox', { name: 'Select all editable sheets', exact: true });

@@ -1,7 +1,8 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, PrintScaling, StandardFonts, rgb } from 'pdf-lib';
 import type { PDFFont } from 'pdf-lib';
 import { MM_PER_PDF_POINT, worldToSheet } from '../../../src/domain/calibration.ts';
 import { isLine } from '../../../src/domain/drawing.ts';
+import { reviewLabels } from '../../../src/domain/review.ts';
 import type { RevisionOutput } from '../../../src/domain/revision-output.ts';
 import { renderPlanPage } from './plan-pdf.ts';
 
@@ -10,11 +11,23 @@ const colors = {
   Electrical: rgb(0.66, 0.46, 0.03), BIM: rgb(0.42, 0.30, 0.58),
 };
 const ink = rgb(0.09, 0.15, 0.23);
+const navy = rgb(0.063, 0.169, 0.251);
+const revisionDate = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York', month: '2-digit', day: '2-digit', year: 'numeric',
+});
 
 function printable(font: PDFFont, value: string) {
   return [...value.replace(/\s+/g, ' ').trim()].map((character) => {
     try { font.encodeText(character); return character; } catch { return '?'; }
   }).join('');
+}
+
+function fitText(font: PDFFont, value: string, size: number, width: number) {
+  const text = printable(font, value);
+  if (font.widthOfTextAtSize(text, size) <= width) return text;
+  let length = text.length;
+  while (font.widthOfTextAtSize(text.slice(0, length) + '…', size) > width) length--;
+  return text.slice(0, length).trimEnd() + '…';
 }
 
 export async function drawingPdf(output: RevisionOutput, original: Buffer, pageNumber: number) {
@@ -28,7 +41,7 @@ export async function drawingPdf(output: RevisionOutput, original: Buffer, pageN
       return { x: sheet.x, y: heightPoints - sheet.y };
     }),
   }));
-  const footer = 72;
+  const footer = 100;
   const leftPanel = 12;
   let minX = 0, minY = 0, maxX = Math.max(widthPoints, 410), maxY = heightPoints;
   for (const { points, object } of paper) {
@@ -46,6 +59,7 @@ export async function drawingPdf(output: RevisionOutput, original: Buffer, pageN
     throw new RangeError('The drawing exceeds the PDF page size at its calibrated scale.');
   }
   const pdf = await PDFDocument.create();
+  pdf.catalog.getOrCreateViewerPreferences().setPrintScaling(PrintScaling.None);
   const page = pdf.addPage([width, height]);
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -83,16 +97,32 @@ export async function drawingPdf(output: RevisionOutput, original: Buffer, pageN
     const label = object.label || (object.kind === 'note' ? 'Note' : '');
     if (label) page.drawText(printable(regular, label), { x: start.x + 6, y: start.y + 5, size: 8, font: regular, color });
   }
-  page.drawRectangle({ x: 12, y: 10, width: width - 24, height: 52, borderColor: ink, borderWidth: 0.8 });
+  const frameWidth = width - leftPanel * 2;
+  const rightX = leftPanel + frameWidth * 0.55;
+  const rightWidth = width - leftPanel - rightX;
+  const projectWidth = rightX - 28;
   const ratio = Number((transform.scale / MM_PER_PDF_POINT).toPrecision(10)).toString();
-  const title = printable(bold, [output.projectName, output.floorName, output.sheetNumber, 'Revision ' + revision.number].filter(Boolean).join(' · '));
-  let shortTitle = title;
-  while (bold.widthOfTextAtSize(shortTitle, 10) > width - 46) shortTitle = shortTitle.slice(0, -1);
-  page.drawText(shortTitle === title ? title : shortTitle + '…', { x: 20, y: 48, size: 10, font: bold, color: ink });
-  const review = output.review.status === 'approved' ? 'APPROVED' : 'NOT APPROVED';
-  page.drawText(review + '  |  Print at Actual size (100%)', { x: 20, y: 34, size: 8, font: bold, color: ink });
-  page.drawText(`Scale 1:${ratio}  |  Origin X ${transform.origin.x.toFixed(2)} / Y ${transform.origin.y.toFixed(2)} mm`, { x: 20, y: 23, size: 8, font: regular, color: ink });
-  page.drawText(`Rotation ${(transform.rotation * 180 / Math.PI).toFixed(2)} deg  |  Y ${transform.handedness === -1 ? 'up' : 'down'}  |  0.01 mm precision`, { x: 20, y: 13, size: 8, font: regular, color: ink });
+  const title = [output.projectName, output.floorName, output.sheetNumber, 'Revision ' + revision.number].filter(Boolean).join(' · ');
+  const status = output.review.status;
+  const approval = status === 'approved' ? 'APPROVED' : `NOT APPROVED · ${reviewLabels[status]}`;
+
+  page.drawRectangle({ x: leftPanel, y: 10, width: frameWidth, height: 80, borderColor: navy, borderWidth: 0.8 });
+  page.drawRectangle({ x: leftPanel, y: 70, width: frameWidth, height: 20, color: navy });
+  page.drawLine({ start: { x: rightX, y: 35 }, end: { x: rightX, y: 70 }, color: navy, thickness: 0.6 });
+  page.drawLine({ start: { x: leftPanel, y: 35 }, end: { x: width - leftPanel, y: 35 }, color: navy, thickness: 0.6 });
+  page.drawText('WPR DRAFTING', { x: 20, y: 77, size: 10, font: bold, color: rgb(1, 1, 1) });
+  page.drawText(approval, { x: rightX + 8, y: 77, size: 9, font: bold, color: rgb(1, 1, 1) });
+  page.drawText(fitText(bold, output.projectName, 10, projectWidth), { x: 20, y: 57, size: 10, font: bold, color: ink });
+  page.drawText(fitText(regular, [output.floorName, `Sheet ${output.sheetNumber || '—'}`].join(' · '), 8, projectWidth),
+    { x: 20, y: 44, size: 8, font: regular, color: ink });
+  page.drawText(`Revision ${revision.number}  |  Date: ${revisionDate.format(new Date(output.createdAt))}`,
+    { x: rightX + 8, y: 57, size: 8, font: bold, color: ink });
+  page.drawText(fitText(regular, `Drafter: ${output.savedBy}`, 8, rightWidth - 16),
+    { x: rightX + 8, y: 44, size: 8, font: regular, color: ink });
+  page.drawText(`Scale 1:${ratio}  |  Print at Actual size (100%)`, { x: 20, y: 25, size: 8, font: bold, color: ink });
+  page.drawText(`Origin X ${transform.origin.x.toFixed(2)} / Y ${transform.origin.y.toFixed(2)} mm  |  Rotation ${(transform.rotation * 180 / Math.PI).toFixed(2)} deg  |  Y ${transform.handedness === -1 ? 'up' : 'down'}  |  0.01 mm precision`,
+    { x: 20, y: 15, size: 8, font: regular, color: ink });
   pdf.setTitle(title);
+  pdf.setAuthor(output.savedBy);
   return Buffer.from(await pdf.save());
 }

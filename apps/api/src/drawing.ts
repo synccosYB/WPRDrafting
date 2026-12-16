@@ -129,7 +129,7 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
   async function outputFor({ revision, floorId, project, projectId, actor }: Awaited<ReturnType<typeof authorizedRevision>>) {
     const transform = revision.transform;
     const checksum = revision.sourceChecksum;
-    const [underlay, details, review] = await Promise.all([
+    const [underlay, details, review, drafter] = await Promise.all([
       transform && checksum ? db.select({
         setId: planSets.id, sheet: planSheets, storageKey: planFiles.storageKey,
       }).from(planSheets).innerJoin(planSets, eq(planSets.id, planSheets.planSetId))
@@ -142,9 +142,11 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
           lte(floorDetailConfirmations.createdAt, revision.createdAt)))
         .orderBy(desc(floorDetailConfirmations.id)).limit(1).then(([row]) => row),
       getRevisionReview(db, revision, actor),
+      db.select({ name: users.name }).from(users).where(eq(users.id, revision.savedBy)).then(([user]) => user),
     ]);
     const output: RevisionOutput = {
-      revision, review, projectName: project.name, floorName: details?.decisions.floorName?.value || project.floorName,
+      revision, review, savedBy: drafter?.name ?? 'Unknown', createdAt: revision.createdAt.toISOString(),
+      projectName: project.name, floorName: details?.decisions.floorName?.value || project.floorName,
       sheetNumber: details?.decisions.sheetNumber?.value || underlay?.sheet.sheetNumber || null,
       takeoff: materialTakeoff(revision),
       source: underlay && transform ? {

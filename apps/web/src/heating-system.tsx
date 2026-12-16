@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLoad, useWrite } from './api.ts';
 
 type Mode = 'central' | 'individual';
@@ -9,6 +9,14 @@ export function HeatingSystemControl({projectId,compact=false}:{projectId:string
   const state=useLoad<Setting>(path);
   const [selection,setSelection]=useState<Mode|''>('');
   const write=useWrite();
+  const menu=useRef<HTMLDetailsElement>(null);
+  useEffect(()=>{
+    if(!compact)return;
+    function closeOutside(event:PointerEvent){if(menu.current&&event.target instanceof Node&&!menu.current.contains(event.target))menu.current.open=false;}
+    function closeOnEscape(event:KeyboardEvent){if(event.key==='Escape'&&menu.current)menu.current.open=false;}
+    document.addEventListener('pointerdown',closeOutside);document.addEventListener('keydown',closeOnEscape);
+    return()=>{document.removeEventListener('pointerdown',closeOutside);document.removeEventListener('keydown',closeOnEscape);};
+  },[compact]);
   if(state.error) return <div className="actions"><span>Heating setting unavailable.</span><button className="secondary" onClick={state.reload}>Retry heating setting</button></div>;
   if(!state.data) return <p className="subtle">Loading heating system…</p>;
   const {mode,version}=state.data;
@@ -19,7 +27,7 @@ export function HeatingSystemControl({projectId,compact=false}:{projectId:string
     </div>
     <form className="actions" onSubmit={event=>{
       event.preventDefault();
-      if(selection && selection!==mode) void write.run<Setting>(path,{mode:selection,version},()=>{setSelection('');state.reload();});
+      if(selection && selection!==mode) void write.run<Setting>(path,{mode:selection,version},()=>{if(menu.current)menu.current.open=false;setSelection('');state.reload();});
     }}>
       <label>Heating system<select aria-label="Heating system" value={selection||mode||''} disabled={write.busy}
         onChange={event=>setSelection(event.target.value==='central'?'central':event.target.value==='individual'?'individual':'')}>
@@ -30,5 +38,5 @@ export function HeatingSystemControl({projectId,compact=false}:{projectId:string
     </form>
     {write.error&&<div role="alert" className="error">{write.error} <button className="secondary" onClick={()=>{write.clearError();setSelection('');state.reload();}}>Reload heating setting</button></div>}
   </section>;
-  return compact ? <details className="heating-system-compact"><summary>Heating system: {mode?labels[mode]:'Not selected'}</summary>{content}</details> : content;
+  return compact ? <details ref={menu} className="heating-system-compact"><summary>Heating system: {mode?labels[mode]:'Not selected'}</summary>{content}</details> : content;
 }

@@ -1,3 +1,4 @@
+import type { Layout, RiserDraft } from './risers.ts';
 import { isLine } from './drawing.ts';
 import type { DraftSession } from './drawing.ts';
 import type { RevisionReview, ReviewStatus } from './review.ts';
@@ -24,6 +25,7 @@ export type TakeoffRow = {
 
 export type RevisionOutput = {
   revision: Revision;
+  riserSnapshot?: { version:number; layout:Layout; draft:RiserDraft };
   savedBy: string;
   createdAt: string;
   review: RevisionReview;

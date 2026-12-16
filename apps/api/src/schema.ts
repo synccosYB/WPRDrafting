@@ -1,3 +1,4 @@
+import type { RiserDraft } from '../../../src/domain/risers.ts';
 import type { GridEvidence } from '../../../src/domain/grid-alignment.ts';
 import type { CadSheet } from './plan-dwg.ts';
 import type { DrawingPackage } from '../../../src/domain/drawing.ts';
@@ -49,6 +50,17 @@ export const projectHeatingSettings = pgTable('project_heating_settings', {
   check('project_heating_mode_valid', sql`${table.mode} in ('central', 'individual')`),
 ]);
 
+export const projectRiserDrafts = pgTable('project_riser_drafts', {
+  id: uuid().notNull().defaultRandom().unique(),
+  projectId: uuid('project_id').notNull().references(() => projects.id),
+  version: integer().notNull(),
+  actorId: uuid('actor_id').notNull().references(() => users.id),
+  requestId: uuid('request_id').notNull(),
+  payloadHash: text('payload_hash').notNull(),
+  draft: jsonb().notNull().$type<RiserDraft>(),
+  createdAt: createdAt(),
+}, (table) => [primaryKey({columns:[table.projectId,table.version]}), unique().on(table.actorId,table.requestId), check('project_riser_version_positive',sql`${table.version} > 0`)]);
+
 export const floors = pgTable('floors', {
   id: uuid().primaryKey().defaultRandom(),
   projectId: uuid('project_id').notNull().references(() => projects.id),
@@ -72,6 +84,7 @@ export const floorRevisions = pgTable('floor_revisions', {
   floorId: uuid('floor_id').notNull().references(() => floors.id),
   number: integer().notNull(),
   objects: jsonb().notNull().$type<Revision['objects']>(),
+  riserDraftId: uuid('riser_draft_id').references(() => projectRiserDrafts.id),
   underlay: jsonb().notNull().$type<Revision['underlay']>(),
   transform: jsonb().$type<NonNullable<Revision['transform']>>(),
   sourceChecksum: text('source_checksum'),

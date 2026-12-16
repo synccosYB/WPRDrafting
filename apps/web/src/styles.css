@@ -522,3 +522,28 @@ a.primary-link:hover { background: var(--navy-selected); }
 .heating-system-compact .heating-system-content { position: absolute; z-index: 12; right: 0; top: 100%; width: min(320px, 85vw); background: var(--surface); padding: 12px; border: 1px solid var(--line); border-radius: var(--panel-radius); box-shadow: var(--floating-shadow); }
 .heating-system-compact form, .heating-system-compact label { min-width: 0; width: 100%; }
 @media (max-width: 760px) { .heating-system-compact .heating-system-content { left: 0; right: auto; } }
+
+.riser-workspace { padding: 10px; display: grid; gap: 10px; max-height: 58dvh; overflow: auto; }
+.riser-workspace h2 { margin: 0; }
+.riser-workspace summary { cursor: pointer; font-weight: 600; }
+.riser-placement-grid, .riser-unit-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;align-items:end; }
+.riser-list { display:grid; gap:5px; }
+.riser-row { display:flex; gap:8px; align-items:start; padding:6px;border:1px solid var(--line);border-radius:5px; }
+.riser-row span { min-width:0;overflow-wrap:anywhere; }
+.mobile-riser-nav { display:none; }
+@media (max-width:760px) {
+  .mobile-riser-nav { display:grid;position:sticky;bottom:0;z-index:5;background:var(--surface);border-top:1px solid var(--line);padding:6px;gap:4px; }
+  .mobile-riser-nav>.actions { justify-content:space-between;gap:4px; }
+  .mobile-riser-nav button { padding:4px 6px;min-height:32px;font-size:12px; }
+  .mobile-riser-nav details { position:relative; }
+  .mobile-more { position:absolute;bottom:100%;right:0;background:var(--surface);padding:8px;border:1px solid var(--line);display:grid;gap:4px;min-width:140px; }
+  .riser-workspace { position:relative; max-height:55dvh; }
+}
+
+@media (max-width:760px) {
+  .drawing-page:has(.mobile-riser-nav) { padding-bottom:84px; }
+  .mobile-riser-nav { position:fixed;left:0;right:0;bottom:0; }
+  .riser-workspace { position:fixed;left:0;right:0;bottom:0;z-index:15;max-height:57dvh;margin:0;border-radius:14px 14px 0 0;box-shadow:var(--floating-shadow); }
+  .drawing-page:has(.riser-point-picking) .riser-workspace { display:none; }
+  .drawing-save { border-radius:999px; }
+}

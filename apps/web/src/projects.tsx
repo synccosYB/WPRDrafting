@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useLoad, useWrite } from './api.ts';
 import type { Account } from './api.ts';
+import { ProjectRiserSettings } from './riser-workspace.tsx';
 import { HeatingSystemControl } from './heating-system.tsx';
 import { DrawingSetExport } from './drawing-set-export.tsx';
 
@@ -138,6 +139,7 @@ export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
       <div><h2>Members</h2><p>{members.map(({ name }) => name).join(', ') || 'Unassigned'}</p></div>
     </section>
     <HeatingSystemControl projectId={id} />
+    <ProjectRiserSettings projectId={id} />
     <section className="panel data-panel">
       <div className="floor-table-heading"><h2>Floors</h2><button className="secondary"
         onClick={() => setCreateFloor(!createFloor)}>{createFloor ? 'Cancel' : 'New floor'}</button></div>

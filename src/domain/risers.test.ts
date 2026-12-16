@@ -38,3 +38,28 @@ test('WSFU is derived dynamically, unknown data is flagged, and fixtures do not 
  state=apply(state,{type:'units',units:[{type:'WC',cold:3,hot:0}]},floors,'central');
  assert.equal(riserLoad(state,effectiveLayout(state,'one'),'c').cold,3);
 });
+
+test('selected riser ranges reference the original and detach without altering the owner',()=>{
+ let state=apply(emptyRiserDraft,placement,floors,'central');
+ state=apply(state,{type:'range',floorId:'one',ids:['c'],targets:['two','three'],carryFixtures:true},floors,'central');
+ assert.equal(state.layouts.find(row=>row.floorId==='two')!.risers.length,0);
+ assert.deepEqual(effectiveLayout(state,'two').risers.map(r=>r.name),['C1']);
+ state=apply(state,{type:'edit',floorId:'one',ids:['c'],patch:{zone:'High'}},floors,'central');
+ assert.equal(effectiveLayout(state,'three').risers[0]!.zone,'High');
+ state=apply(state,{type:'range',floorId:'one',ids:['c'],targets:['three'],carryFixtures:false},floors,'central');
+ assert.equal(effectiveLayout(state,'two').risers.length,0);
+ state=apply(state,{type:'activate',floorId:'three'},floors,'central');
+ state=apply(state,{type:'edit',floorId:'three',ids:['c'],patch:{zone:'Low'}},floors,'central');
+ assert.equal(effectiveLayout(state,'one').risers[0]!.zone,'High');
+});
+
+test('carrying one fixture group changes only matching linked risers without copying the drawing',()=>{
+ let state=apply(emptyRiserDraft,placement,floors,'central');
+ state=apply(state,{type:'follow',floorId:'one',targets:['two'],carryFixtures:false},floors,'central');
+ const c={id:'circle',riserId:'c',center:{x:0,y:0},radius:10,fixtures:[{id:'fixture',tag:'WC 1',type:'WC',point:{x:1,y:1},sourceObjectId:null}]};
+ state=apply(state,{type:'circle',floorId:'one',circle:c},floors,'central');
+ assert.equal(effectiveLayout(state,'two').circles.length,0);
+ state=apply(state,{type:'carry',floorId:'one',riserId:'c',targets:['two']},floors,'central');
+ assert.equal(effectiveLayout(state,'two').circles.length,1);
+ assert.equal(state.layouts.find(row=>row.floorId==='two')!.circles.length,0);
+});

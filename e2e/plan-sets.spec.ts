@@ -652,10 +652,17 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
     const response=await page.request.post(riserPath,{headers:{'x-wpr-request':'1'},data:{requestId:randomUUID(),version:riserState.version,heatingVersion:riserState.heating.version,operation}});
     expect(response.status(),await response.text()).toBe(200);riserState=await response.json();
   };
-  await op({type:'follow',floorId:alignedFloor,targets:[referenceFloor],carryFixtures:true});
+  const placedId=riserState.draft.layouts.find((row:{floorId:string})=>row.floorId===alignedFloor).risers[0].id;
+  await op({type:'range',floorId:alignedFloor,ids:[placedId],targets:[referenceFloor],carryFixtures:false});
+  expect(riserState.draft.rangeLinks[0].riserId).toBe(placedId);
+  await op({type:'range',floorId:alignedFloor,ids:[placedId],targets:[],carryFixtures:false});
+  await op({type:'follow',floorId:alignedFloor,targets:[referenceFloor],carryFixtures:false});
   const pinnedOutput=await page.request.get('/api'+targetSetup!.replace(/\/setup$/,'/revisions/'+pinned.number+'/output'));
   expect(pinnedOutput.status()).toBe(200);
-  expect((await pinnedOutput.json()).riserSnapshot.version).toBe(riserState.version-1);
+  expect((await pinnedOutput.json()).riserSnapshot.version).toBe(riserState.version-3);
+  await op({type:'circle',floorId:alignedFloor,circle:{id:randomUUID(),riserId:placedId,center:{x:100,y:100},radius:200,fixtures:[{id:randomUUID(),tag:'WC QA-01',type:'WC',point:{x:100,y:100},sourceObjectId:null}]}});
+  await op({type:'units',units:[{type:'WC',cold:2,hot:0}]});
+  await op({type:'carry',floorId:alignedFloor,riserId:placedId,targets:[referenceFloor]});
   expect(riserState.draft.layouts.find((row:{floorId:string})=>row.floorId===referenceFloor).risers).toEqual([]);
   await page.reload();
   await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click();
@@ -664,6 +671,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click();
   await expect(riserPanel.getByText(/Follows another floor here/)).toBeVisible();
   await expect(riserPanel.getByText('C1',{exact:true})).toBeVisible();
+  await expect(riserPanel.getByText(/1 fixtures · 2 WSFU/)).toBeVisible();
   await riserPanel.getByRole('button',{name:'Make active on this floor',exact:true}).click();
   await expect(riserPanel.getByText(/Follows another floor here/)).toHaveCount(0);
   await riserPanel.getByRole('button',{name:'Close risers'}).click();

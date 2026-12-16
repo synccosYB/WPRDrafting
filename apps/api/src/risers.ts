@@ -25,6 +25,8 @@ const operationSchema=z.discriminatedUnion('type',[
   z.object({type:z.literal('circle'),floorId:uuid,circle}),
   z.object({type:z.literal('removeCircle'),floorId:uuid,id:uuid}),
   z.object({type:z.literal('follow'),floorId:uuid,targets:ids,carryFixtures:z.boolean()}),
+  z.object({type:z.literal('range'),floorId:uuid,ids,targets:z.array(uuid).max(200),carryFixtures:z.boolean()}),
+  z.object({type:z.literal('carry'),floorId:uuid,riserId:uuid,targets:ids}),
   z.object({type:z.literal('activate'),floorId:uuid}),
   z.object({type:z.literal('reset'),floorId:uuid}),
   z.object({type:z.literal('feed'),floorId:uuid,riserId:uuid,pipeId:z.string().min(1).max(100).nullable()}),
@@ -43,7 +45,7 @@ async function gridFloors(db:Query,projectId:string):Promise<GridFloor[]> {
     calibrated.push({row,calibration});
   }
   const root=calibrated.find(item=>item.row.id===grid?.referenceFloorId);
-  const validRoot=grid && root?.calibration?.id===grid.referenceCalibrationId && root.calibration.transform.status==='confirmed';
+  const validRoot=grid && root?.calibration?.id===grid.referenceCalibrationId && root.calibration.transform.status==='confirmed'&&root.calibration.transform.sourcePageId===root.row.sourcePageId&&root.calibration.transform.sourceVersion===root.row.sourceVersion;
   const result:GridFloor[]=[];
   for(const {row,calibration} of calibrated) {
     const aligned=Boolean(validRoot && grid && calibration?.transform.status==='confirmed' && calibration.transform.sourceVersion===row.sourceVersion && calibration.transform.sourcePageId===row.sourcePageId && (calibration.id===grid.referenceCalibrationId || calibration.gridEvidence?.rootCalibrationId===grid.referenceCalibrationId));

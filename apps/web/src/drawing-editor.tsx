@@ -343,7 +343,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
     sanitaryPreview: routingOpen ? sanitaryPreview : undefined, riser: routingOpen ? riser : undefined,
     tool: pickingRiser || riserPick ? 'fixture' as const : tool, frozen: write.busy || riserWorkspace.busy,
     floorLocked:floorLocked||Boolean(riserPick),fitRequest,riserOverlay: layers.hidden.has('Plumbing')?undefined:riserLayout,
-    riserDraft:riserState?.draft, inheritedRisers: Boolean(riserLayout&&riserLayout.floorId!==floorId),
+    riserDraft:riserState?.draft, inheritedRiserIds:riserState?.draft.rangeLinks.filter(link=>link.targetFloorId===floorId).map(link=>link.riserId), inheritedRisers: Boolean(riserLayout&&riserLayout.floorId!==floorId),
     selected, anchor, cursor, setCursor, select: setSelected, place: riserPick ? (point:Point)=>{setRiserPick(undefined);riserPick.apply(point);} : pickingRiser ? markRiser : place, move: replace,
   };
   const scaleReady = session.calibration?.status === 'confirmed' && session.source;

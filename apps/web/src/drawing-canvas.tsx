@@ -15,7 +15,7 @@ import type { Mark, Size, Tool, View } from './drawing-geometry.ts';
 type ShapeMark = { object: DrawingObject; kind: Mark };
 type CanvasProps = {
   proposals?: readonly DrawingObject[];
-  floorLocked?:boolean;fitRequest?:number;riserOverlay?:Layout;riserDraft?:RiserDraft;inheritedRisers?:boolean;
+  floorLocked?:boolean;fitRequest?:number;riserOverlay?:Layout;riserDraft?:RiserDraft;inheritedRisers?:boolean;inheritedRiserIds?:readonly string[];
   sanitaryPreview?: readonly DrawingObject[]; riser?: Point | null;
   session: DraftSession; objects: readonly DrawingObject[]; marks: readonly ShapeMark[]; underlay: Underlay;
   lines: readonly PlanLine[]; snap: boolean; frozen: boolean; fitMarks?: boolean;
@@ -107,10 +107,12 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
     ctx.save();
     ctx.globalAlpha=props.inheritedRisers?0.48:1;
     for(const circle of props.riserOverlay.circles){
+      ctx.globalAlpha=props.inheritedRisers||props.inheritedRiserIds?.includes(circle.riserId)?0.48:1;
       const center=toScreen(circle.center,view);ctx.beginPath();ctx.strokeStyle='#17628b';ctx.lineWidth=1.5;ctx.setLineDash([5,3]);ctx.arc(center.x,center.y,circle.radius*view.scale,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
       for(const fixture of circle.fixtures){const p=toScreen(fixture.point,view);ctx.fillStyle='#17628b';ctx.fillRect(p.x-2,p.y-2,4,4);}
     }
     for(const riser of props.riserOverlay.risers){
+      ctx.globalAlpha=props.inheritedRisers||props.inheritedRiserIds?.includes(riser.id)?0.48:1;
       const p=toScreen(riser.point,view);const offset=riser.pair?(riser.system==='Cold'?-7:7):0;const x=p.x+offset,y=p.y;
       ctx.fillStyle=ctx.strokeStyle=riser.color;ctx.lineWidth=2;ctx.beginPath();
       if(riser.shape==='circle')ctx.arc(x,y,5,0,Math.PI*2);else if(riser.shape==='square')ctx.rect(x-5,y-5,10,10);else{ctx.moveTo(x,y-6);ctx.lineTo(x+6,y);ctx.lineTo(x,y+6);ctx.lineTo(x-6,y);ctx.closePath();}

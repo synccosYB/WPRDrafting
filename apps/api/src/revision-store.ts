@@ -8,7 +8,7 @@ import type { AiRuntime } from './ai-jobs.ts';
 import type { Database } from './db.ts';
 import { linkedSheet } from './floor-setup.ts';
 import { latestPlot } from './plan-plots.ts';
-import { aiDecisions, drawingPackages, floorCalibrations, floorRevisions, floors, projectRiserDrafts, projects, requestReceipts } from './schema.ts';
+import { aiDecisions, drawingPackages, floorCalibrations, floorRevisions, floors, projectGrids, projectRiserDrafts, projects, requestReceipts } from './schema.ts';
 
 type SaveRequest = Readonly<{
   requestId: string;
@@ -58,7 +58,7 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
     if (!floor) throw new RangeError('Floor was not found');
     const [previous] = await tx.select().from(floorRevisions)
       .where(eq(floorRevisions.floorId, floorKey)).orderBy(desc(floorRevisions.number)).limit(1);
-    const [verified] = await tx.select({ id: floorCalibrations.id, transform: floorCalibrations.transform }).from(floorCalibrations)
+    const [verified] = await tx.select({ id: floorCalibrations.id, transform: floorCalibrations.transform,gridEvidence:floorCalibrations.gridEvidence }).from(floorCalibrations)
       .where(and(eq(floorCalibrations.floorId, floorKey), eq(floorCalibrations.mappingVersion, floor.mappingVersion)))
       .orderBy(desc(floorCalibrations.id)).limit(1);
     if (request.setupCalibrationId !== undefined && request.mappingVersion === floor.mappingVersion &&
@@ -78,7 +78,10 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
       const [riserEvent]=await tx.select().from(projectRiserDrafts).where(eq(projectRiserDrafts.projectId,floor.projectId)).orderBy(desc(projectRiserDrafts.version)).limit(1);
       if(!riserEvent||riserEvent.id!==request.riserDraftId)throw new RevisionConflict('The riser draft changed. Reload before saving a drawing revision.');
       if(!riserEvent.draft.layouts.some(row=>row.floorId===floor.id)&&!previous?.riserDraftId)throw new RangeError('No riser draft for this floor.');
-      if(verified?.transform.status!=='confirmed')throw new RangeError('Confirm calibration before saving riser geometry.');
+      const [grid]=await tx.select().from(projectGrids).where(eq(projectGrids.projectId,floor.projectId));
+      const [root]=grid?await tx.select().from(floors).where(eq(floors.id,grid.referenceFloorId)):[];
+      const [rootCalibration]=root?await tx.select().from(floorCalibrations).where(and(eq(floorCalibrations.floorId,root.id),eq(floorCalibrations.mappingVersion,root.mappingVersion))).orderBy(desc(floorCalibrations.id)).limit(1):[];
+      if(!grid||rootCalibration?.id!==grid.referenceCalibrationId||verified?.transform.status!=='confirmed'||(verified.id!==grid.referenceCalibrationId&&verified.gridEvidence?.rootCalibrationId!==grid.referenceCalibrationId))throw new RangeError('Confirm the common building grid before saving riser geometry.');
       if(previous?.riserDraftId!==riserEvent.id&&!edits.length)edits.push({type:'underlay',value:previous?.underlay??{visible:true,opacity:0.35}});
     }
     if (!edits.length && previous && previous.mappingVersion === floor.mappingVersion && plotVersionId && previous.plotVersionId !== plotVersionId) {

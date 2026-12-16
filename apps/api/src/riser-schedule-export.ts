@@ -12,7 +12,7 @@ export function scheduleRows(schedule:RiserSchedule,project:string):(string|numb
     ...schedule.rows.flatMap(r=>[...r.floors.map(l=>[l.name,l.pair??'',l.system,l.zone,l.floor,l.fixtures,l.system==='HWR'?'HWR review':numeric(l.cold),l.system==='HWR'?'HWR review':numeric(l.hot),l.feed?'Linked':'Missing',l.confirmed?'Confirmed':'Pending',r.issues.join('; ')]),[r.name,'','','','TOTAL',r.fixtures,numeric(r.cold),numeric(r.hot),'','','']])
   ];
 }
-function xml(value:string){return value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function xml(value:string){return Array.from(value).filter(c=>c.charCodeAt(0)>=32||c==='\t'||c==='\n'||c==='\r').join('').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 function crc32(bytes:Buffer){let c=0xffffffff;for(const byte of bytes){c^=byte;for(let bit=0;bit<8;bit++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;}
 /** Minimal standards-compliant, uncompressed OOXML ZIP; no external spreadsheet package. */
 function zip(files:Record<string,string>){

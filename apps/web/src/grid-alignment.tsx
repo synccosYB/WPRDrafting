@@ -59,7 +59,7 @@ export function GridAlignment({path,version,source,evidence,reload}:{
     {options.error&&<p role="alert">{options.error.message}</p>}
     {!options.data&&!options.error&&<p>Loading reference floors…</p>}
     {options.data&&!options.data.references.length&&<p>Confirm a reference floor calibration before aligning another floor.</p>}
-    {Boolean(options.data?.references.length)&&<label>Reference floor<select value={choice} onChange={event=>{
+    {Boolean(options.data?.references.length)&&<label>Reference floor<select aria-label="Reference floor" value={choice} onChange={event=>{
       const next=options.data?.references.find(r=>r.floorId===event.target.value);
       setChoice(event.target.value);setConfirmed(false);
       if(next?.gridEvidence&&next.source.sourcePageId===source.sourcePageId&&next.source.sourceVersion===source.sourceVersion) {

@@ -597,8 +597,12 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   });
   expect(refCalibration.status()).toBe(200);
   await page.goto(targetSetup!);
+  const optionsResponse = page.waitForResponse(r=>r.url().endsWith('/grid-alignment')&&r.request().method()==='GET');
   await page.getByRole('button',{name:'3. Calibration'}).click();
-  await page.getByLabel('Reference floor',{exact:true}).selectOption({label:'QA typical third floor'});
+  const options = await optionsResponse;
+  expect(options.status(), await options.text()).toBe(200);
+  expect((await options.json()).references.map((r:{name:string})=>r.name)).toContain('QA typical third floor');
+  await page.getByRole('combobox',{name:'Reference floor',exact:true}).selectOption({label:'QA typical third floor'},{timeout:10000});
   for(const [name,x,y] of [['A','50','20'],['B','150','20'],['C','80','40']]) {
     for(const side of ['Reference','Target']) {
       await page.getByLabel(side+' '+name+' X',{exact:true}).fill(x!);

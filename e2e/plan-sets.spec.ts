@@ -630,7 +630,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('button',{name:'Save heating system',exact:true}).click();
   await expect(page.getByText('Heating system: Individual',{exact:true})).toBeVisible();
   // New riser working draft is independent of existing approved drawing revisions.
-  await page.getByText('Heating system: Individual',{exact:true}).click({timeout:10000});
+  await expect(page.getByRole('combobox',{name:'Heating system',exact:true})).not.toBeVisible();
   await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click({timeout:10000});
   const riserPanel=page.getByRole('region',{name:'Plumbing risers',exact:true});
   await expect(riserPanel.getByText('No saved riser points',{exact:true})).toBeVisible();

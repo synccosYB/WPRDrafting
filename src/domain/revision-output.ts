@@ -79,15 +79,30 @@ export function materialTakeoff(revision: Revision): TakeoffRow[] {
   return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b, 'en')).map(([, row]) => row);
 }
 
-export function takeoffCsv(rows: readonly TakeoffRow[]): string {
+function csvRows(headers: string, rows: readonly (readonly (string | number)[])[]): string {
   function cell(value: string | number) {
     if (typeof value === 'number') return String(value);
     const text = /^[\s\uFEFF]*[=+@-]/.test(value) || /^[\t\r\n]/.test(value) ? "'" + value : value;
     return '"' + text.replace(/"/g, '""') + '"';
   }
-  return [
-    'Discipline,Kind,Material,Nominal size,Description,Count,Length (mm)',
-    ...rows.map((row) => [row.discipline, row.kind, row.material, row.nominalSize, row.description,
-      row.count, row.lengthMm === null ? '' : row.lengthMm.toFixed(2)].map(cell).join(',')),
-  ].join('\r\n') + '\r\n';
+  return [headers, ...rows.map((row) => row.map(cell).join(','))].join('\r\n') + '\r\n';
+}
+
+const takeoffColumns = 'Discipline,Kind,Material,Nominal size,Description,Count,Length (mm)';
+function takeoffCells(row: TakeoffRow) {
+  return [row.discipline, row.kind, row.material, row.nominalSize, row.description, row.count,
+    row.lengthMm === null ? '' : row.lengthMm.toFixed(2)];
+}
+
+export function takeoffCsv(rows: readonly TakeoffRow[]): string {
+  return csvRows(takeoffColumns, rows.map(takeoffCells));
+}
+
+export const maximumExportSheets = 25;
+
+export function drawingSetTakeoff(sheets: readonly {
+  floorName: string; sheetNumber: string | null; revision: number; rows: TakeoffRow[];
+}[]): string {
+  return csvRows('Floor,Sheet,Revision,' + takeoffColumns, sheets.flatMap(({ floorName, sheetNumber, revision, rows }) =>
+    rows.map((row) => [floorName, sheetNumber ?? '', revision, ...takeoffCells(row)])));
 }

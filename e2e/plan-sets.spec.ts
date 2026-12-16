@@ -629,6 +629,36 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('combobox',{name:'Heating system',exact:true}).selectOption('individual');
   await page.getByRole('button',{name:'Save heating system',exact:true}).click();
   await expect(page.getByText('Heating system: Individual',{exact:true})).toBeVisible();
+  // New riser working draft is independent of existing approved drawing revisions.
+  await page.getByText('Heating system: Individual',{exact:true}).click();
+  await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click();
+  const riserPanel=page.getByRole('region',{name:'Plumbing risers',exact:true});
+  await expect(riserPanel.getByText('No saved riser points',{exact:true})).toBeVisible();
+  await riserPanel.getByRole('button',{name:'Place riser',exact:true}).click();
+  await expect(page.getByText('Tap to place riser',{exact:true})).toBeVisible();
+  await page.getByRole('img',{name:'Drawing canvas',exact:true}).click({position:{x:120,y:120}});
+  await expect(riserPanel.getByText('C1',{exact:true})).toBeVisible();
+  await expect(riserPanel.getByText(/Riser draft saved/)).toBeVisible();
+  const riserPath='/api/projects/'+id+'/risers';
+  let riserState=await (await page.request.get(riserPath)).json();
+  const alignedFloor=targetSetup!.split('/floors/')[1]!.split('/')[0]!;
+  const referenceFloor=referenceSetup!.split('/floors/')[1]!.split('/')[0]!;
+  const op=async(operation:object)=>{
+    const response=await page.request.post(riserPath,{headers:{'x-wpr-request':'1'},data:{requestId:randomUUID(),version:riserState.version,heatingVersion:riserState.heating.version,operation}});
+    expect(response.status(),await response.text()).toBe(200);riserState=await response.json();
+  };
+  await op({type:'follow',floorId:alignedFloor,targets:[referenceFloor],carryFixtures:true});
+  expect(riserState.draft.layouts.find((row:{floorId:string})=>row.floorId===referenceFloor).risers).toEqual([]);
+  await page.reload();
+  await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click();
+  await expect(riserPanel.getByText('C1',{exact:true})).toBeVisible();
+  await page.goto(referenceSetup!.replace(/\/setup$/,'/draft'));
+  await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click();
+  await expect(riserPanel.getByText(/Follows another floor here/)).toBeVisible();
+  await expect(riserPanel.getByText('C1',{exact:true})).toBeVisible();
+  await riserPanel.getByRole('button',{name:'Make active on this floor',exact:true}).click();
+  await expect(riserPanel.getByText(/Follows another floor here/)).toHaveCount(0);
+  await riserPanel.getByRole('button',{name:'Close risers'}).click();
   const retainedOriginal = await (await page.request.get(revisionUrl + '5')).json();
   expect(retainedOriginal.objects).toEqual(routed.objects);
 

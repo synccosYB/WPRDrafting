@@ -7,6 +7,7 @@ import { createPasswordLink, email, name, publicUserFields, readInput, requestSc
 import type { Database } from './db.ts';
 import type { AccountOptions } from './accounts.ts';
 import { digest } from './password.ts';
+import { registerRisers } from './risers.ts';
 import { floors, permissionChanges, projectChangeReceipts, projectHeatingSettings, projectMembers, projects, sessions, userPermissions, users } from './schema.ts';
 
 const projectInput = requestSchema.extend({
@@ -24,7 +25,9 @@ export function projectVisibility(db: Database, actor: Awaited<ReturnType<typeof
     .where(and(eq(projectMembers.projectId, projects.id), eq(projectMembers.userId, actor.id))));
 }
 
-export function registerWorkspace(app: FastifyInstance, { db, secret, sendLink }: AccountOptions) {
+export function registerWorkspace(app: FastifyInstance, options: AccountOptions) {
+  const { db, secret, sendLink } = options;
+  registerRisers(app, options);
   async function setMembers(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], id: string, members: string[]) {
     if (members.length) {
       const [active] = await tx.select({ count: sql<number>`count(*)::int` }).from(users)

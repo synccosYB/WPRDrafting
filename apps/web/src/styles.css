@@ -509,3 +509,8 @@ a.primary-link:hover { background: var(--navy-selected); }
   padding: 8px;
 }
 .acceptance-check input { width: 100%; }
+
+.sanitary-routing { display: grid; gap: 8px; padding: 10px; margin-bottom: 8px; }
+.sanitary-routing h2, .sanitary-routing p { margin: 0; }
+.sanitary-routing fieldset { display: grid; gap: 6px; min-width: 0; }
+.sanitary-routing input[type="number"] { width: 100%; }

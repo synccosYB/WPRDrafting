@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
-import { disciplines, drawingKinds, defaultUnderlay, isLine, maxCoordinateMm, maxDrawingObjects } from '../../../src/domain/drawing.ts';
+import { disciplines, drawingKinds, defaultUnderlay, isLine, maxCoordinateMm, maxDrawingEdits, maxDrawingObjects } from '../../../src/domain/drawing.ts';
 import type { DraftSession } from '../../../src/domain/drawing.ts';
 import type { PlanLine } from '../../../src/domain/plan-lines.ts';
 import { buildRevision } from '../../../src/domain/revisions.ts';
@@ -14,6 +14,7 @@ import { editablePoint } from './drawing-geometry.ts';
 import type { Mark, Tool } from './drawing-geometry.ts';
 import { DrawingInspector } from './drawing-inspector.tsx';
 import type { LayerSettings } from './drawing-inspector.tsx';
+import { SanitaryRouting } from './sanitary-routing.tsx';
 import { LoadState } from './projects.tsx';
 
 type History = { edits: Edit[]; redo: Edit[] };
@@ -55,6 +56,10 @@ function Editor({ path, projectId, initial, reload }: {
   const [feedback, setFeedback] = useState('');
   const [savedMessage, setSavedMessage] = useState('');
   const [aiOpen, setAiOpen] = useState(false);
+  const [routingOpen, setRoutingOpen] = useState(false);
+  const [pickingRiser, setPickingRiser] = useState(false);
+  const [riser, setRiser] = useState<Point | null>(null);
+  const [sanitaryPreview, setSanitaryPreview] = useState<DrawingObject[]>([]);
   const [aiPreview, setAiPreview] = useState<DrawingObject[]>([]);
   const [aiStage, setAiStage] = useState<StagedFixtures>();
   const aiAddIds = new Set(history.edits.flatMap((edit) => edit.type === 'add' ? [edit.object.id] : []));
@@ -123,6 +128,7 @@ function Editor({ path, projectId, initial, reload }: {
 
   function chooseTool(next: Tool) {
     setTool(next);
+    setPickingRiser(false);
     setAnchor(null);
     setFeedback('');
     if (next === 'pipe') setDiscipline('Plumbing');
@@ -202,6 +208,29 @@ function Editor({ path, projectId, initial, reload }: {
     return true;
   }
 
+  function applyRoutes(routes: DrawingObject[]) {
+    if (write.busy || objects.length + routes.length > maxDrawingObjects ||
+        history.edits.length + routes.length > maxDrawingEdits) {
+      setFeedback('Could not add routes. Save other pending edits or reduce the number of routes.');
+      return false;
+    }
+    if (!routes.every(valid)) return false;
+    setHistory((previous) => ({ edits: [...previous.edits, ...routes.map((object) => ({ type: 'add' as const, object }))], redo: [] }));
+    if (layers.hidden.has('Plumbing')) {
+      const hidden = new Set(layers.hidden);
+      hidden.delete('Plumbing');
+      setLayers({ ...layers, hidden });
+    }
+    setFeedback('');
+    setSavedMessage('');
+    return true;
+  }
+
+  function markRiser(point: Point) {
+    setRiser(point);
+    setPickingRiser(false);
+  }
+
   function save() {
     if (!count || write.busy || anchor) return;
     const review = aiActive && aiStage ? {
@@ -231,6 +260,7 @@ function Editor({ path, projectId, initial, reload }: {
     if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement ||
         (target instanceof HTMLElement && target.isContentEditable)) return;
     if (event.key === 'Escape') {
+      setPickingRiser(false);
       setAnchor(null);
       setFeedback('');
       return;
@@ -243,8 +273,10 @@ function Editor({ path, projectId, initial, reload }: {
   }
 
   const canvasProps = {
-    session, objects: visible, marks, underlay, proposals: aiOpen ? aiPreview : undefined, lines: [], snap: layers.snap, tool, frozen: write.busy,
-    selected, anchor, cursor, setCursor, select: setSelected, place, move: replace,
+    session, objects: visible, marks, underlay, proposals: aiOpen ? aiPreview : undefined, lines: [], snap: layers.snap,
+    sanitaryPreview: routingOpen ? sanitaryPreview : undefined, riser: routingOpen ? riser : undefined,
+    tool: pickingRiser ? 'fixture' as const : tool, frozen: write.busy,
+    selected, anchor, cursor, setCursor, select: setSelected, place: pickingRiser ? markRiser : place, move: replace,
   };
   const scaleReady = session.calibration?.status === 'confirmed' && session.source;
   return <section className="drawing-page" onKeyDown={key} aria-label="Drafting workspace">
@@ -290,7 +322,7 @@ function Editor({ path, projectId, initial, reload }: {
           <span>{session.pendingCalibration ? 'Calibration pending save' : scaleReady ? 'Calibrated' : <a href={path + '/setup'}>Unconfirmed calibration</a>}</span>
           <span>{count} pending {count === 1 ? 'change' : 'changes'}</span>
         </div>
-        {tool !== 'select' && tool !== 'pan' && <div className="drawing-placement">
+        {!pickingRiser && tool !== 'select' && tool !== 'pan' && <div className="drawing-placement">
           <label>Drawing discipline<select value={discipline}
             onChange={(event) => setDiscipline(disciplines.find((item) => item === event.target.value) ?? 'Plumbing')}>
             {disciplines.map((name) => <option key={name}>{name}</option>)}
@@ -314,6 +346,19 @@ function Editor({ path, projectId, initial, reload }: {
         <button type="button" className="secondary drawing-ai-toggle" aria-expanded={aiOpen} onClick={() => setAiOpen(!aiOpen)}>AI drafting</button>
         {aiOpen && <AiDrafting path={path} session={session} busy={write.busy} staged={aiActive ? aiStage?.jobId ?? null : null}
           onStage={stageFixtures} setPreview={setAiPreview} />}
+        {scaleReady && base?.transform?.status === 'confirmed' && base.mappingVersion === session.mapping.version &&
+          !session.pendingCalibration && <>
+          <button type="button" className="secondary drawing-ai-toggle" aria-expanded={routingOpen}
+            onClick={() => {
+              setRoutingOpen(!routingOpen);
+              setPickingRiser(false);
+              if (routingOpen) setRiser(null);
+            }}>Sanitary routing</button>
+          {routingOpen && <SanitaryRouting key={base.number} current={objects} saved={base.objects} source={scaleReady}
+            calibration={base.transform} riser={riser} picking={pickingRiser} disabled={write.busy}
+            onPick={() => { setAnchor(null); setTool('select'); setPickingRiser(!pickingRiser); }}
+            onRiser={markRiser} preview={setSanitaryPreview} onApply={applyRoutes} />}
+        </>}
         <DrawingInspector objects={objects} selected={active} choose={setSelected} replace={replace} remove={remove}
           layers={layers} setLayers={setLayers} underlay={underlay} setUnderlay={setUnderlay} disabled={write.busy} />
         <label className="drawing-inspector-width inline">Panel width<input type="range" min="320" max="600" step="20"

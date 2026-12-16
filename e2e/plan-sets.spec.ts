@@ -572,6 +572,25 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   const foreignSelection = new URLSearchParams({ sheet: foreignFloor + ':1' });
   expect((await page.request.get(`${exportPath}/pdf?${foreignSelection}`)).status()).toBe(404);
 
+  // Reuse the original, now-unlinked source page for two independent typical floors.
+  await page.goto(`/projects/${id}/plans`);
+  await sheetList.getByRole('button', { name: /^A-101 / }).click();
+  await page.getByLabel('Create a drafting floor from this sheet').check();
+  await page.getByLabel('Floor name', { exact: true }).fill('QA typical third floor');
+  await page.getByRole('button', { name: 'Save sheet', exact: true }).click();
+  await expect(page.getByLabel('Create another drafting floor from this sheet')).toBeVisible();
+  await page.getByLabel('Create another drafting floor from this sheet').check();
+  await page.getByLabel('Floor name', { exact: true }).fill('QA typical fourth floor');
+  await page.getByRole('button', { name: 'Save sheet', exact: true }).click();
+  await expect(page.getByText('Linked drafting floors (2)', { exact: true })).toBeVisible();
+  await expect(sheetList.getByRole('listitem')).toHaveCount(50);
+  await expect(page.getByRole('link', { name: 'Open QA typical third floor' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open QA typical fourth floor' })).toBeVisible();
+  await page.getByRole('link', { name: 'Open QA typical fourth floor' }).click();
+  await expect(page.getByRole('heading', { name: 'QA typical fourth floor', exact: true })).toBeVisible();
+  const retainedOriginal = await (await page.request.get(revisionUrl + '5')).json();
+  expect(retainedOriginal.objects).toEqual(routed.objects);
+
   if (page.viewportSize()!.width <= 760) await page.getByRole('button', { name: 'Open workspace menu' }).click();
   await page.getByRole('link', { name: 'AI Usage', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'AI Usage' })).toBeVisible();

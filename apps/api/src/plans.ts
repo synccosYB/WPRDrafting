@@ -2,7 +2,7 @@ import multipart from '@fastify/multipart';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { planSetOrder } from '../../../src/domain/sheet-order.ts';
+import { compareFloorNames, planSetOrder } from '../../../src/domain/sheet-order.ts';
 import type { SheetOrderInput } from '../../../src/domain/sheet-order.ts';
 import { maxPlanBytes, maxPlanPages, planChunkBytes, sheetPurposes } from '../../../src/domain/plan-sheets.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
@@ -45,6 +45,7 @@ const reviewInput = requestSchema.extend({
   purpose: z.enum(sheetPurposes.map(([key]) => key)),
   createFloor: z.boolean().default(false),
   floorName: z.string().trim().max(120).optional(),
+  createAdditionalFloor: z.boolean().optional(),
 });
 
 export async function registerPlans(app: FastifyInstance, db: Database, storage?: PlanStorage) {
@@ -134,11 +135,17 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const [set] = await setFile(projectId, setId);
     if (!set) throw new RequestError(404, 'Plan set was not found.');
     const plot = await planPlot(db, set.file);
-    const sheets = await db.select({
-      ...sheetFields,
-      floorId: floors.id,
-    }).from(planSheets).leftJoin(floors, and(eq(floors.sourcePageId, planSheets.id), eq(floors.projectId, projectId)))
-      .where(eq(planSheets.planSetId, setId)).orderBy(asc(planSheets.page));
+    const [pages, linked] = await Promise.all([
+      db.select(sheetFields).from(planSheets).where(eq(planSheets.planSetId, setId)).orderBy(asc(planSheets.page)),
+      db.select({ id: floors.id, name: floors.name, sheetId: floors.sourcePageId })
+        .from(floors).innerJoin(planSheets, eq(floors.sourcePageId, planSheets.id))
+        .where(and(eq(floors.projectId, projectId), eq(planSheets.planSetId, setId))),
+    ]);
+    const sheets = pages.map((sheet) => {
+      const linkedFloors = linked.filter((floor) => floor.sheetId === sheet.id).sort(compareFloorNames)
+        .map(({ id, name }) => ({ id, name }));
+      return { ...sheet, floorId: linkedFloors[0]?.id ?? null, linkedFloors };
+    });
     return { id: setId, name: set.file.name, pageCount: set.plan.pageCount, sheets, cadSheets: set.file.cadSheets,
       plotVersionId: plot.id, canRegenerate: actor.role === 'admin' && Boolean(set.file.dwgSha256) };
   });
@@ -210,6 +217,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     if (input.createFloor && (input.purpose !== 'floor_plan' || !input.floorName)) {
       throw new RequestError(400, 'To create a floor, select Floor plan and enter a floor name.');
     }
+    if (input.createAdditionalFloor && !input.createFloor) throw new RequestError(400, 'Select Create a drafting floor to add another floor.');
     const payloadHash = digest(JSON.stringify({ projectId, setId, page, ...input }));
     return db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${actor.id + ':sheet:' + input.requestId}, 0))`);
@@ -220,6 +228,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
         if (receipt.payloadHash !== payloadHash) throw new RequestError(409, 'That request ID was already used.');
         return receipt.result;
       }
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'floor-mapping:' + projectId}, 0))`);
       const [plan] = await tx.select({ version: planSets.indexVersion, checksum: planFiles.sha256 }).from(planSets)
         .innerJoin(planFiles, eq(planFiles.id, planSets.fileId))
         .where(and(eq(planSets.id, setId), eq(planSets.projectId, projectId)));
@@ -234,9 +243,14 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
         sheetNumber: input.sheetNumber || null, title: input.title || null, purpose: input.purpose,
         floorRange: input.floorRange || null, reviewedBy: actor.id, reviewedAt: new Date(), reviewVersion,
       }).where(eq(planSheets.id, sheet.id));
-      let [floor] = await tx.select({ id: floors.id }).from(floors)
+      const assigned = await tx.select({ id: floors.id, name: floors.name }).from(floors)
         .where(and(eq(floors.projectId, projectId), eq(floors.sourcePageId, sheet.id)));
-      if (!floor && input.createFloor) {
+      if (assigned.length > 1 && input.purpose !== 'floor_plan') throw new RequestError(409, 'Unlink the additional floors before changing the shared floor-plan purpose.');
+      let floor: { id: string } | undefined = assigned.sort(compareFloorNames)[0];
+      if (input.createFloor && (!floor || input.createAdditionalFloor)) {
+        const [duplicate] = await tx.select({ id: floors.id }).from(floors)
+          .where(and(eq(floors.projectId, projectId), sql`lower(trim(${floors.name})) = lower(${input.floorName!})`)).limit(1);
+        if (duplicate) throw new RequestError(409, 'A floor with this name already exists. Link it from Floor setup instead.');
         [floor] = await tx.insert(floors).values({
           projectId, name: input.floorName!, mappingVersion: 1,
           sourcePageId: sheet.id, sourceVersion: plan.version, sourceChecksum: plan.checksum,

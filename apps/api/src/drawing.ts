@@ -4,11 +4,11 @@ import { PDFDocument, PrintScaling } from 'pdf-lib';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { worldPoint } from '../../../src/domain/calibration.ts';
-import { disciplines, drawingKinds, isLine, maxCoordinateMm, maxDrawingEdits, maxDrawingPoints, sameCalibration } from '../../../src/domain/drawing.ts';
+import { disciplines, drawingKinds, isLine, maxCoordinateMm, maxDrawingEdits, maxDrawingObjects, maxDrawingPoints, sameCalibration } from '../../../src/domain/drawing.ts';
 import type { DraftSession } from '../../../src/domain/drawing.ts';
 import { drawingSetTakeoff, materialTakeoff, maximumExportSheets, takeoffCsv } from '../../../src/domain/revision-output.ts';
 import type { RevisionOutput } from '../../../src/domain/revision-output.ts';
-import { RevisionConflict } from '../../../src/domain/revisions.ts';
+import { buildRevision, RevisionConflict } from '../../../src/domain/revisions.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
 import type { Database } from './db.ts';
 import { calibrationSource, linkedSheet } from './floor-setup.ts';
@@ -19,7 +19,7 @@ import type { AiRuntime } from './ai-jobs.ts';
 import { drawingPdf } from './drawing-pdf.ts';
 import type { PlanStorage } from './plan-storage.ts';
 import { saveRevision } from './revision-store.ts';
-import { floorCalibrations, floorDetailConfirmations, floorRevisions, floors, planFiles, planSets, planSheets, projects, users } from './schema.ts';
+import { floorCalibrations, floorDetailConfirmations, floorRevisions, floors, floorWorkingDrafts, planFiles, planSets, planSheets, projects, users } from './schema.ts';
 import { projectVisibility } from './workspace.ts';
 
 const route = '/api/projects/:projectId/floors/:floorId';
@@ -52,14 +52,19 @@ const object = z.object({
   return Boolean(first && rest.some(({ x, y }) => x !== first.x || y !== first.y));
 }, { message: 'Linework needs two distinct points. A symbol or note uses one point.', path: ['points'] });
 
+const objectEdit = z.object({ type: z.literal(['add', 'replace']), object });
+const edits = z.array(z.discriminatedUnion('type', [
+  objectEdit,
+  z.object({ type: z.literal('delete'), id: uuid }),
+  z.object({ type: z.literal('underlay'), value: z.object({ visible: z.boolean(), opacity: z.number().min(0).max(1) }) }),
+])).max(maxDrawingEdits);
 const saveInput = requestSchema.extend({
   baseRevision: version, mappingVersion: version, setupCalibrationId: version.nullable().optional(),
-  aiReview: aiSaveInput.optional(),
-  edits: z.array(z.discriminatedUnion('type', [
-    z.object({ type: z.literal(['add', 'replace']), object }),
-    z.object({ type: z.literal('delete'), id: uuid }),
-    z.object({ type: z.literal('underlay'), value: z.object({ visible: z.boolean(), opacity: z.number().min(0).max(1) }) }),
-  ])).max(maxDrawingEdits),
+  aiReview: aiSaveInput.optional(), workingDraftVersion: uuid.optional(), edits,
+});
+const workingDraftInput = requestSchema.extend({
+  baseRevision: version, mappingVersion: version, calibrationId: version.nullable(), previousVersion: uuid.nullable(),
+  content: z.object({ edits, aiStage: aiSaveInput.extend({ edits: z.array(objectEdit).max(maxDrawingObjects) }).optional() }),
 });
 
 export function registerDrawing(app: FastifyInstance, db: Database, planStorage?: PlanStorage, ai?: AiRuntime) {
@@ -75,7 +80,7 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
   }
 
   app.get(route + '/drawing', async (request): Promise<DraftSession> => {
-    const { project, floorId, projectId } = await access(request);
+    const { actor, project, floorId, projectId } = await access(request);
     return db.transaction(async (tx) => {
       const [floor] = await tx.select().from(floors).where(and(eq(floors.id, floorId), eq(floors.projectId, projectId)));
       if (!floor) throw new RequestError(404, 'Floor was not found.');
@@ -87,6 +92,11 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
       const [details] = await tx.select({ name: sql<string | null>`${floorDetailConfirmations.decisions} -> 'floorName' ->> 'value'` })
         .from(floorDetailConfirmations).where(and(eq(floorDetailConfirmations.floorId, floorId), eq(floorDetailConfirmations.mappingVersion, floor.mappingVersion)))
         .orderBy(desc(floorDetailConfirmations.id)).limit(1);
+      const [workingDraft] = await tx.select({
+        version: floorWorkingDrafts.version, baseRevision: floorWorkingDrafts.baseRevision,
+        mappingVersion: floorWorkingDrafts.mappingVersion, calibrationId: floorWorkingDrafts.calibrationId,
+        content: floorWorkingDrafts.content,
+      }).from(floorWorkingDrafts).where(and(eq(floorWorkingDrafts.floorId, floorId), eq(floorWorkingDrafts.actorId, actor.id)));
       const source = await linkedSheet(tx, floor);
       const savedTransform = revision?.mappingVersion === floor.mappingVersion ? revision.transform : null;
       return {
@@ -96,9 +106,54 @@ export function registerDrawing(app: FastifyInstance, db: Database, planStorage?
         calibration: verified?.transform ?? savedTransform,
         calibrationId: verified?.id ?? null,
         pendingCalibration: Boolean(verified && !sameCalibration(savedTransform, verified.transform)),
-        revision: revision ?? null,
+        revision: revision ?? null, workingDraft,
       };
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
+  app.post(route + '/working-draft', { bodyLimit: 8 * 1024 * 1024 }, async (request) => {
+    const { actor, floorId } = await access(request);
+    const input = writeInput(workingDraftInput, request);
+    return db.transaction(async (tx) => {
+      const [floor] = await tx.select().from(floors).where(eq(floors.id, floorId)).for('update');
+      if (!floor) throw new RequestError(404, 'Floor was not found.');
+      const [base] = await tx.select().from(floorRevisions).where(eq(floorRevisions.floorId, floorId))
+        .orderBy(desc(floorRevisions.number)).limit(1);
+      const [calibration] = await tx.select({ id: floorCalibrations.id }).from(floorCalibrations)
+        .where(and(eq(floorCalibrations.floorId, floorId), eq(floorCalibrations.mappingVersion, floor.mappingVersion)))
+        .orderBy(desc(floorCalibrations.id)).limit(1);
+      if ((base?.number ?? 0) !== input.baseRevision || floor.mappingVersion !== input.mappingVersion ||
+          (calibration?.id ?? null) !== input.calibrationId) {
+        throw new RequestError(409, 'The revision or floor setup changed. Your current edits are still open in this tab.');
+      }
+      const key = and(eq(floorWorkingDrafts.floorId, floorId), eq(floorWorkingDrafts.actorId, actor.id));
+      const [current] = await tx.select().from(floorWorkingDrafts).where(key);
+      if (current?.version === input.requestId) return { version: input.requestId };
+      if ((current?.version ?? null) !== input.previousVersion) {
+        throw new RequestError(409, 'This draft changed in another tab. Your current edits are still open in this tab.');
+      }
+      if (input.content.edits.length) {
+        try {
+          const draft = buildRevision(base ?? null, {
+            version: floor.mappingVersion, sourcePageId: floor.sourcePageId,
+            sourceVersion: floor.sourceVersion, sourceChecksum: floor.sourceChecksum,
+          }, { ...input, edits: input.content.edits });
+          if (draft.objects.length > maxDrawingObjects && draft.objects.length > (base?.objects.length ?? 0)) {
+            throw new RangeError('The draft exceeds the drawing object limit.');
+          }
+        } catch (error) {
+          if (error instanceof RangeError) throw new RequestError(422, error.message);
+          throw error;
+        }
+      }
+      const values = {
+        version: input.requestId, baseRevision: input.baseRevision, mappingVersion: input.mappingVersion,
+        calibrationId: input.calibrationId, content: input.content,
+      };
+      await tx.insert(floorWorkingDrafts).values({ floorId, actorId: actor.id, ...values })
+        .onConflictDoUpdate({ target: [floorWorkingDrafts.floorId, floorWorkingDrafts.actorId], set: values });
+      return { version: input.requestId };
+    });
   });
 
   app.get(route + '/revisions', async (request) => {

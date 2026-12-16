@@ -1,13 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
 import { disciplines, drawingKinds, defaultUnderlay, isLine, maxCoordinateMm, maxDrawingEdits, maxDrawingObjects } from '../../../src/domain/drawing.ts';
-import type { DraftSession } from '../../../src/domain/drawing.ts';
+import type { DraftSession, StagedFixtures } from '../../../src/domain/drawing.ts';
 import type { PlanLine } from '../../../src/domain/plan-lines.ts';
 import { buildRevision } from '../../../src/domain/revisions.ts';
 import type { DrawingObject, Edit, Revision, Underlay } from '../../../src/domain/revisions.ts';
 import type { Point } from '../../../src/domain/calibration.ts';
 import { AiDrafting } from './ai-drafting.tsx';
-import type { StagedFixtures } from './ai-drafting.tsx';
 import { useLoad, useWrite } from './api.ts';
 import { DrawingCanvas } from './drawing-canvas.tsx';
 import { editablePoint } from './drawing-geometry.ts';
@@ -16,9 +15,10 @@ import { DrawingInspector } from './drawing-inspector.tsx';
 import type { LayerSettings } from './drawing-inspector.tsx';
 import { SanitaryRouting } from './sanitary-routing.tsx';
 import { LoadState } from './projects.tsx';
+import { emptyDraft, recoverDraft, useWorkingDraft } from './working-draft.ts';
 
 type History = { edits: Edit[]; redo: Edit[] };
-const emptyHistory: History = { edits: [], redo: [] };
+const emptyHistory: History = { edits: emptyDraft.edits, redo: [] };
 const emptyObjects: readonly DrawingObject[] = [];
 const tools: readonly (readonly [Tool, string])[] = [['select', 'Select'], ['pan', 'Pan'], ...drawingKinds];
 
@@ -45,7 +45,8 @@ function Editor({ path, projectId, initial, reload }: {
 }) {
   const write = useWrite();
   const [session, setSession] = useState(initial);
-  const [history, setHistory] = useState<History>(emptyHistory);
+  const recovered = recoverDraft(initial);
+  const [history, setHistory] = useState<History>(() => ({ edits: recovered.edits, redo: [] }));
   const [tool, setTool] = useState<Tool>('select');
   const [discipline, setDiscipline] = useState<DrawingObject['discipline']>('Plumbing');
   const [anchor, setAnchor] = useState<Point | null>(null);
@@ -61,7 +62,12 @@ function Editor({ path, projectId, initial, reload }: {
   const [riser, setRiser] = useState<Point | null>(null);
   const [sanitaryPreview, setSanitaryPreview] = useState<DrawingObject[]>([]);
   const [aiPreview, setAiPreview] = useState<DrawingObject[]>([]);
-  const [aiStage, setAiStage] = useState<StagedFixtures>();
+  const [aiStage, setAiStage] = useState<StagedFixtures | undefined>(recovered.aiStage);
+  const draftContent = useMemo(() => ({
+    edits: history.edits.length ? history.edits : emptyDraft.edits,
+    aiStage: history.edits.length ? aiStage : undefined,
+  }), [history.edits, aiStage]);
+  const autosave = useWorkingDraft(path, session, draftContent, write.busy);
   const aiAddIds = new Set(history.edits.flatMap((edit) => edit.type === 'add' ? [edit.object.id] : []));
   const aiActive = aiStage?.edits.some(({ object }) => aiAddIds.has(object.id));
 
@@ -90,16 +96,6 @@ function Editor({ path, projectId, initial, reload }: {
     }
     return result.filter(({ object }) => !layers.hidden.has(object.discipline));
   }, [base, history.edits.length, layers.hidden, layers.marks, objects]);
-
-  useEffect(() => {
-    if (!history.edits.length) return;
-    function warn(event: BeforeUnloadEvent) {
-      event.preventDefault();
-      event.returnValue = true;
-    }
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [history.edits.length]);
 
   function append(edit: Edit) {
     if (write.busy) return;
@@ -232,7 +228,7 @@ function Editor({ path, projectId, initial, reload }: {
   }
 
   function save() {
-    if (!count || write.busy || anchor) return;
+    if (!count || write.busy || autosave.syncing || autosave.stale || anchor) return;
     const review = aiActive && aiStage ? {
       jobId: aiStage.jobId, review: {
         ...aiStage.review,
@@ -247,8 +243,10 @@ function Editor({ path, projectId, initial, reload }: {
     void write.run<{ revision: Revision }>(path + '/revisions', {
       baseRevision: base?.number ?? 0, mappingVersion: session.mapping.version,
       setupCalibrationId: session.calibrationId, edits: history.edits, aiReview: review,
+      workingDraftVersion: autosave.version ?? undefined,
     }, ({ revision }) => {
-      setSession({ ...session, revision, pendingCalibration: false, calibration: revision.transform });
+      setSession({ ...session, revision, pendingCalibration: false, calibration: revision.transform, workingDraft: undefined });
+      autosave.revisionSaved();
       setHistory(emptyHistory);
       setAiStage(undefined);
       setSavedMessage(`Revision ${revision.number} saved.`);
@@ -305,13 +303,20 @@ function Editor({ path, projectId, initial, reload }: {
         <button type="button" className="secondary" disabled={!history.edits.length || write.busy} onClick={undo}>Undo</button>
         <button type="button" className="secondary" disabled={!history.redo.length || write.busy} onClick={redo}>Redo</button>
       </div>
-      <button type="button" className="drawing-save" disabled={!count || write.busy || Boolean(anchor)}
+      <button type="button" className="drawing-save" disabled={!count || write.busy || autosave.syncing || autosave.stale || Boolean(anchor)}
         onClick={save}>{write.busy ? 'Saving…' : `Save revision${count ? ` (${count})` : ''}`}</button>
     </div>
     {write.error && <div className="error drawing-feedback" role="alert">{write.error}{' '}
       <button className="secondary" type="button" disabled={write.busy} onClick={() => {
         if ((!history.edits.length && !anchor) || window.confirm('Discard unsaved edits and reload the latest revision?')) reload();
       }}>Reload drawing</button></div>}
+    {autosave.stale && <div className="error drawing-feedback" role="alert">
+      An older working draft uses a different revision or floor setup. It cannot be applied to this drawing safely.{' '}
+      <button type="button" className="secondary" disabled={autosave.syncing} onClick={autosave.discard}>Discard older working draft</button>
+    </div>}
+    {autosave.error && !write.error && <div className="error drawing-feedback" role="alert">Autosave failed. {autosave.error}{' '}
+      <button type="button" className="secondary" onClick={autosave.stale ? autosave.discard : autosave.retry}>Retry autosave</button>
+    </div>}
     {feedback && <p className="error drawing-feedback" role="alert">{feedback}</p>}
     {savedMessage && <p className="sr-only" role="status">{savedMessage}</p>}
     <div className="drawing-layout" style={{ '--drawing-inspector-width': `${inspectorWidth}px` } as CSSProperties}>
@@ -321,6 +326,9 @@ function Editor({ path, projectId, initial, reload }: {
           <span>{cursor ? `X ${cursor.x.toFixed(2)} · Y ${cursor.y.toFixed(2)} mm` : 'World coordinates in mm'}</span>
           <span>{session.pendingCalibration ? 'Calibration pending save' : scaleReady ? 'Calibrated' : <a href={path + '/setup'}>Unconfirmed calibration</a>}</span>
           <span>{count} pending {count === 1 ? 'change' : 'changes'}</span>
+          {!autosave.stale && (history.edits.length > 0 || autosave.dirty) && <span role="status">
+            {autosave.error ? 'Draft unsaved' : autosave.dirty ? 'Autosaving draft…' : 'Draft autosaved'}
+          </span>}
         </div>
         {!pickingRiser && tool !== 'select' && tool !== 'pan' && <div className="drawing-placement">
           <label>Drawing discipline<select value={discipline}

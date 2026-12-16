@@ -4,6 +4,7 @@ import type { Calibration } from "../../../src/domain/calibration.ts";
 import type { CalibrationCheck, FloorCalibrationInput, FloorDecisions, FloorSuggestions } from "../../../src/domain/floor-setup.ts";
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, doublePrecision, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import type { DraftEdits } from '../../../src/domain/drawing.ts';
 import type { Revision } from '../../../src/domain/revisions.ts';
 import type { ReadFromPlan, SheetPurpose } from "../../../src/domain/plan-sheets.ts";
 import type { AiBatch } from './ai-batches.ts';
@@ -64,6 +65,16 @@ export const floorRevisions = pgTable('floor_revisions', {
   unique('floor_revisions_floor_number_unique').on(table.floorId, table.number),
   check('floor_revision_number_valid', sql`${table.number} > 0 and ${table.mappingVersion} >= 0`),
 ]);
+
+export const floorWorkingDrafts = pgTable('floor_working_drafts', {
+  floorId: uuid('floor_id').notNull().references(() => floors.id, { onDelete: 'cascade' }),
+  actorId: uuid('actor_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  version: uuid().notNull(),
+  baseRevision: integer('base_revision').notNull(),
+  mappingVersion: integer('mapping_version').notNull(),
+  calibrationId: integer('calibration_id'),
+  content: jsonb().notNull().$type<DraftEdits>(),
+}, (table) => [primaryKey({ columns: [table.floorId, table.actorId] })]);
 
 export const requestReceipts = pgTable('request_receipts', {
   id: uuid().primaryKey().defaultRandom(),

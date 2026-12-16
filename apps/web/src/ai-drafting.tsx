@@ -2,13 +2,12 @@ import { useEffect, useState } from 'react';
 import { fixtureTypes } from '../../../src/domain/ai-drafting.ts';
 import type { AiJobView, AiReferenceOptions, FixtureReview, FixtureSuggestion, FixtureType, ReferenceMode } from '../../../src/domain/ai-drafting.ts';
 import { sheetToWorld } from '../../../src/domain/calibration.ts';
-import type { DraftSession } from '../../../src/domain/drawing.ts';
+import type { DraftSession, StagedFixtures } from '../../../src/domain/drawing.ts';
 import type { DrawingObject, Edit } from '../../../src/domain/revisions.ts';
 import { formatAiCharge } from './ai-usage.tsx';
 import { api, useWrite } from './api.ts';
 
 type FixtureEdit = Extract<Edit, { type: 'add' | 'replace' }>;
-export type StagedFixtures = { jobId: string; review: FixtureReview; edits: FixtureEdit[] };
 type Jobs = { enabled: boolean; ready: boolean; jobs: AiJobView[]; references: AiReferenceOptions };
 
 export function AiDrafting({ path, session, busy, staged, onStage, setPreview }: {

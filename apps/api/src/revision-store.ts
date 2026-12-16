@@ -6,7 +6,7 @@ import type { Edit } from '../../../src/domain/revisions.ts';
 import { matchesSeedEdits, reviewedFixtures } from './ai-jobs.ts';
 import type { AiRuntime } from './ai-jobs.ts';
 import type { Database } from './db.ts';
-import { aiDecisions, floorCalibrations, floorRevisions, floors, requestReceipts } from './schema.ts';
+import { aiDecisions, floorCalibrations, floorRevisions, floors, floorWorkingDrafts, requestReceipts } from './schema.ts';
 
 type SaveRequest = Readonly<{
   requestId: string;
@@ -14,6 +14,7 @@ type SaveRequest = Readonly<{
   mappingVersion: number;
   setupCalibrationId?: number | null;
   edits: readonly Edit[];
+  workingDraftVersion?: string;
   aiReview?: { jobId: string; review: FixtureReview };
 }>;
 
@@ -24,7 +25,7 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
   return db.transaction(async (tx) => {
     const payload = JSON.stringify({
       action: 'saveRevision', floorId: floorKey, baseRevision: request.baseRevision,
-      mappingVersion: request.mappingVersion, setupCalibrationId: request.setupCalibrationId, edits: request.edits, aiReview: request.aiReview,
+      mappingVersion: request.mappingVersion, setupCalibrationId: request.setupCalibrationId, edits: request.edits, aiReview: request.aiReview, workingDraftVersion: request.workingDraftVersion,
     });
     const [fingerprint] = (await tx.execute<{ hash: string }>(sql`
       select encode(sha256(convert_to((${payload}::jsonb)::text, 'UTF8')), 'hex') as hash
@@ -78,6 +79,10 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
     if (request.aiReview) await tx.insert(aiDecisions).values({
       jobId: request.aiReview.jobId, review: request.aiReview.review, decision: 'applied', revisionId: saved.revisionId,
     });
+    if (request.workingDraftVersion) await tx.delete(floorWorkingDrafts).where(and(
+      eq(floorWorkingDrafts.floorId, floorKey), eq(floorWorkingDrafts.actorId, actor),
+      eq(floorWorkingDrafts.version, request.workingDraftVersion),
+    ));
     await tx.insert(requestReceipts).values({
       requestId, actorId: actor, payloadHash: fingerprint.hash, result: saved,
     });

@@ -1,6 +1,7 @@
+import type { FixtureReview } from './ai-drafting.ts';
 import type { Calibration } from './calibration.ts';
 import type { CalibrationSource } from './floor-setup.ts';
-import type { DrawingObject, Mapping, Revision } from './revisions.ts';
+import type { DrawingObject, Edit, Mapping, Revision } from './revisions.ts';
 
 export const drawingKinds = [
   ['pipe', 'Pipe'], ['duct', 'Duct'], ['fixture', 'Fixture'], ['head', 'Sprinkler head'], ['note', 'Note'],
@@ -12,6 +13,18 @@ export const maxDrawingEdits = 20_000;
 export const maxCoordinateMm = 1e10;
 export const defaultUnderlay = { visible: true, opacity: 0.35 } as const;
 
+export type StagedFixtures = { jobId: string; review: FixtureReview; edits: Extract<Edit, { type: 'add' | 'replace' }>[] };
+
+export type DraftEdits = { edits: Edit[]; aiStage?: StagedFixtures };
+
+export type WorkingDraft = {
+  version: string;
+  baseRevision: number;
+  mappingVersion: number;
+  calibrationId: number | null;
+  content: DraftEdits;
+};
+
 export type DraftSession = {
   projectName: string;
   floorName: string;
@@ -21,6 +34,7 @@ export type DraftSession = {
   calibrationId: number | null;
   pendingCalibration: boolean;
   revision: Revision | null;
+  workingDraft?: WorkingDraft;
 };
 
 export function isLine(kind: DrawingObject['kind']) {

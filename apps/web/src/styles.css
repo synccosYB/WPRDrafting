@@ -516,3 +516,9 @@ a.primary-link:hover { background: var(--navy-selected); }
 .sanitary-routing h2, .sanitary-routing p { margin: 0; }
 .sanitary-routing fieldset { display: grid; gap: 6px; min-width: 0; }
 .sanitary-routing input[type="number"] { width: 100%; }
+
+.heating-system-compact { position: relative; min-width: 0; font-size: 12px; }
+.heating-system-compact summary { cursor: pointer; color: var(--blue); font-weight: 600; }
+.heating-system-compact .heating-system-content { position: absolute; z-index: 12; right: 0; top: 100%; width: min(320px, 85vw); background: var(--surface); padding: 12px; border: 1px solid var(--line); border-radius: var(--panel-radius); box-shadow: var(--floating-shadow); }
+.heating-system-compact form, .heating-system-compact label { min-width: 0; width: 100%; }
+@media (max-width: 760px) { .heating-system-compact .heating-system-content { left: 0; right: auto; } }

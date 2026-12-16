@@ -39,6 +39,19 @@ test('drawing endpoints authorize project access and serialize saves by differen
   const post = (cookie: string, payload: object) => app.inject({
     method: 'POST', url: path + '/revisions', headers: { cookie, 'x-wpr-request': '1' }, payload,
   });
+  const heatingPath = '/api/projects/'+projectId+'/heating-system';
+  const getHeating=(cookie:string)=>app.inject({url:heatingPath,headers:{cookie}});
+  const setHeating=(cookie:string,payload:object)=>app.inject({method:'POST',url:heatingPath,headers:{cookie,'x-wpr-request':'1'},payload});
+  assert.deepEqual((await getHeating(first)).json(),{mode:null,version:0});
+  assert.equal((await getHeating(outsider)).statusCode,404);
+  const initialHeating={requestId:randomUUID(),mode:'central',version:0};
+  assert.equal((await setHeating(outsider,initialHeating)).statusCode,404);
+  assert.deepEqual((await setHeating(first,initialHeating)).json(),{mode:'central',version:1});
+  assert.deepEqual((await setHeating(first,initialHeating)).json(),{mode:'central',version:1});
+  assert.deepEqual((await getHeating(second)).json(),{mode:'central',version:1});
+  assert.equal((await setHeating(second,{requestId:randomUUID(),mode:'individual',version:0})).statusCode,409);
+  assert.deepEqual((await setHeating(second,{requestId:randomUUID(),mode:'individual',version:1})).json(),{mode:'individual',version:2});
+  assert.deepEqual((await getHeating(first)).json(),{mode:'individual',version:2});
   const drawing = await get(first, '/drawing');
   assert.equal(drawing.statusCode, 200, drawing.body);
   assert.equal(drawing.json().revision, null);

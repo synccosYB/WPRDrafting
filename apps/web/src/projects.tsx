@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useLoad, useWrite } from './api.ts';
 import type { Account } from './api.ts';
+import { HeatingSystemControl } from './heating-system.tsx';
 import { DrawingSetExport } from './drawing-set-export.tsx';
 
 export const dateFormat = new Intl.DateTimeFormat('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
@@ -136,6 +137,7 @@ export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
       <div><h2>Address</h2><p>{project.address || 'Not provided'}</p></div>
       <div><h2>Members</h2><p>{members.map(({ name }) => name).join(', ') || 'Unassigned'}</p></div>
     </section>
+    <HeatingSystemControl projectId={id} />
     <section className="panel data-panel">
       <div className="floor-table-heading"><h2>Floors</h2><button className="secondary"
         onClick={() => setCreateFloor(!createFloor)}>{createFloor ? 'Cancel' : 'New floor'}</button></div>

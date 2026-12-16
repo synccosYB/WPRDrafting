@@ -6,6 +6,7 @@ import type { PlanLine } from '../../../src/domain/plan-lines.ts';
 import { buildRevision } from '../../../src/domain/revisions.ts';
 import type { DrawingObject, Edit, Revision, Underlay } from '../../../src/domain/revisions.ts';
 import type { Point } from '../../../src/domain/calibration.ts';
+import { HeatingSystemControl } from './heating-system.tsx';
 import { AiDrafting } from './ai-drafting.tsx';
 import { useLoad, useWrite } from './api.ts';
 import { DrawingCanvas } from './drawing-canvas.tsx';
@@ -337,6 +338,7 @@ function Editor({ path, projectId, initial, reload }: {
         <a href={path + '/revisions'}>Revisions</a>
         <a href={path + '/draft'} target="_blank" rel="noreferrer" aria-label="Open in new window">New window</a>
       </nav>
+      {discipline === 'Plumbing' && <HeatingSystemControl projectId={projectId} compact />}
     </header>
     <div className="drawing-toolbar">
       <div className="drawing-tools" role="group" aria-label="Drawing tools">

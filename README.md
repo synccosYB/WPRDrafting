@@ -35,3 +35,17 @@ The integration suite writes fixtures to the configured database. Use a separate
 In production, set `AI_API_KEY` and `AI_MODEL` for OpenAI fixture detection. Add up to two different, comma-separated OpenAI vision models in `AI_REVIEW_MODELS` to cross-check each submitted plan. The worker compares independently reported locations, flags conflicting or missing evidence, and leaves every suggestion for human review.
 
 Completed analyses are priced at the combined OpenAI model usage cost plus 30%, based on the published Standard rates and the reported input, cache and output token counts for each pass. The rate schedule lives in `apps/api/src/ai-pricing.ts`. Update it when adding a billable model or when provider prices change. Failed or incomplete cross-checks are free. Completed runs without verifiable pricing or usage show no recorded charge, and previous analyses are not repriced. AI Usage records charges in the app without collecting payments.
+
+
+## DWG plan import
+
+Plan Sets accepts plotted DWGs with explicit model units and top-view paper layouts. Install the
+CAD plotting dependencies with `npm run setup:cad`, then set `WPR_CAD_PYTHON` to the absolute
+path to `.cad-venv/bin/python`. The Replit build sets this up automatically.
+
+The server runs the GPL-3.0 LibreDWG decoder as a separate executable, then plots the decoded
+paper layouts as vector PDF underlays. The uploaded DWG and its checksum are retained. Native
+linear CAD dimensions are displayed separately and their projected endpoints are available
+to calibration snapping. Verify the applicable viewport and scale when calibrating. Use an
+authored PDF for full plotting fidelity (external image files, fonts, and plot styles can differ).
+Bind external DWG references before uploading.

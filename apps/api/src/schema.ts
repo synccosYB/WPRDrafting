@@ -1,3 +1,4 @@
+import type { CadSheet } from './plan-dwg.ts';
 import type { DrawingPackage } from '../../../src/domain/drawing.ts';
 import type { AcceptanceCheck } from '../../../src/domain/plan-acceptance.ts';
 import type { Detection, DraftingPin, FixtureReview } from '../../../src/domain/ai-drafting.ts';
@@ -140,9 +141,11 @@ export const planFiles = pgTable('plan_files', {
   size: integer().notNull(),
   sha256: text().notNull(),
   storageKey: text('storage_key').notNull().unique(),
+  dwgSha256: text('dwg_sha256'),
+  cadSheets: jsonb('cad_sheets').$type<CadSheet[]>(),
   uploadedBy: uuid('uploaded_by').notNull().references(() => users.id),
   createdAt: createdAt(),
-}, (table) => [unique().on(table.projectId, table.sha256)]);
+}, (table) => [unique().on(table.projectId, table.sha256), unique().on(table.projectId, table.dwgSha256)]);
 
 export const planSets = pgTable('plan_sets', {
   id: uuid().primaryKey().defaultRandom(),

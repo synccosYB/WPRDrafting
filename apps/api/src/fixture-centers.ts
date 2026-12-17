@@ -32,7 +32,7 @@ export function refineCenters(fixtures: Fixture[], lines: PlanLine[], width: num
           seen.add(id);
           for (const next of graph.get(id)!) group.add(next);
         }
-        if (group.size < 12 || group.size > 160 || [...group].some(id => graph.get(id)!.size !== 2)) continue;
+        if (group.size < 12 || group.size > 1200 || [...group].some(id => graph.get(id)!.size !== 2)) continue;
         const points = [...group].map(id => id.split(',').map(Number));
         const xs = points.map(p => p[0]!), ys = points.map(p => p[1]!);
         const rx = (Math.max(...xs)-Math.min(...xs))/2, ry = (Math.max(...ys)-Math.min(...ys))/2;

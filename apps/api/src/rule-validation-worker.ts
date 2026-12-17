@@ -18,7 +18,7 @@ async function evaluateCase(db: Database, storage: PlanStorage, runtime: AiRunti
   caseId: string, instruction: string): Promise<ValidationOutcome> {
   const [source] = await db.select({
     test: wprValidationCases, baseline: floorRevisions, width: planSheets.widthPoints, height: planSheets.heightPoints,
-    floor: floors.name, title: planSheets.title, range: planSheets.floorRange, key: planFiles.storageKey, contaminated: teachingContamination(sql`${wprValidationCases.checksum}`, sql`${wprValidationCases.page}`),
+    floor: floors.name, title: planSheets.title, sourceName: planFiles.name, range: planSheets.floorRange, key: planFiles.storageKey, contaminated: teachingContamination(sql`${wprValidationCases.checksum}`, sql`${wprValidationCases.page}`),
   }).from(wprValidationCases).innerJoin(floorRevisions, eq(floorRevisions.id, wprValidationCases.baselineId))
     .innerJoin(floors, and(eq(floors.id, floorRevisions.floorId), eq(floors.mappingVersion, floorRevisions.mappingVersion)))
     .innerJoin(planSheets, eq(planSheets.id, wprValidationCases.sheetId))
@@ -37,7 +37,7 @@ async function evaluateCase(db: Database, storage: PlanStorage, runtime: AiRunti
     return { caseId, passed: false, message: 'The held-out page could not be rendered within the analysis budget.' };
   }
   const response = await runtime.provider.detect({
-    sheetContext: { floor: source.floor, title: source.title, range: source.range },
+    sheetContext: { floor: source.floor, title: source.title, sourceName: source.sourceName, range: source.range },
     image: page.image, prompt: source.test.prompt, rules: [instruction], baseline: source.baseline.objects,
     signal: AbortSignal.timeout(120_000),
   });

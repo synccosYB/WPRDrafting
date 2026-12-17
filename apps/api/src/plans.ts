@@ -8,7 +8,7 @@ import { maxPlanBytes, maxPlanPages, planChunkBytes, sheetPurposes } from '../..
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
 import type { Database } from './db.ts';
 import { digest } from './password.ts';
-import { renderPlanPage } from './plan-pdf.ts';
+import { renderPlanPage, renderPlanDetail } from './plan-pdf.ts';
 import { planPlot, regenerateDwgPlot } from './plan-plots.ts';
 import type { PlanStorage } from './plan-storage.ts';
 import { finishPlanUpload, planUploadStatus, savePlanChunk } from './plan-uploads.ts';
@@ -168,6 +168,17 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     if (!set || page > set.plan.pageCount) throw new RequestError(404, 'Plan page was not found.');
     const store = requireStorage();
     const plot = await planPlot(db, set.file, requestedPlot === 'original' ? null : requestedPlot);
+    if (request.query && typeof request.query === 'object' && 'density' in request.query) {
+      const crop = readInput(z.object({
+        left:z.coerce.number().min(0).max(100000), top:z.coerce.number().min(0).max(100000),
+        spanX:z.coerce.number().positive().max(100000), spanY:z.coerce.number().positive().max(100000),
+        density:z.coerce.number().min(0.01).max(512),
+      }), request.query);
+      const pdf = await store.read(plot.storageKey);
+      if (!pdf || digest(pdf) !== plot.sha256) throw new RequestError(503, 'The original plan is temporarily unavailable.');
+      const detail = await renderPlanDetail(pdf,page,crop);
+      return reply.type('image/png').header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff').send(detail);
+    }
     const key = `plans/projects/${projectId}/previews/v1/${plot.sha256}/${page}-${width}.png`;
     let image = await store.read(key);
     if (!image) {

@@ -144,7 +144,9 @@ export function fixtureInstructions(referenceCount: number) {
     'No reference images are part of this task. Return empty referenceEvidence arrays. Do not invent supporting evidence.',
     'Use fractions of the full image from the top left for x, y, width and height. Use a tight positive evidence box entirely on the sheet containing the fixture point. Preserve coordinate precision.',
     'Report every conflict, unsupported request, ambiguous location, or unreadable detail affecting the requested task. Never guess a fixture or room. Use null for unreadable rooms.',
-    'Use null uncertainty only when fully supported. Keep evidence, uncertainty and each question within 300 characters and room within 100. At most 40 fixtures and 12 distinct questions.'
+    'Determine the requested deliverable before classifying uncertainty. If the user explicitly requests only graphical localization of a printed symbol (not design, actual installation, or a field coordinate), evaluate confidence and uncertainty against that graphical task. A note that refers installation details to another drawing is a known scope limitation, not by itself uncertainty about the visible symbol. Record that limitation in evidence; it does not establish a field location. This distinction applies only when the graphical identity and geometry are independently supported and the note does not affect them.',
+    'For an installation, design, or ambiguous-scope request, a missing required reference, unclear identity or position, conflict, or unreadable detail remains an uncertainty or open question. Never convert genuine uncertainty to a scope limitation. If a graphic center is approximate or the source measurement is missing or ambiguous, report uncertainty even for a graphical-only request.',
+    'Use null uncertainty only when the requested deliverable is fully supported. Keep evidence, uncertainty and each question within 300 characters and room within 100. At most 40 fixtures and 12 distinct questions.'
   ].join(' ');
 }
 

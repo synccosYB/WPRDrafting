@@ -1,4 +1,4 @@
-import { refineCenters } from './fixture-centers.ts';
+import { measuredPrompt, refineCenters } from './fixture-centers.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { sheetToWorld } from '../../../src/domain/calibration.ts';
@@ -38,7 +38,7 @@ async function evaluateCase(db: Database, storage: PlanStorage, runtime: AiRunti
   }
   const response = await runtime.provider.detect({
     sheetContext: { floor: source.floor, title: source.title, sourceName: source.sourceName, range: source.range },
-    image: page.image, prompt: source.test.prompt, rules: [instruction], baseline: source.baseline.objects,
+    image: page.image, prompt: measuredPrompt(source.test.prompt, [instruction], page.lines ?? [], source.width, source.height, source.baseline.transform.scale), rules: [instruction], baseline: source.baseline.objects,
     signal: AbortSignal.timeout(120_000),
   });
   const fail = (message: string) => ({ caseId, passed: false, message });

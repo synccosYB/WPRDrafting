@@ -15,7 +15,7 @@ import { floors, floorRevisions, planFiles, planSets, planSheets, wprRuleActivat
   wprValidationCases, wprValidations } from './schema.ts';
 
 async function evaluateCase(db: Database, storage: PlanStorage, runtime: AiRuntime,
-  caseId: string, instruction: string): Promise<ValidationOutcome> {
+  caseId: string, instruction: string, attempt: number): Promise<ValidationOutcome> {
   const [source] = await db.select({
     test: wprValidationCases, baseline: floorRevisions, width: planSheets.widthPoints, height: planSheets.heightPoints,
     floor: floors.name, title: planSheets.title, sourceName: planFiles.name, range: planSheets.floorRange, key: planFiles.storageKey, contaminated: teachingContamination(sql`${wprValidationCases.checksum}`, sql`${wprValidationCases.page}`),
@@ -31,8 +31,16 @@ async function evaluateCase(db: Database, storage: PlanStorage, runtime: AiRunti
   if (!bytes || createHash('sha256').update(bytes).digest('hex') !== source.test.checksum) {
     return { caseId, passed: false, message: 'The held-out PDF could not be verified.' };
   }
-  const [page] = await renderAiPages({ bytes, pages: [source.test.page], width: 2000, vectors: true })
-    .catch(() => { throw new AiProviderError('PDF renderer did not finish.', true); });
+  const [page] = await renderAiPages({ bytes, pages: [source.test.page], width: 2000, vectors: true }, attempt)
+    .catch((error: unknown) => {
+      // Expose only fixed diagnostics, never provider data or local file paths.
+      const reason = error instanceof Error && error.name === 'AbortError'
+        ? 'PDF renderer timed out.'
+        : error instanceof Error && error.message === 'PDF renderer interrupted.'
+          ? 'PDF renderer interrupted.'
+          : 'PDF renderer failed to return a complete page.';
+      throw new AiProviderError(reason, true);
+    });
   if (!page?.image || page.image.length > 5 * 1024 * 1024) {
     return { caseId, passed: false, message: 'The held-out page could not be rendered within the analysis budget.' };
   }
@@ -105,7 +113,7 @@ export async function runRuleValidation(db: Database, storage: PlanStorage, runt
   let outcome: ValidationOutcome;
   try {
     if (claim.exhausted) throw new AiProviderError('The worker timed out on this case.');
-    outcome = await evaluateCase(db, storage, runtime, caseId, instruction);
+    outcome = await evaluateCase(db, storage, runtime, caseId, instruction, run.attempts);
   } catch (error) {
     if (error instanceof AiProviderError && error.retryable && run.attempts < 3) {
       await db.update(wprValidations).set({ status: 'queued', leaseUntil: null, fencingToken: null }).where(fence);

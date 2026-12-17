@@ -1,4 +1,4 @@
-import { refineCenters } from './fixture-centers.ts';
+import { measuredPrompt, refineCenters } from './fixture-centers.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -197,7 +197,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
         .where(and(eq(floorRevisions.floorId, floor.id), eq(floorRevisions.number, job.pin.baseRevision))) : [];
     const response = await runtime.provider.detect({ image, references: [...inputs.values()], earlierFixtures,
       sheetContext: { floor: floor.name, title: plan.title, sourceName: plan.sourceName, range: plan.floorRange },
-      rules, baseline: rules?.length ? baseline?.objects ?? [] : undefined, prompt: job.prompt, signal: AbortSignal.timeout(120_000) });
+      rules, baseline: rules?.length ? baseline?.objects ?? [] : undefined, prompt: measuredPrompt(job.prompt, rules, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale), signal: AbortSignal.timeout(120_000) });
     const output = parseDetection(response.output);
     if (rules?.some(rule => /\b(center|centre|midpoint)\b/i.test(rule))) refineCenters(output.fixtures, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale);
     for (const fixture of output.fixtures) {

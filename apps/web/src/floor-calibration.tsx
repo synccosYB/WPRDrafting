@@ -172,5 +172,46 @@ export function FloorCalibration({ path, version, source, scale, saved, reload }
       {(write.error || problem) && <p className="error" role="alert">{write.error || problem}</p>}
       <div className="actions"><button disabled={write.busy || !result?.verification.passed}>Apply verified calibration</button></div>
     </form>
+    <VectorMeasure key={path + version} url={`${path}/calibration-lines?mappingVersion=${version}`} />
   </section>;
+}
+
+function VectorMeasure({url}:{url:string}) {
+  const [center,setCenter] = useState<Point>();
+  return <details><summary>Measure source vectors</summary>
+    <p>Enter a location in PDF points from the top left. This read-only view shows line intersections without changing calibration.</p>
+    <form className="drawing-fields" onSubmit={event=>{
+      event.preventDefault();
+      const data=new FormData(event.currentTarget);
+      setCenter({x:Number(data.get('x')), y:Number(data.get('y'))});
+    }}>
+      <label>Inspect X<input required type="number" min="0" step="any" name="x" /></label>
+      <label>Inspect Y<input required type="number" min="0" step="any" name="y" /></label>
+      <button type="submit" className="secondary">Inspect vectors</button>
+    </form>
+    {center && <CrossSection url={url} center={center} />}
+  </details>;
+}
+
+function CrossSection({url,center:{x,y}}:{url:string;center:Point}) {
+  const {data,error} = useLoad<PlanLine[]>(url+'&x='+x+'&y='+y);
+  if(error || !data?.length) return <p>{error?.message || (data ? 'No measurable vectors in this region.' : 'Reading vectors…')}</p>;
+  const hits = (vertical:boolean) => {
+    const results=new Set<string>();
+    for(const [a,b,c,d] of data) {
+      const [u,v,m,n,k,h] = vertical ? [a,c,b,d,x,y] as const : [b,d,a,c,y,x] as const;
+      if(u===v || k<Math.min(u,v) || k>Math.max(u,v)) continue;
+      const value=m+(n-m)*(k-u)/(v-u);
+      if(Math.abs(value-h)<=40) results.add(value.toFixed(4));
+    }
+    return [...results].sort((a,b)=>Number(a)-Number(b)).slice(0,60).join(', ') || 'None';
+  };
+  return <>
+    <svg role="img" aria-label="Source vector detail" viewBox={`${x-40} ${y-40} 80 80`} style={{width:'100%',maxWidth:440,background:'white'}}>
+      <path d={data.map(([a,b,c,d])=>'M'+a+' '+b+'L'+c+' '+d).join(' ')} stroke="black" strokeWidth={0.15} fill="none"/>
+      <path d={`M${x-40} ${y}h80 M${x} ${y-40}v80`} stroke="#0077cc" strokeWidth={0.18}/>
+    </svg>
+    <p>Horizontal intersections (X) · {hits(false)}</p>
+    <p>Vertical intersections (Y) · {hits(true)}</p>
+  </>;
 }

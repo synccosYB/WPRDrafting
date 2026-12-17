@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { ruleDisciplines } from '../../../src/domain/wpr-rules.ts';
 import { RequestError, requestSchema, requireUser, uuid, writeInput } from './accounts.ts';
 import type { Database } from './db.ts';
-import { planFiles, planSets, planSheets, projects, wprRules, wprRuleVersions, wprValidations } from './schema.ts';
+import { planFiles, planSets, planSheets, projects, users, wprRuleActivationReceipts, wprRules, wprRuleVersions, wprValidations } from './schema.ts';
 import { activeFixtureRules, eligibleValidation, lockRuleEvidence } from './active-wpr-rules.ts';
 import type { AiRuntime } from './ai-jobs.ts';
 
@@ -21,7 +21,7 @@ const teachingInput = requestSchema.extend({
 export function registerWprRules(app: FastifyInstance, db: Database, runtime?: AiRuntime) {
   app.get('/api/rules', async (request) => {
     await requireUser(db, request, true);
-    const [rules, rows, runs, active] = await Promise.all([
+    const [rules, rows, runs, active, history, receipts] = await Promise.all([
       db.select({ id: wprRules.id, title: wprRules.title, discipline: wprRules.discipline })
         .from(wprRules).orderBy(asc(wprRules.title), asc(wprRules.id)),
       db.select({ id: wprRuleVersions.id, ruleId: wprRuleVersions.ruleId, version: wprRuleVersions.version, instruction: wprRuleVersions.instruction,
@@ -33,9 +33,29 @@ export function registerWprRules(app: FastifyInstance, db: Database, runtime?: A
         eligible: runtime ? sql<boolean>`(${eligibleValidation(runtime.provider.model)})` : sql<boolean>`false`,
       }).from(wprValidations).orderBy(asc(wprValidations.versionId), desc(wprValidations.sequence)),
       runtime ? activeFixtureRules(db, runtime.provider.model) : [],
+      db.select({ id: wprValidations.id, versionId: wprValidations.versionId, model: wprValidations.model,
+        status: wprValidations.status, caseIds: wprValidations.caseIds, outcomes: wprValidations.outcomes,
+        createdAt: wprValidations.createdAt }).from(wprValidations).orderBy(desc(wprValidations.sequence)),
+      db.select({ id: wprRuleActivationReceipts.id, versionId: wprValidations.versionId,
+        validationId: wprRuleActivationReceipts.validationId, actor: users.name, createdAt: wprRuleActivationReceipts.createdAt })
+        .from(wprRuleActivationReceipts).innerJoin(wprValidations, eq(wprRuleActivationReceipts.validationId, wprValidations.id))
+        .innerJoin(users, eq(wprRuleActivationReceipts.activatedBy, users.id))
+        .orderBy(desc(wprRuleActivationReceipts.createdAt)),
     ]);
     const runsByVersion = new Map(runs.map(({ versionId, ...run }) => [versionId, run]));
     const activeVersions = new Set(active.map(({ id }) => id));
+    const historyByVersion = new Map<string, Omit<typeof history[number], 'versionId'>[]>();
+    for (const { versionId, ...run } of history) {
+      const list = historyByVersion.get(versionId) ?? [];
+      list.push(run);
+      historyByVersion.set(versionId, list);
+    }
+    const receiptsByVersion = new Map<string, Omit<typeof receipts[number], 'versionId'>[]>();
+    for (const { versionId, ...receipt } of receipts) {
+      const list = receiptsByVersion.get(versionId) ?? [];
+      list.push(receipt);
+      receiptsByVersion.set(versionId, list);
+    }
     const versions = new Map<string, Omit<typeof rows[number], 'ruleId'>[]>();
     for (const { ruleId, ...version } of rows) {
       const ruleVersions = versions.get(ruleId) ?? [];
@@ -45,6 +65,8 @@ export function registerWprRules(app: FastifyInstance, db: Database, runtime?: A
     return { model: runtime?.provider.model ?? null, rules: rules.map((rule) => ({
       ...rule, versions: (versions.get(rule.id) ?? []).map((version) => ({
         ...version, validation: runsByVersion.get(version.id), active: activeVersions.has(version.id),
+        validationHistory: historyByVersion.get(version.id) ?? [],
+        activationHistory: receiptsByVersion.get(version.id) ?? [],
       })),
     })) };
   });

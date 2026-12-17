@@ -127,6 +127,15 @@ test('only independently validated versions can become active, and failures, mod
   assert.deepEqual(await activeFixtureRules(db, model), []);
   assert.equal((await activate(first.json().validationId)).statusCode, 409);
   assert.equal((await activate(later.json().validationId)).statusCode, 409);
+  const audit = await app.inject({ url: '/api/rules', headers: { cookie: `wpr_session=${token}` } });
+  const audited = audit.json().rules.find((row: { id: string }) => row.id === ruleId).versions[0];
+  assert.equal(audited.active, false);
+  assert.deepEqual(audited.validationHistory.map((run: { id: string; status: string }) => [run.id, run.status]),
+    [[later.json().validationId, 'failed'], [first.json().validationId, 'passed']]);
+  assert.equal(audited.activationHistory.length, 1);
+  assert.equal(audited.activationHistory[0].validationId, first.json().validationId);
+  assert.equal(audited.activationHistory[0].actor, 'Validation QA');
+  assert.equal(audited.validationHistory[0].outcomes.filter((outcome: { passed: boolean }) => !outcome.passed).length, 2);
   const fresh = await post('/validations', { versionId: ruleId, caseIds: cases });
   for (let i = 0; i < 3; i++) await runRuleValidation(db, storage, runtime);
   assert.equal((await activate(fresh.json().validationId)).statusCode, 200);

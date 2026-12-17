@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { minimumValidationCases } from '../../../src/domain/rule-validation.ts';
 import type { RuleDiscipline, RuleVersionView, ValidationCaseView } from '../../../src/domain/wpr-rules.ts';
 import { useLoad, useWrite } from './api.ts';
-import { LoadState } from './projects.tsx';
+import { dateFormat, LoadState } from './projects.tsx';
 
 export function ValidationCases({ cases, reload }: { cases: ValidationCaseView[]; reload: () => void }) {
   const projects = useLoad<{ projects: { id: string; name: string; code: string }[] }>('/rules/teaching-projects');
@@ -88,6 +88,24 @@ export function RuleValidationControls({ ruleId, discipline, version, cases, mod
           onClick={() => void write.run(`/rules/${ruleId}/activate`, { validationId: current.id }, refresh)}>Activate version {version.version}</button>}
       </div>
     </>}
+    {!version.active && current?.status === 'failed' && Boolean(version.activationHistory?.length) &&
+      <p role="status">Inactive — latest validation failed after a recorded activation.</p>}
+    {Boolean(version.validationHistory?.length || version.activationHistory?.length) && <details>
+      <summary>Validation and activation history</summary>
+      <ul className="form-stack">
+        {version.validationHistory?.map(run => <li key={run.id}>
+          <strong>{dateFormat.format(new Date(run.createdAt))} · Validation {run.status} · {run.model}</strong>
+          <p style={{ overflowWrap: 'anywhere' }}>Run ID: {run.id}</p>
+          <ul>{run.outcomes.map(({ caseId, passed, message }) => <li key={caseId}>
+            {cases.find(({ id }) => id === caseId)?.name ?? 'Held-out case'} · {passed ? 'Passed' : 'Failed'} · {message}
+          </li>)}</ul>
+        </li>)}
+        {version.activationHistory?.map(receipt => <li key={receipt.id}>
+          <strong>{dateFormat.format(new Date(receipt.createdAt))} · Activation recorded · {receipt.actor}</strong>
+          <p style={{ overflowWrap: 'anywhere' }}>Run ID: {receipt.validationId} · Receipt ID: {receipt.id}</p>
+        </li>)}
+      </ul>
+    </details>}
     {write.error && <p className="error" role="alert">{write.error}</p>}
   </div>;
 }

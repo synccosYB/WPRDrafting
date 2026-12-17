@@ -37,10 +37,17 @@ async function evaluateCase(db: Database, storage: PlanStorage, runtime: AiRunti
     image: page.image, prompt: source.test.prompt, rules: [instruction], baseline: source.baseline.objects,
     signal: AbortSignal.timeout(120_000),
   });
-  const output = parseDetection(response.output);
-  if (response.partial || output.questions.length || output.fixtures.some(({ uncertainty }) => uncertainty)) {
-    return { caseId, passed: false, message: 'The AI returned open questions, uncertain fixtures, or an incomplete cross-check.' };
+  const fail = (message: string) => ({ caseId, passed: false, message });
+  if (response.partial) return fail('The provider returned an incomplete analysis.');
+  let output: ReturnType<typeof parseDetection>;
+  try {
+    output = parseDetection(response.output);
+  } catch (error) {
+    return fail(error instanceof RangeError ? 'Fixture outside its plan evidence.' : 'Invalid fixture response schema.');
   }
+  if (output.questions.length) return fail('Open question: ' + output.questions[0]!.slice(0, 160));
+  const uncertain = output.fixtures.find(f => f.uncertainty);
+  if (uncertain) return fail('Uncertain fixture: ' + uncertain.uncertainty!.slice(0, 160));
   // The reference remains server-side and is fetched only after inference.
   const [expected] = await db.select({ objects: floorRevisions.objects }).from(floorRevisions)
     .where(eq(floorRevisions.id, source.test.referenceId));

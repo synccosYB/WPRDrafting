@@ -60,7 +60,9 @@ function shape(ctx: CanvasRenderingContext2D, object: DrawingObject, view: View,
   }
 }
 
-function render(canvas: HTMLCanvasElement, size: Size, view: View, props: CanvasProps, image: HTMLImageElement | null, draft: DrawingObject | null) {
+type Detail = { url:string; image:HTMLImageElement; left:number; top:number; spanX:number; spanY:number; density:number };
+
+function render(canvas: HTMLCanvasElement, size: Size, view: View, props: CanvasProps, image: HTMLImageElement | null, detail: Detail | null, draft: DrawingObject | null) {
   const ctx = canvas.getContext('2d');
   if (!ctx || !size.width || !size.height) return;
   ctx.setTransform(canvas.width / size.width, 0, 0, canvas.height / size.height, 0, 0);
@@ -77,7 +79,11 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
     ctx.translate(offset.x, offset.y);
     ctx.scale(view.scale, -view.scale);
     ctx.transform(cos, sin, -sin * handedness, cos * handedness, 0, 0);
-    ctx.drawImage(image, 0, 0, source.widthPoints, source.heightPoints);
+    if (detail) {
+      const {left,top,spanX,spanY,density} = detail;
+      const factor = Math.min(density,2400/Math.max(spanX,spanY));
+      ctx.drawImage(detail.image,0,0,spanX*factor,spanY*factor,left,top,spanX,spanY);
+    } else ctx.drawImage(image, 0, 0, source.widthPoints, source.heightPoints);
     ctx.restore();
   }
   for (const { object, kind } of props.marks) {
@@ -222,8 +228,36 @@ export function DrawingCanvas(props: CanvasProps) {
     return () => { picture.onload = picture.onerror = null; };
   }, [sourceUrl]);
 
+  const [detail,setDetail] = useState<Detail | null>(null);
+  const calibration = props.session.calibration;
+  const source = props.session.source;
+  const crop = useMemo(() => {
+    if (!source || !calibration || !sourceUrl || !size.width || !size.height || !props.underlay.visible) return;
+    const density = Math.min(512,view.scale * calibration.scale * Math.min(2,window.devicePixelRatio));
+    if (density < 0.01 || density * Math.max(source.widthPoints,source.heightPoints) <= 2000) return;
+    const corners = [0,size.width].flatMap(x=>[0,size.height].map(y=>worldToSheet(toWorld({x,y},view),calibration)));
+    const xs=corners.map(p=>p.x), ys=corners.map(p=>p.y);
+    const left=Math.max(0,Math.min(...xs)), top=Math.max(0,Math.min(...ys));
+    const spanX=Math.min(source.widthPoints,Math.max(...xs))-left;
+    const spanY=Math.min(source.heightPoints,Math.max(...ys))-top;
+    if (spanX<=0 || spanY<=0) return;
+    const url = new URL(sourceUrl,window.location.origin);
+    for(const [key,value] of Object.entries({left,top,spanX,spanY,density})) url.searchParams.set(key,String(value));
+    return {url:url.href,left,top,spanX,spanY,density};
+  },[source,sourceUrl,calibration,size,view,props.underlay.visible]);
+  const detailUrl = crop?.url;
+  useEffect(()=>{
+    if (!crop) return;
+    const picture=new Image();
+    const timer=window.setTimeout(()=>{
+      picture.onload=()=>setDetail({...crop,image:picture});
+      picture.src=crop.url;
+    },220);
+    return ()=>{window.clearTimeout(timer);picture.onload=null;picture.removeAttribute('src');};
+  },[crop]);
+
   useEffect(() => {
-    if (canvas.current) render(canvas.current, size, view, props, image, dragPreview);
+    if (canvas.current) render(canvas.current, size, view, props, image, detail?.url===detailUrl ? detail : null, dragPreview);
   });
 
   function position(event: PointerEvent<HTMLCanvasElement>) {

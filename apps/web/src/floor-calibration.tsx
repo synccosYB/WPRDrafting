@@ -195,7 +195,7 @@ function VectorMeasure({url}:{url:string}) {
 
 function CrossSection({url,center:{x,y}}:{url:string;center:Point}) {
   const {data,error} = useLoad<PlanLine[]>(url+'&x='+x+'&y='+y);
-  if(error || !data?.length) return <p>{error || (data ? 'No measurable vectors in this region.' : 'Reading vectors…')}</p>;
+  if(error || !data?.length) return <p>{error?.message || (data ? 'No measurable vectors in this region.' : 'Reading vectors…')}</p>;
   const hits = (vertical:boolean) => {
     const results=new Set<string>();
     for(const [a,b,c,d] of data) {

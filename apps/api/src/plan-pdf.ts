@@ -278,3 +278,21 @@ export async function* renderPlanPages(bytes: Buffer, numbers: number[], width: 
     await loading.destroy();
   }
 }
+
+export function renderPlanDetail(bytes: Buffer, number: number, crop: {
+  left: number; top: number; spanX: number; spanY: number; density: number;
+}) {
+  return readPage(bytes, number, async page => {
+    const {left,top,spanX,spanY,density} = crop;
+    const scale = Math.min(density, 2400 / Math.max(spanX,spanY));
+    const viewport = page.getViewport({scale});
+    const canvas = createCanvas(Math.ceil(spanX*scale), Math.ceil(spanY*scale));
+    try {
+      await page.render({
+        canvas: null, canvasContext: canvas.getContext('2d') as unknown as CanvasRenderingContext2D,
+        viewport, transform: [1,0,0,1,-left*scale,-top*scale], annotationMode: AnnotationMode.DISABLE, background:'#fff',
+      }).promise;
+      return canvas.toBuffer('image/png');
+    } finally { canvas.width=1; canvas.height=1; page.cleanup(); }
+  });
+}

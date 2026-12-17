@@ -1,8 +1,8 @@
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export type RenderedPage = { number: number; image: Buffer | null };
-export type RenderRequest = { bytes: Buffer; pages: number[]; width: number };
+export type RenderedPage = { number: number; image: Buffer | null; lines?: import("../../../src/domain/plan-lines.ts").PlanLine[] };
+export type RenderRequest = { bytes: Buffer; pages: number[]; width: number; vectors?: boolean };
 
 // PDF rendering allocates native buffers. A short-lived process releases them after each PDF.
 export function renderAiPages(request: RenderRequest) {

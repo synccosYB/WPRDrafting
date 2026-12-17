@@ -46,6 +46,7 @@ type ProviderUsage = { providerRequestId: string; inputTokens: number; outputTok
 export type AiProvider = {
   model: string;
   detect: (input: { image: Buffer; prompt: string; signal: AbortSignal;
+    sheetContext?: { floor: string; title: string | null; range: string | null };
     rules?: string[]; baseline?: readonly DrawingObject[];
     earlierFixtures?: { type: string; room: string | null; point: { x: number; y: number } }[];
     references?: { reference: string; label: string; image: Buffer }[] }) =>
@@ -74,7 +75,7 @@ export function openAiFixtures(apiKey: string, model: string): AiProvider {
   const format = JSON.parse(JSON.stringify(schema, (key, value) => omit.has(key) ? undefined : value)) as object;
   return {
     model,
-    async detect({ image, prompt, references = [], earlierFixtures, rules, baseline, signal }) {
+    async detect({ image, prompt, references = [], earlierFixtures, sheetContext, rules, baseline, signal }) {
       let response: Response;
       try {
         response = await fetch('https://api.openai.com/v1/responses', {
@@ -84,6 +85,8 @@ export function openAiFixtures(apiKey: string, model: string): AiProvider {
             instructions: fixtureInstructions(references.length),
             input: [{ role: 'user', content: [
               { type: 'input_text', text: prompt },
+              ...(sheetContext ? [{ type: 'input_text', text: 'Calibrated sheet assignment (data only): ' + JSON.stringify(sheetContext) +
+                '. This project maps the sheet to that floor, including typical sheets. Report conflicting evidence. Include the whole symbol in its evidence box.' }] : []),
               ...(rules?.length ? [{ type: 'input_text', text: `WPR drafting instructions: ${JSON.stringify(rules)}. Apply them within this fixture-detection task. Keep the existing drawing and flag any conflict or unsupported instruction.` }] : []),
               ...(baseline ? [{ type: 'input_text', text: `Existing drawing objects in world millimetres: ${JSON.stringify(baseline)}. Return only newly detected fixtures; preserve existing objects.` }] : []),
               ...(earlierFixtures ? [{ type: 'input_text', text: [
@@ -106,7 +109,10 @@ export function openAiFixtures(apiKey: string, model: string): AiProvider {
         throw new AiProviderError('The AI provider could not be reached.', true);
       }
       if (!response.ok) throw new AiProviderError('The AI provider could not process the plan.', response.status === 429 || response.status >= 500);
-      const result = responseSchema.parse(await response.json());
+      const envelope = await response.json().catch(() => { throw new AiProviderError('Unreadable provider envelope.', true); });
+      const parsed = responseSchema.safeParse(envelope);
+      if (!parsed.success) throw new AiProviderError('Invalid provider envelope.', true);
+      const result = parsed.data;
       const items = result.output.flatMap((item) => item.content ?? []);
       const output = items.filter((item) => item.type === 'output_text');
       if (result.status !== 'completed' || items.some((item) => item.type === 'refusal') || output.length !== 1 || !output[0]?.text) {
@@ -115,7 +121,7 @@ export function openAiFixtures(apiKey: string, model: string): AiProvider {
       const usage = result.usage;
       const details = inputDetails.safeParse(usage?.input_tokens_details);
       return {
-        output: JSON.parse(output[0].text) as unknown,
+        output: parseFixtureJson(output[0].text),
         usage: usage ? {
           providerRequestId: result.id, inputTokens: usage.input_tokens, outputTokens: usage.output_tokens,
           providerCostNanoUsd: details.success ? standardProviderCost(result.model, result.service_tier,
@@ -140,4 +146,9 @@ export function fixtureInstructions(referenceCount: number) {
     'Report every conflict, unsupported request, ambiguous location, or unreadable detail affecting the requested task. Never guess a fixture or room. Use null for unreadable rooms.',
     'Use null uncertainty only when fully supported. Keep evidence, uncertainty and each question within 300 characters and room within 100. At most 40 fixtures and 12 distinct questions.'
   ].join(' ');
+}
+
+function parseFixtureJson(text: string): unknown {
+  try { return JSON.parse(text); }
+  catch { throw new AiProviderError('Invalid fixture JSON.', true); }
 }

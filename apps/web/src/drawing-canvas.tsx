@@ -79,7 +79,7 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
     ctx.translate(offset.x, offset.y);
     ctx.scale(view.scale, -view.scale);
     ctx.transform(cos, sin, -sin * handedness, cos * handedness, 0, 0);
-    if (detail) {
+    if (detail?.image.complete && detail.image.naturalWidth > 0) {
       const {left,top,spanX,spanY,density} = detail;
       const factor = Math.min(density,2400/Math.max(spanX,spanY));
       ctx.drawImage(detail.image,0,0,spanX*factor,spanY*factor,left,top,spanX,spanY);
@@ -233,7 +233,7 @@ export function DrawingCanvas(props: CanvasProps) {
   const source = props.session.source;
   const crop = useMemo(() => {
     if (!source || !calibration || !sourceUrl || !size.width || !size.height || !props.underlay.visible) return;
-    const density = Math.min(512,view.scale * calibration.scale * Math.min(2,window.devicePixelRatio));
+    const density = Math.min(512,view.scale * calibration.scale * 2);
     if (density < 0.01 || density * Math.max(source.widthPoints,source.heightPoints) <= 2000) return;
     const corners = [0,size.width].flatMap(x=>[0,size.height].map(y=>worldToSheet(toWorld({x,y},view),calibration)));
     const xs=corners.map(p=>p.x), ys=corners.map(p=>p.y);
@@ -250,11 +250,15 @@ export function DrawingCanvas(props: CanvasProps) {
     if (!crop) return;
     const picture=new Image();
     const timer=window.setTimeout(()=>{
-      picture.onload=()=>setDetail({...crop,image:picture});
+      picture.onload=()=>{
+        // A completed image belongs to the canvas even after this effect is cleaned up.
+        picture.onload=null;
+        setDetail({...crop,image:picture});
+      };
       picture.src=crop.url;
     },220);
-    return ()=>{window.clearTimeout(timer);picture.onload=null;picture.removeAttribute('src');};
-  },[crop]);
+    return ()=>{window.clearTimeout(timer);if (picture.onload) { picture.onload=null; picture.removeAttribute('src'); }};
+  },[detailUrl]);
 
   useEffect(() => {
     if (canvas.current) render(canvas.current, size, view, props, image, detail?.url===detailUrl ? detail : null, dragPreview);

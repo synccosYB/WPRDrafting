@@ -1,3 +1,4 @@
+import { refineCenters } from './fixture-centers.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -128,21 +129,21 @@ export function matchesSeedEdits(seed: readonly { type: 'add'; object: DrawingOb
     edit.object.points[0]?.x === object.points[0]?.x && edit.object.points[0]?.y === object.points[0]?.y));
 }
 
-let cachedPrimary: { key: string; page: number; checksum: string; image: Buffer } | undefined;
+let cachedPrimary: { key: string; page: number; checksum: string; image: Buffer; lines: import("../../../src/domain/plan-lines.ts").PlanLine[] } | undefined;
 
 async function primaryAiImage(storage: PlanStorage, plan: { key: string; page: number }, checksum: string) {
   const { key, page } = plan;
   if (cachedPrimary?.key === key && cachedPrimary.page === page && cachedPrimary.checksum === checksum) {
-    return cachedPrimary.image;
+    return cachedPrimary;
   }
   const bytes = await storage.read(key);
   if (!bytes || createHash('sha256').update(bytes).digest('hex') !== checksum) {
     throw new AiProviderError('The calibrated floor sheet is unavailable.');
   }
-  const [{ image } = { image: null }] = await renderAiPages({ bytes, pages: [page], width: 2000 });
+  const [{ image, lines = [] } = { image: null }] = await renderAiPages({ bytes, pages: [page], width: 2000, vectors: true });
   if (!image || image.length > maxAiImageBytes) throw new AiProviderError('The calibrated floor sheet could not be rendered for AI.');
-  cachedPrimary = { key, page, checksum, image };
-  return image;
+  cachedPrimary = { key, page, checksum, image, lines };
+  return cachedPrimary;
 }
 
 export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRuntime) {
@@ -184,7 +185,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
     if (candidate.exhausted) throw new AiProviderError('The batch timed out after three attempts.');
     const plan = await getPlan(db, floor.projectId, job.pin);
     if (!plan) throw new AiProviderError('The calibrated floor sheet is unavailable.');
-    const image = await primaryAiImage(storage, plan, job.pin.checksum);
+    const { image, lines } = await primaryAiImage(storage, plan, job.pin.checksum);
     const inputs = await loadAiReferences(storage, sheets, references, image.length);
     if (sheets.length && !inputs.size && earlier) {
       throw new AiProviderError('None of the reference sheets in this batch could be rendered.');
@@ -195,8 +196,10 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
       ? await db.select({ objects: floorRevisions.objects }).from(floorRevisions)
         .where(and(eq(floorRevisions.floorId, floor.id), eq(floorRevisions.number, job.pin.baseRevision))) : [];
     const response = await runtime.provider.detect({ image, references: [...inputs.values()], earlierFixtures,
+      sheetContext: { floor: floor.name, title: plan.title, range: plan.floorRange },
       rules, baseline: rules?.length ? baseline?.objects ?? [] : undefined, prompt: job.prompt, signal: AbortSignal.timeout(120_000) });
     const output = parseDetection(response.output);
+    if (rules?.some(rule => /\b(center|centre|midpoint)\b/i.test(rule))) refineCenters(output.fixtures, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale);
     for (const fixture of output.fixtures) {
       fixture.referenceEvidence = fixture.referenceEvidence?.filter(({ reference }) => inputs.has(reference)) ?? [];
     }

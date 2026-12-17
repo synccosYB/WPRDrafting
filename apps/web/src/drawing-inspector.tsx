@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { disciplines, drawingKinds, maxCoordinateMm } from '../../../src/domain/drawing.ts';
 import type { DrawingObject, Underlay } from '../../../src/domain/revisions.ts';
-import type { Point } from '../../../src/domain/calibration.ts';
+import { worldToSheet, type Calibration, type Point } from '../../../src/domain/calibration.ts';
 import { ink, translateObject } from './drawing-geometry.ts';
 
 export type LayerSettings = { hidden: ReadonlySet<DrawingObject['discipline']>; marks: boolean; snap: boolean };
 
-export function DrawingInspector({ objects, selected, choose, replace, remove, layers, setLayers, underlay, setUnderlay, disabled }: {
+export function DrawingInspector({ calibration, objects, selected, choose, replace, remove, layers, setLayers, underlay, setUnderlay, disabled }: {
+  calibration?: Calibration | null;
   objects: readonly DrawingObject[]; selected?: DrawingObject; choose: (id: string) => void;
   replace: (object: DrawingObject) => void; remove: () => void;
   layers: LayerSettings; setLayers: (layers: LayerSettings) => void; underlay: Underlay;
@@ -32,6 +33,8 @@ export function DrawingInspector({ objects, selected, choose, replace, remove, l
             {drawingKinds.find(([kind]) => kind === object.kind)?.[1]} {index + 1}{object.label ? ` · ${object.label}` : ''}
           </option>)}
         </select></label>
+        {selected?.kind === 'fixture' && selected.points[0] && calibration?.status === 'confirmed' &&
+          <SheetPosition point={selected.points[0]} calibration={calibration} />}
         {selected && <ObjectDetails key={JSON.stringify(selected)} object={selected} replace={replace} remove={remove} disabled={disabled} />}
       </> : <>
         <fieldset className="drawing-inspector-grid"><legend>Disciplines</legend>
@@ -123,4 +126,9 @@ function ObjectDetails({ object, replace, remove, disabled }: {
     </details>
     <button type="button" className="secondary" disabled={disabled} onClick={remove}>Delete object</button>
   </>;
+}
+
+function SheetPosition({ point, calibration }: { point: Point; calibration: Calibration }) {
+  const { x, y } = worldToSheet(point, calibration);
+  return <small>PDF points from top left · X {x.toFixed(4)} · Y {y.toFixed(4)} · {calibration.scale.toFixed(5)} mm/pt · rotation {calibration.rotation} rad · Y sign {calibration.handedness}</small>;
 }

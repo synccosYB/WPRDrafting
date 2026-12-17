@@ -1,3 +1,4 @@
+import { refineCenters } from './fixture-centers.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { sheetToWorld } from '../../../src/domain/calibration.ts';
@@ -10,15 +11,16 @@ import { renderAiPages } from './ai-pdf-renderer.ts';
 import { AiProviderError, parseDetection } from './ai-provider.ts';
 import type { Database } from './db.ts';
 import type { PlanStorage } from './plan-storage.ts';
-import { floorRevisions, planFiles, planSets, planSheets, wprRuleActivations, wprRuleVersions,
+import { floors, floorRevisions, planFiles, planSets, planSheets, wprRuleActivations, wprRuleVersions,
   wprValidationCases, wprValidations } from './schema.ts';
 
 async function evaluateCase(db: Database, storage: PlanStorage, runtime: AiRuntime,
   caseId: string, instruction: string): Promise<ValidationOutcome> {
   const [source] = await db.select({
     test: wprValidationCases, baseline: floorRevisions, width: planSheets.widthPoints, height: planSheets.heightPoints,
-    key: planFiles.storageKey, contaminated: teachingContamination(sql`${wprValidationCases.checksum}`, sql`${wprValidationCases.page}`),
+    floor: floors.name, title: planSheets.title, range: planSheets.floorRange, key: planFiles.storageKey, contaminated: teachingContamination(sql`${wprValidationCases.checksum}`, sql`${wprValidationCases.page}`),
   }).from(wprValidationCases).innerJoin(floorRevisions, eq(floorRevisions.id, wprValidationCases.baselineId))
+    .innerJoin(floors, and(eq(floors.id, floorRevisions.floorId), eq(floors.mappingVersion, floorRevisions.mappingVersion)))
     .innerJoin(planSheets, eq(planSheets.id, wprValidationCases.sheetId))
     .innerJoin(planSets, eq(planSets.id, planSheets.planSetId)).innerJoin(planFiles, eq(planFiles.id, planSets.fileId))
     .where(and(eq(wprValidationCases.id, caseId), eq(wprValidationCases.checksum, planFiles.sha256)));
@@ -29,11 +31,13 @@ async function evaluateCase(db: Database, storage: PlanStorage, runtime: AiRunti
   if (!bytes || createHash('sha256').update(bytes).digest('hex') !== source.test.checksum) {
     return { caseId, passed: false, message: 'The held-out PDF could not be verified.' };
   }
-  const [page] = await renderAiPages({ bytes, pages: [source.test.page], width: 2000 });
+  const [page] = await renderAiPages({ bytes, pages: [source.test.page], width: 2000, vectors: true })
+    .catch(() => { throw new AiProviderError('PDF renderer did not finish.', true); });
   if (!page?.image || page.image.length > 5 * 1024 * 1024) {
     return { caseId, passed: false, message: 'The held-out page could not be rendered within the analysis budget.' };
   }
   const response = await runtime.provider.detect({
+    sheetContext: { floor: source.floor, title: source.title, range: source.range },
     image: page.image, prompt: source.test.prompt, rules: [instruction], baseline: source.baseline.objects,
     signal: AbortSignal.timeout(120_000),
   });
@@ -48,6 +52,7 @@ async function evaluateCase(db: Database, storage: PlanStorage, runtime: AiRunti
   if (output.questions.length) return fail('Open question: ' + output.questions[0]!.slice(0, 160));
   const uncertain = output.fixtures.find(f => f.uncertainty);
   if (uncertain) return fail('Uncertain fixture: ' + uncertain.uncertainty!.slice(0, 160));
+  if (/\b(center|centre|midpoint)\b/i.test(instruction)) refineCenters(output.fixtures, page.lines ?? [], source.width, source.height, source.baseline.transform.scale);
   // The reference remains server-side and is fetched only after inference.
   const [expected] = await db.select({ objects: floorRevisions.objects }).from(floorRevisions)
     .where(eq(floorRevisions.id, source.test.referenceId));
@@ -58,6 +63,16 @@ async function evaluateCase(db: Database, storage: PlanStorage, runtime: AiRunti
   }));
   const existing = new Set(source.baseline.objects.map(({ id }) => id));
   const referenceAdditions = expected?.objects.filter(({ id }) => !existing.has(id));
+  if (!referenceAdditions?.length) return fail('Reference fixtures unavailable.');
+  if (referenceAdditions.length !== additions.length) return fail('Fixture count mismatch. Detected ' + additions.length + ', expected ' + referenceAdditions.length + '.');
+  if (additions.length === 1) {
+    const a = additions[0]!, b = referenceAdditions[0]!;
+    if (a.label !== b.label) return fail('Fixture type mismatch. Detected ' + a.label + '.');
+    if (a.points.length === 1 && b.points.length === 1 && !matchValidationDrawing([a],[b])) {
+      const distance = Math.hypot(a.points[0]!.x-b.points[0]!.x, a.points[0]!.y-b.points[0]!.y);
+      return fail('Fixture mismatch. Center separation ' + distance.toFixed(3) + ' mm. Limit 2 mm.');
+    }
+  }
   const passed = Boolean(referenceAdditions && matchValidationDrawing(additions, referenceAdditions));
   return { caseId, passed, message: passed ? 'The drawing matched within 2 mm.' : 'The drawing differed from the reference in kind, discipline, label, or position.' };
 }

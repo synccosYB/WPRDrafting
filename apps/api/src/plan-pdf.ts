@@ -239,7 +239,7 @@ export function readPlanLines(bytes: Buffer, number: number, detailed = false) {
   return readPage(bytes, number, page => readPageLines(page, detailed ? 250000 : undefined));
 }
 
-async function renderPageImage(page: PDFPageProxy, width: number) {
+async function renderPageImage(page: PDFPageProxy, width: number, cleanup = true) {
   const original = page.getViewport({ scale: 1 });
   const viewport = page.getViewport({ scale: width / Math.max(original.width, original.height) });
   const canvas = createCanvas(Math.max(1, Math.ceil(viewport.width)), Math.max(1, Math.ceil(viewport.height)));
@@ -252,7 +252,7 @@ async function renderPageImage(page: PDFPageProxy, width: number) {
   } finally {
     canvas.width = 1;
     canvas.height = 1;
-    page.cleanup();
+    if (cleanup) page.cleanup();
   }
 }
 
@@ -267,11 +267,12 @@ export async function* renderPlanPages(bytes: Buffer, numbers: number[], width: 
     for (const number of numbers) {
       let image: Buffer | null;
       try {
-        image = await renderPageImage(await pdf.getPage(number), width);
+        image = await renderPageImage(await pdf.getPage(number), width, !vectors);
       } catch {
         image = null;
       }
       const lines = vectors && image ? await readPageLines(await pdf.getPage(number), 250000).catch(() => []) : [];
+      if (vectors && image) (await pdf.getPage(number)).cleanup();
       yield { number, image, lines };
     }
   } finally {

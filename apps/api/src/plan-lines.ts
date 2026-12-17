@@ -14,13 +14,13 @@ function readMatrix(value: unknown): Matrix | undefined {
   return Array.isArray(value) && value.length === 6 && value.every(Number.isFinite) ? value as unknown as Matrix : undefined;
 }
 
-function readPath(path: Float32Array, matrix: Matrix, lines: PlanLine[]) {
+function readPath(path: Float32Array, matrix: Matrix, lines: PlanLine[], limit: number) {
   const [a, b, c, d, e, f] = matrix;
   const map = (x: number, y: number) => [a * x + c * y + e, b * x + d * y + f] as const;
   let previous: readonly [number, number] | undefined;
   let start = previous;
   // PDF.js constructPath packs move, line, cubic, quadratic, and close as codes 0–4.
-  for (let i = 0; i < path.length && lines.length <= maxLines;) {
+  for (let i = 0; i < path.length && lines.length <= limit;) {
     const op = path[i++];
     const count = op === 0 || op === 1 ? 2 : op === 2 ? 6 : op === 3 ? 4 : 0;
     if (op === undefined || op < 0 || op > 4 || i + count > path.length) return;
@@ -34,7 +34,7 @@ function readPath(path: Float32Array, matrix: Matrix, lines: PlanLine[]) {
   }
 }
 
-export async function readPageLines(page: PDFPageProxy): Promise<PlanLine[]> {
+export async function readPageLines(page: PDFPageProxy, limit = maxLines): Promise<PlanLine[]> {
   const view = page.getViewport({ scale: 1 });
   const { fnArray, argsArray } = await page.getOperatorList();
   const initial = readMatrix(view.transform);
@@ -50,8 +50,8 @@ export async function readPageLines(page: PDFPageProxy): Promise<PlanLine[]> {
     if (transform) matrix = compose(matrix, transform);
     if (op === OPS.constructPath && typeof args?.[0] === 'number' && stroked.has(args[0])) {
       const data: unknown = Array.isArray(args[1]) ? args[1][0] : null;
-      if (data instanceof Float32Array) readPath(data, matrix, lines);
-      if (lines.length > maxLines) return [];
+      if (data instanceof Float32Array) readPath(data, matrix, lines, limit);
+      if (lines.length > limit) return [];
     }
   }
   return lines;

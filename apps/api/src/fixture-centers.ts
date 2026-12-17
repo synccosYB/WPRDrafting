@@ -1,0 +1,73 @@
+import type { PlanLine } from '../../../src/domain/plan-lines.ts';
+import type { parseDetection } from './ai-provider.ts';
+
+type Point = { x: number; y: number };
+type Fixture = ReturnType<typeof parseDetection>['fixtures'][number];
+
+// Work in PDF points until the final calibrated conversion. No revision or reference inputs.
+export function refineCenters(fixtures: Fixture[], lines: PlanLine[], width: number, height: number, scale: number) {
+  for (const fixture of fixtures) {
+    if (fixture.uncertainty || !['Toilet', 'Floor drain'].includes(fixture.type)) continue;
+    const b = fixture.box;
+    const inside = ({ x, y }: Point) => x >= b.x * width && x <= (b.x + b.width) * width &&
+      y >= b.y * height && y <= (b.y + b.height) * height;
+    const candidates: Point[] = [];
+    if (fixture.type === 'Toilet') {
+      // A closed oval opening with a smaller waste outlet inside.
+      const graph = new Map<string, Set<string>>();
+      const key = (x: number, y: number) => x.toFixed(2) + ',' + y.toFixed(2);
+      for (const [x,y,u,v] of lines) {
+        if (!inside({x,y}) || !inside({x:u,y:v})) continue;
+        const a = key(x,y), c = key(u,v);
+        if (!graph.has(a)) graph.set(a, new Set());
+        if (!graph.has(c)) graph.set(c, new Set());
+        graph.get(a)!.add(c);
+        graph.get(c)!.add(a);
+      }
+      const seen = new Set<string>();
+      for (const start of graph.keys()) {
+        if (seen.has(start)) continue;
+        const group = new Set([start]);
+        for (const id of group) {
+          seen.add(id);
+          for (const next of graph.get(id)!) group.add(next);
+        }
+        if (group.size < 12 || group.size > 160 || [...group].some(id => graph.get(id)!.size !== 2)) continue;
+        const points = [...group].map(id => id.split(',').map(Number));
+        const xs = points.map(p => p[0]!), ys = points.map(p => p[1]!);
+        const rx = (Math.max(...xs)-Math.min(...xs))/2, ry = (Math.max(...ys)-Math.min(...ys))/2;
+        const x = Math.min(...xs)+rx, y = Math.min(...ys)+ry;
+        if (Math.min(rx,ry)*scale < 95 || Math.max(rx,ry)*scale > 245 ||
+          Math.max(rx,ry)/Math.min(rx,ry) < 1.1 || Math.max(rx,ry)/Math.min(rx,ry) > 1.65) continue;
+        if (points.every(p => Math.abs(Math.hypot((p[0]!-x)/rx,(p[1]!-y)/ry)-1) < 0.16) &&
+          lines.some(([a,c,u,v]) => Math.hypot((a-x)/rx,(c-y)/ry)<0.8 && Math.hypot((u-x)/rx,(v-y)/ry)<0.8)) candidates.push({x,y});
+      }
+    } else {
+      // Repeated parallel bars of equal extent bounded by a narrow trench.
+      for (const vertical of [true,false]) {
+        const bars = new Map<string, Set<number>>();
+        for (const line of lines) {
+          const [a,c,u,v] = line;
+          const [x,y,end,last] = vertical ? [a,c,u,v] as const : [c,a,v,u] as const;
+          if (Math.abs(x-end)>0.02 || Math.abs(last-y)*scale < 600 ||
+            !inside({x:(a+u)/2,y:(c+v)/2})) continue;
+          const id = Math.min(y,last).toFixed(2)+','+Math.max(y,last).toFixed(2);
+          if (!bars.has(id)) bars.set(id,new Set());
+          bars.get(id)!.add(Number(x.toFixed(2)));
+        }
+        for (const [id,values] of bars) {
+          if (values.size < 5 || values.size > 32) continue;
+          const offsets = [...values].sort((a,b)=>a-b);
+          const span = offsets.at(-1)!-offsets[0]!;
+          if (span*scale<60 || span*scale>350 || offsets.some((v,i)=>i>0 && (v-offsets[i-1]!)*scale>65)) continue;
+          const mid = offsets[0]!+span/2, along = id.split(',').map(Number).reduce((a,b)=>a+b)/2;
+          candidates.push(vertical ? {x:mid,y:along} : {x:along,y:mid});
+        }
+      }
+    }
+    const center = candidates[0];
+    if (candidates.length === 1 && center && inside(center)) {
+      fixture.point = { x:center.x/width, y:center.y/height };
+    }
+  }
+}

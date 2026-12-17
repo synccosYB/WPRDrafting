@@ -260,7 +260,7 @@ export function renderPlanPage(bytes: Buffer, number: number, width: number) {
   return readPage(bytes, number, (page) => renderPageImage(page, width));
 }
 
-export async function* renderPlanPages(bytes: Buffer, numbers: number[], width: number) {
+export async function* renderPlanPages(bytes: Buffer, numbers: number[], width: number, vectors = false) {
   const loading = load(bytes);
   try {
     const pdf = await loading.promise;
@@ -271,7 +271,8 @@ export async function* renderPlanPages(bytes: Buffer, numbers: number[], width: 
       } catch {
         image = null;
       }
-      yield { number, image };
+      const lines = vectors && image ? await readPageLines(await pdf.getPage(number), 80000).catch(() => []) : [];
+      yield { number, image, lines };
     }
   } finally {
     await loading.destroy();

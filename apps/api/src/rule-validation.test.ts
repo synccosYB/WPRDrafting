@@ -60,6 +60,7 @@ test('only independently validated versions can become active, and failures, mod
   const runtime: AiRuntime = { release: 'qa', provider: { model, async detect(input) {
     assert.deepEqual(input.rules, [instruction]);
     assert.deepEqual(input.baseline?.map(({ label }) => label), ['Baseline note']);
+    assert.equal(input.sheetContext?.floor, 'First floor');
     inspected.push(input.prompt);
     return { output: { questions, fixtures: [{
       type: 'Sink', room: 'QA bathroom', confidence: 'high', evidence: 'Sink symbol', uncertainty: null,

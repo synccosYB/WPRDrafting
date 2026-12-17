@@ -449,7 +449,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
             onPick={() => { setAnchor(null); setTool('select'); setPickingRiser(!pickingRiser); }}
             onRiser={markRiser} preview={setSanitaryPreview} onApply={applyRoutes} />}
         </>}
-        <DrawingInspector objects={objects} selected={active} choose={setSelected} replace={replace} remove={remove}
+        <DrawingInspector calibration={session.calibration} objects={objects} selected={active} choose={setSelected} replace={replace} remove={remove}
           layers={layers} setLayers={setLayers} underlay={underlay} setUnderlay={setUnderlay} disabled={write.busy} />
         <label className="drawing-inspector-width inline">Panel width<input type="range" min="320" max="600" step="20"
           value={inspectorWidth} onChange={(event) => setInspectorWidth(event.target.valueAsNumber)} /></label>

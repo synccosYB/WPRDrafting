@@ -235,8 +235,8 @@ export function readFloorEvidence(bytes: Buffer, number: number) {
   return readPage(bytes, number, async (page) => (await indexSheet(page)).setupEvidence);
 }
 
-export function readPlanLines(bytes: Buffer, number: number) {
-  return readPage(bytes, number, readPageLines);
+export function readPlanLines(bytes: Buffer, number: number, detailed = false) {
+  return readPage(bytes, number, page => readPageLines(page, detailed ? 250000 : undefined));
 }
 
 async function renderPageImage(page: PDFPageProxy, width: number) {
@@ -271,7 +271,7 @@ export async function* renderPlanPages(bytes: Buffer, numbers: number[], width: 
       } catch {
         image = null;
       }
-      const lines = vectors && image ? await readPageLines(await pdf.getPage(number), 80000).catch(() => []) : [];
+      const lines = vectors && image ? await readPageLines(await pdf.getPage(number), 250000).catch(() => []) : [];
       yield { number, image, lines };
     }
   } finally {

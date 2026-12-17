@@ -280,6 +280,16 @@ export function registerFloorSetup(app: FastifyInstance, db: Database, storage?:
     const floor = checkVersion(await getFloor(projectId, floorId), version);
     const source = await linkedSheet(db, floor);
     if (!source || !storage) throw new RequestError(409, 'The linked plan is unavailable.');
+    const region = z.object({ x: z.coerce.number().finite().nonnegative(), y: z.coerce.number().finite().nonnegative() }).safeParse(request.query);
+    if (region.success) {
+      const pdf = await storage.read(source.file.storageKey);
+      if (!pdf) throw new RequestError(503, 'The original plan is temporarily unavailable.');
+      const { x,y } = region.data;
+      const lines = (await readPlanLines(pdf, source.sheet.page, true)).filter(([a,b,c,d]) =>
+        Math.min(a,c)<=x+40 && Math.max(a,c)>=x-40 && Math.min(b,d)<=y+40 && Math.max(b,d)>=y-40);
+      if (lines.length>5000) throw new RequestError(422, 'Too many segments in this region.');
+      return reply.send(lines);
+    }
     const cad = source.file.cadSheets?.[source.sheet.page - 1];
     const key = `plans/projects/${projectId}/linework/${cad ? 'cad-v1' : 'v1'}/${source.file.sha256}/${source.sheet.page}.json`;
     const cached = await storage.read(key);

@@ -36,7 +36,7 @@ export const aiSaveInput = z.strictObject({ jobId: uuid, review: fixtureReview }
 async function getPlan(db: Connection, projectId: string, pin: Pick<DraftingPin, 'sourcePageId' | 'sourceVersion' | 'checksum'>) {
   const [plan] = await db.select({
     setId: planSets.id, page: planSheets.page, widthPoints: planSheets.widthPoints, heightPoints: planSheets.heightPoints, key: planFiles.storageKey,
-    floorRange: planSheets.floorRange, title: planSheets.title,
+    floorRange: planSheets.floorRange, title: planSheets.title, sourceName: planFiles.name,
   }).from(planSheets).innerJoin(planSets, eq(planSets.id, planSheets.planSetId))
     .innerJoin(planFiles, eq(planFiles.id, planSets.fileId)).where(and(
       eq(planSets.projectId, projectId), eq(planFiles.projectId, projectId),
@@ -196,7 +196,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
       ? await db.select({ objects: floorRevisions.objects }).from(floorRevisions)
         .where(and(eq(floorRevisions.floorId, floor.id), eq(floorRevisions.number, job.pin.baseRevision))) : [];
     const response = await runtime.provider.detect({ image, references: [...inputs.values()], earlierFixtures,
-      sheetContext: { floor: floor.name, title: plan.title, range: plan.floorRange },
+      sheetContext: { floor: floor.name, title: plan.title, sourceName: plan.sourceName, range: plan.floorRange },
       rules, baseline: rules?.length ? baseline?.objects ?? [] : undefined, prompt: job.prompt, signal: AbortSignal.timeout(120_000) });
     const output = parseDetection(response.output);
     if (rules?.some(rule => /\b(center|centre|midpoint)\b/i.test(rule))) refineCenters(output.fixtures, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale);

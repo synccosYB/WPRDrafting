@@ -46,7 +46,7 @@ type ProviderUsage = { providerRequestId: string; inputTokens: number; outputTok
 export type AiProvider = {
   model: string;
   detect: (input: { image: Buffer; prompt: string; signal: AbortSignal;
-    sheetContext?: { floor: string; title: string | null; range: string | null };
+    sheetContext?: { floor: string; sourceName: string; title: string | null; range: string | null };
     rules?: string[]; baseline?: readonly DrawingObject[];
     earlierFixtures?: { type: string; room: string | null; point: { x: number; y: number } }[];
     references?: { reference: string; label: string; image: Buffer }[] }) =>

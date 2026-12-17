@@ -25,6 +25,23 @@ function readPath(path: Float32Array, matrix: Matrix, lines: PlanLine[], limit: 
     const count = op === 0 || op === 1 ? 2 : op === 2 ? 6 : op === 3 ? 4 : 0;
     if (op === undefined || op < 0 || op > 4 || i + count > path.length) return;
     const target = op === 4 ? start : map(path[i + count - 2]!, path[i + count - 1]!);
+    // Subdivide Bezier paths for detailed measurements only. Keep normal snap payloads small.
+    if (limit > maxLines && previous && target && (op === 2 || op === 3)) {
+      const [a,b] = previous, [u,v] = target;
+      const [cx,cy] = map(path[i]!, path[i+1]!);
+      const [dx,dy] = op === 2 ? map(path[i+2]!, path[i+3]!) : [cx,cy] as const;
+      const length = Math.hypot(cx-a,cy-b)+Math.hypot(dx-cx,dy-cy)+Math.hypot(u-dx,v-dy);
+      const n = Math.min(128, Math.max(4, Math.ceil(Math.sqrt(length*60))));
+      let x=a, y=b;
+      for (let j=1; j<=n && lines.length<=limit; j++) {
+        const t=j/n, s=1-t;
+        const at = (p:number,c:number,d:number,q:number) => op===2 ?
+          s*s*s*p+3*s*s*t*c+3*s*t*t*d+t*t*t*q : s*s*p+2*s*t*c+t*t*q;
+        const nx=at(a,cx,dx,u), ny=at(b,cy,dy,v);
+        if (Math.hypot(nx-x,ny-y)>0.0001) lines.push([x,y,nx,ny]);
+        x=nx; y=ny;
+      }
+    }
     i += count;
     if (op === 0) start = target;
     if ((op === 1 || op === 4) && previous && target && Math.hypot(target[0] - previous[0], target[1] - previous[1]) > 0.01) {

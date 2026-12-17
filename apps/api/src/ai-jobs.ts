@@ -129,20 +129,20 @@ export function matchesSeedEdits(seed: readonly { type: 'add'; object: DrawingOb
     edit.object.points[0]?.x === object.points[0]?.x && edit.object.points[0]?.y === object.points[0]?.y));
 }
 
-let cachedPrimary: { key: string; page: number; checksum: string; image: Buffer; lines: import("../../../src/domain/plan-lines.ts").PlanLine[] } | undefined;
+let cachedPrimary: { key: string; page: number; checksum: string; vectors: boolean; image: Buffer; lines: import("../../../src/domain/plan-lines.ts").PlanLine[] } | undefined;
 
-async function primaryAiImage(storage: PlanStorage, plan: { key: string; page: number }, checksum: string) {
+async function primaryAiImage(storage: PlanStorage, plan: { key: string; page: number }, checksum: string, vectors: boolean) {
   const { key, page } = plan;
-  if (cachedPrimary?.key === key && cachedPrimary.page === page && cachedPrimary.checksum === checksum) {
+  if (cachedPrimary?.key === key && cachedPrimary.page === page && cachedPrimary.checksum === checksum && cachedPrimary.vectors === vectors) {
     return cachedPrimary;
   }
   const bytes = await storage.read(key);
   if (!bytes || createHash('sha256').update(bytes).digest('hex') !== checksum) {
     throw new AiProviderError('The calibrated floor sheet is unavailable.');
   }
-  const [{ image, lines = [] } = { image: null }] = await renderAiPages({ bytes, pages: [page], width: 2000, vectors: true });
+  const [{ image, lines = [] } = { image: null }] = await renderAiPages({ bytes, pages: [page], width: 2000, vectors });
   if (!image || image.length > maxAiImageBytes) throw new AiProviderError('The calibrated floor sheet could not be rendered for AI.');
-  cachedPrimary = { key, page, checksum, image, lines };
+  cachedPrimary = { key, page, checksum, image, lines, vectors };
   return cachedPrimary;
 }
 
@@ -185,7 +185,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
     if (candidate.exhausted) throw new AiProviderError('The batch timed out after three attempts.');
     const plan = await getPlan(db, floor.projectId, job.pin);
     if (!plan) throw new AiProviderError('The calibrated floor sheet is unavailable.');
-    const { image, lines } = await primaryAiImage(storage, plan, job.pin.checksum);
+    const { image, lines } = await primaryAiImage(storage, plan, job.pin.checksum, Boolean(job.pin.ruleVersions?.length));
     const inputs = await loadAiReferences(storage, sheets, references, image.length);
     if (sheets.length && !inputs.size && earlier) {
       throw new AiProviderError('None of the reference sheets in this batch could be rendered.');

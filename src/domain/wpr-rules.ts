@@ -17,6 +17,8 @@ export type RuleVersionView = {
   createdAt: string;
   validation?: RuleValidationView;
   active?: boolean;
+  validationHistory?: (Omit<RuleValidationView, 'eligible'> & { createdAt: string })[];
+  activationHistory?: { id: string; validationId: string; actor: string; createdAt: string }[];
 };
 
 export type ValidationCaseView = {

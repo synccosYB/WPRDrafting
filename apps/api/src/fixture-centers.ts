@@ -9,10 +9,20 @@ export function refineCenters(fixtures: Fixture[], lines: PlanLine[], width: num
   for (const fixture of fixtures) {
     if (fixture.uncertainty || !['Toilet', 'Floor drain'].includes(fixture.type)) continue;
     const b = fixture.box;
+    const candidates = centers(fixture.type, b, lines, width, height, scale);
+    const center = candidates[0];
+    if (candidates.length === 1 && center) {
+      fixture.point = { x:center.x/width, y:center.y/height };
+    }
+  }
+}
+
+function centers(type: string, b: Fixture['box'], lines: PlanLine[], width: number, height: number, scale: number) {
     const inside = ({ x, y }: Point) => x >= b.x * width && x <= (b.x + b.width) * width &&
       y >= b.y * height && y <= (b.y + b.height) * height;
     const candidates: Point[] = [];
-    if (fixture.type === 'Toilet') {
+    let probes = 0;
+    if (type === 'Toilet') {
       // A closed oval opening with a smaller waste outlet inside.
       const graph = new Map<string, Set<string>>();
       const key = (x: number, y: number) => x.toFixed(2) + ',' + y.toFixed(2);
@@ -39,8 +49,10 @@ export function refineCenters(fixtures: Fixture[], lines: PlanLine[], width: num
         const x = Math.min(...xs)+rx, y = Math.min(...ys)+ry;
         if (Math.min(rx,ry)*scale < 95 || Math.max(rx,ry)*scale > 245 ||
           Math.max(rx,ry)/Math.min(rx,ry) < 1.1 || Math.max(rx,ry)/Math.min(rx,ry) > 1.65) continue;
-        if (points.every(p => Math.abs(Math.hypot((p[0]!-x)/rx,(p[1]!-y)/ry)-1) < 0.16) &&
-          lines.some(([a,c,u,v]) => Math.hypot((a-x)/rx,(c-y)/ry)<0.8 && Math.hypot((u-x)/rx,(v-y)/ry)<0.8)) candidates.push({x,y});
+
+        if (!points.every(p => Math.abs(Math.hypot((p[0]!-x)/rx,(p[1]!-y)/ry)-1) < 0.16)) continue;
+        if (++probes > 128 && b.width === 1 && b.height === 1) return [];
+        if (lines.some(([a,c,u,v]) => Math.hypot((a-x)/rx,(c-y)/ry)<0.8 && Math.hypot((u-x)/rx,(v-y)/ry)<0.8)) candidates.push({x,y});
       }
     } else {
       // Repeated parallel bars of equal extent bounded by a narrow trench.
@@ -65,9 +77,20 @@ export function refineCenters(fixtures: Fixture[], lines: PlanLine[], width: num
         }
       }
     }
-    const center = candidates[0];
-    if (candidates.length === 1 && center && inside(center)) {
-      fixture.point = { x:center.x/width, y:center.y/height };
-    }
-  }
+    return candidates.filter(inside);
+}
+
+// Source-only measurements. No validation references, room labels or target selections.
+export function measuredPrompt(prompt: string, rules: string[] | undefined, lines: PlanLine[], width: number, height: number, scale: number) {
+  if (!rules?.some(rule => /\b(center|centre|midpoint)\b/i.test(rule)) || !lines.length ||
+      ![width,height,scale].every(n => Number.isFinite(n) && n > 0)) return prompt;
+  const full = {x:0, y:0, width:1, height:1};
+  const shapes = ['Toilet','Floor drain'].flatMap(type =>
+    centers(type, full, lines, width, height, scale).map(({x,y}) => ({
+      shape: type === 'Toilet' ? 'oval with interior line' : 'parallel bars',
+      x: x / width, y: y / height,
+    })));
+  if (!shapes.length || shapes.length > 64) return prompt;
+  return prompt + '\nSource PDF geometry candidates (normalized centers from top left): ' +
+    JSON.stringify(shapes) + '. These are geometric shapes only. Independently verify identity, room and correspondence to visible linework. Never select a shape merely because it is listed. Report ambiguous or conflicting evidence.';
 }

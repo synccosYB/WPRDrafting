@@ -47,7 +47,8 @@ export async function uploadPlanFile(
   update: (status: string, percent: number) => void,
 ) {
   const { file } = job;
-  if (!/\.(?:pdf|dwg)$/i.test(file.name) || file.size === 0 || file.size > maxPlanBytes) {
+  if (file.size === 0) throw new ApiError(422, 'The selected file contains no data. Choose the original local file again.');
+  if (!/\.(?:pdf|dwg)$/i.test(file.name) || file.size > maxPlanBytes) {
     throw new ApiError(422, 'Choose a PDF or DWG no larger than 100 MB.');
   }
   if (!job.resumeKey) {

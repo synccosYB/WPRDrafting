@@ -1,3 +1,4 @@
+import { independentStudy } from './plan-dwg.ts';
 import multipart from '@fastify/multipart';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -148,6 +149,21 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     });
     return { id: setId, name: set.file.name, pageCount: set.plan.pageCount, sheets, cadSheets: set.file.cadSheets,
       plotVersionId: plot.id, canRegenerate: actor.role === 'admin' && Boolean(set.file.dwgSha256) };
+  });
+
+  app.post(`${route}/:setId/independent-study`, { config: { rateLimit: { max: 3, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const { projectId, setId } = readInput(setParams, request.params);
+    const actor = await requireProject(request, projectId);
+    if (actor.role !== 'admin') throw new RequestError(403, 'Administrator required.');
+    writeInput(requestSchema, request);
+    const [set] = await setFile(projectId, setId);
+    const sha = set?.file.dwgSha256;
+    if (!sha) throw new RequestError(422, 'Original DWG required.');
+    const original = await requireStorage().read(`plans/projects/${projectId}/cad/${sha}.dwg`);
+    if (!original || digest(original) !== sha) throw new RequestError(503, 'Original DWG failed verification.');
+    const zip = await independentStudy(original, sha);
+    return reply.header('Cache-Control', 'no-store').type('application/zip')
+      .header('Content-Disposition', 'attachment; filename="WPR-review.zip"').send(zip);
   });
 
   app.post(`${route}/:setId/regenerate-plot`, { config: { rateLimit: { max: 3, timeWindow: '1 minute' } } }, async (request) => {

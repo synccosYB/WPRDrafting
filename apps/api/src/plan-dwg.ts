@@ -18,20 +18,10 @@ const dwgSheets = z.array(z.object({
 
 export type CadSheet = z.infer<typeof dwgSheets>[number];
 
-export async function convertDwg(bytes: Buffer, sha256: string) {
-  const folder = await mkdtemp(join(tmpdir(), 'wpr-dwg-'));
-  const input = join(folder, 'source.dwg');
-  const dxf = join(folder, 'drawing.dxf');
-  const pdf = join(folder, 'plan.pdf');
-  const info = join(folder, 'dimensions.json');
-  try {
-    await writeFile(input, bytes);
-    const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
-    const worker = fileURLToPath(new URL(`./dwg-decode.${extension}`, import.meta.url));
-    await run(process.execPath, [worker, input, dxf], {
-      timeout: 18_000, maxBuffer: 256 * 1024, cwd: folder, env: {},
-    }).catch(() => { throw new RequestError(422, 'The DWG could not be decoded. Check the file and re-export the sheet.'); });
-    const python = process.env.WPR_CAD_PYTHON ?? 'python3';
+export function convertDwg(bytes: Buffer, sha256: string) {
+  return withDecodedDwg(bytes, async (folder, dxf, python) => {
+    const pdf = join(folder, 'plan.pdf');
+    const info = join(folder, 'dimensions.json');
     const script = resolve('apps/api/src/dwg-render.py');
     await run(python, ['-I', script, dxf, pdf, info, sha256], {
       timeout: 45_000, maxBuffer: 256 * 1024, cwd: folder,
@@ -45,6 +35,36 @@ export async function convertDwg(bytes: Buffer, sha256: string) {
       throw new RequestError(422, 'The plotted drawing is too large. Export fewer layouts and try again.');
     }
     return { bytes: await readFile(pdf), sheets: dwgSheets.parse(JSON.parse(await readFile(info, 'utf8'))) };
+  });
+}
+
+export function independentStudy(bytes: Buffer, sha256: string) {
+  return withDecodedDwg(bytes, async (folder, dxf, python) => {
+    const output = join(folder, 'study.zip');
+    await run(python, ['-I', resolve('apps/api/src/independent.py'), dxf, output, sha256], {
+      timeout: 90_000, maxBuffer: 256 * 1024, cwd: folder,
+      env: { PATH: process.env.PATH, MPLCONFIGDIR: folder },
+    }).catch(() => {
+      throw new RequestError(422, 'Study unavailable. Check floor titles, inch units, room labels and architectural fixture groups.');
+    });
+    if ((await stat(output)).size > 100 * 1024 * 1024) throw new RequestError(422, 'Study exceeds 100 MB.');
+    return readFile(output);
+  });
+}
+
+async function withDecodedDwg<T>(bytes: Buffer, action: (folder: string, dxf: string, python: string) => Promise<T>) {
+  const folder = await mkdtemp(join(tmpdir(), 'wpr-dwg-'));
+  const input = join(folder, 'source.dwg');
+  const dxf = join(folder, 'drawing.dxf');
+  try {
+    await writeFile(input, bytes);
+    const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
+    const worker = fileURLToPath(new URL(`./dwg-decode.${extension}`, import.meta.url));
+    await run(process.execPath, [worker, input, dxf], {
+      timeout: 18_000, maxBuffer: 256 * 1024, cwd: folder, env: {},
+    }).catch(() => { throw new RequestError(422, 'The DWG could not be decoded. Check the file and re-export the sheet.'); });
+    const python = process.env.WPR_CAD_PYTHON ?? 'python3';
+    return await action(folder, dxf, python);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }

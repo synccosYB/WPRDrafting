@@ -26,7 +26,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
   const [agent,setAgent]=useState<DraftingAgentChoice>('automatic');
   const [selected, setSelected] = useState('');
   const [referenceMode, setReferenceMode] = useState<ReferenceMode>('recommended');
-  const [alignment,setAlignment]=useState<Registration["input"]|null>();
+  const [alignment,setAlignment]=useState<Registration['input']|null>();
   const write = useWrite();
   useEffect(() => {
     const controller = new AbortController();
@@ -89,7 +89,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
         AI will check {referenceCount} reference pages in {Math.ceil(referenceCount / data.references.perBatch)} batches.
       </small>}
       <small>Your charge appears in AI Usage after the analysis. Failed or incomplete cross-checks are free.</small>
-      <button type="submit" disabled={alignment===null || Boolean(alignment && alignment.fingerprint!==data.references.fingerprint) || write.busy || busy || active || Boolean(staged) || !prompt.trim()}>{effectiveDraftingAgent(agent)==='plan-analyst'?'Analyze plan evidence':'Detect plumbing fixtures'}</button>
+      <button type="submit" disabled={alignment===null || Boolean(alignment && (alignment.fingerprint!==data.references.fingerprint || alignment.sourceId!==data.references.sourceId)) || write.busy || busy || active || Boolean(staged) || !prompt.trim()}>{effectiveDraftingAgent(agent)==='plan-analyst'?'Analyze plan evidence':'Detect plumbing fixtures'}</button>
     </form>}
     {data && data.jobs.length > 1 && <label>Analysis history<select value={current?.id} onChange={(event) => setSelected(event.target.value)}>
       {data.jobs.map((job, i) => <option key={job.id} value={job.id}>{data.jobs.length - i}. {job.decision ?? job.status} · {job.prompt.slice(0, 60)}</option>)}

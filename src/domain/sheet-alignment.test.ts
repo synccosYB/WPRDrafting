@@ -28,3 +28,9 @@ test('flag extrapolation and suppress all transfers on failed checks',()=>{
  assert.deepEqual(mapSymbols(symbols,run()).map(r=>r.inside),[true,false]);
  assert.deepEqual(mapSymbols(symbols,run([...rows.slice(0,5),'F,0,50,402,20'])),[]);
 });
+test('expanded fit still reserves three or more held-out landmarks',()=>{
+ const seven=rows.concat('G,20,70,360,60').join('\n');
+ assert.ok(alignSheets(seven,size,size,2,4).passed);
+ assert.throws(()=>alignSheets(seven,size,size,2,5));
+ assert.throws(()=>alignSheets(seven,size,size,2,2));
+});

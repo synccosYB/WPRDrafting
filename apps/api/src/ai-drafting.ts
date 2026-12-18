@@ -22,7 +22,7 @@ const version = z.number().int().min(0).max(2147483647);
 const startInput = requestSchema.extend({
   prompt: z.string().trim().min(1).max(1000), baseRevision: version, mappingVersion: version, calibrationId: version.nullable(),
   referenceMode: z.enum(['recommended', 'all']).default('all'),
-  alignment:z.strictObject({sheetId:uuid,sourceId:uuid,fingerprint:z.string().length(64),symbols:z.string().max(4000),rows:z.string().min(1).max(6000),verified:z.literal(true)}).optional(),
+  alignment:z.strictObject({sheetId:uuid,sourceId:uuid,fingerprint:z.string().length(64),symbols:z.string().max(4000),rows:z.string().min(1).max(6000),controls:z.number().int().min(3).max(29),verified:z.literal(true)}).optional(),
   agent:z.enum(draftingAgentChoices).default('automatic'),
 }).strict();
 
@@ -74,7 +74,7 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       const matches = (pin: { baseRevision: number; mappingVersion: number; calibrationId: number | null }) =>
         pin.baseRevision === input.baseRevision && pin.mappingVersion === input.mappingVersion && pin.calibrationId === input.calibrationId;
       if (prior) {
-        if (prior.pin.registration?.input.symbols !== input.alignment?.symbols || prior.pin.registration?.input.rows !== input.alignment?.rows ||
+        if (prior.pin.registration?.input.controls !== input.alignment?.controls || prior.pin.registration?.input.symbols !== input.alignment?.symbols || prior.pin.registration?.input.rows !== input.alignment?.rows ||
             prior.pin.registration?.input.sheetId !== input.alignment?.sheetId ||
             prior.pin.registration?.input.fingerprint !== input.alignment?.fingerprint ||
             prior.pin.registration?.input.sourceId !== input.alignment?.sourceId ||
@@ -95,7 +95,7 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
         try {
           pin.registration={input:alignment,label:sheet.label,result:alignSheets(alignment.rows,
             {widthPoints:sheet.widthPoints,heightPoints:sheet.heightPoints},
-            {widthPoints:pin.widthPoints,heightPoints:pin.heightPoints},pin.calibration.scale)};
+            {widthPoints:pin.widthPoints,heightPoints:pin.heightPoints},pin.calibration.scale,alignment.controls)};
           mapSymbols(alignment.symbols,pin.registration.result);
         } catch (error) {
           if(error instanceof RangeError) throw new RequestError(400,error.message);

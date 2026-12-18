@@ -1,6 +1,6 @@
 import type { Point } from './calibration.ts';
 
-export type PairInput = { sheetId: string; rows: string; symbols:string; verified: true };
+export type PairInput = { sheetId: string; controls:number; rows: string; symbols:string; verified: true };
 export type SheetSize = { widthPoints: number; heightPoints: number };
 export type Alignment = ReturnType<typeof alignSheets>;
 const distance = (a:Point,b:Point) => Math.hypot(a.x-b.x,a.y-b.y);
@@ -18,21 +18,21 @@ function spread(points:Point[]) {
   if (!span || area < span*span*0.01) throw new RangeError('Spread each group across the plan in both directions.');
 }
 const mean = (ps:Point[]) => ({x:ps.reduce((n,p)=>n+p.x,0)/ps.length,y:ps.reduce((n,p)=>n+p.y,0)/ps.length});
-export function alignSheets(rows:string, plumbing:SheetSize, architectural:SheetSize, mmPerPoint:number) {
+export function alignSheets(rows:string, plumbing:SheetSize, architectural:SheetSize, mmPerPoint:number,count=3) {
   if (![mmPerPoint,plumbing.widthPoints,plumbing.heightPoints,architectural.widthPoints,architectural.heightPoints]
     .every(v=>Number.isFinite(v)&&v>0)) throw new RangeError('Confirm the scale and both page sizes.');
   const lines=rows.trim().split(/\r?\n/);
-  if (lines.length<6 || lines.length>32) throw new RangeError('Enter 3 controls and 3–29 independent checks.');
+  if (!Number.isInteger(count) || count<3 || lines.length<count+3 || lines.length>32) throw new RangeError('Use at least 3 controls and 3 independent checks, up to 32 points total.');
   const pairs=lines.map(line=>{
     const fields=line.split(/[,\t]/).map(s=>s.trim());
     const [name,x,y,u,v]=fields;
     if (fields.length!==5 || !name || name.length>80) throw new RangeError('Each row needs a unique point name and four coordinates.');
     return {name,p:point(x!,y!,plumbing),a:point(u!,v!,architectural)};
   });
-  const controls=pairs.slice(0,3);
+  const controls=pairs.slice(0,count);
   for (const key of ['p','a'] as const) {
     spread(controls.map(r=>r[key]));
-    spread(pairs.slice(3).map(r=>r[key]));
+    spread(pairs.slice(count).map(r=>r[key]));
   }
   // Orientation-preserving least-squares similarity. Never use holdouts to fit.
   const from=mean(controls.map(r=>r.p)), to=mean(controls.map(r=>r.a));
@@ -49,7 +49,7 @@ export function alignSheets(rows:string, plumbing:SheetSize, architectural:Sheet
       throw new RangeError('Use distinct landmarks for controls and checks.');
   }
   const transform={from,to,c,s};
-  const errors=pairs.map(({p,a,name},i)=>({name,control:i<3,mm:distance(project(p,transform),a)*mmPerPoint}));
+  const errors=pairs.map(({p,a,name},i)=>({name,control:i<count,mm:distance(project(p,transform),a)*mmPerPoint}));
   const maximum=Math.max(...errors.map(r=>r.mm));
   return {landmarks:pairs.map(r=>r.p),errors,maximum,passed:maximum<=2,transform,plumbing,architectural};
 }

@@ -23,6 +23,7 @@ export function AlignmentReport({registration}:{registration:Registration}) {
 export function AlignmentEditor({sheets,session,scope,change}:{sheets:AiReferenceOptions['sheets'];session:DraftSession;
   scope:AiReferenceOptions;change:(value:Registration['input']|null|undefined)=>void}) {
   const [id,select]=useState('');
+  const [controls,setControls]=useState(3);
   const [rows,setRows]=useState('');
   const [symbols,setSymbols]=useState('');
   const [verified,verify]=useState(false);
@@ -32,9 +33,9 @@ export function AlignmentEditor({sheets,session,scope,change}:{sheets:AiReferenc
   if(sheet?.widthPoints && sheet.heightPoints && session.source && session.calibration?.status==='confirmed' && fingerprint && sourceId && rows.trim()) {
     try {
       const result=alignSheets(rows,sheet as {widthPoints:number;heightPoints:number},
-        {widthPoints:session.source.widthPoints,heightPoints:session.source.heightPoints},session.calibration.scale);
+        {widthPoints:session.source.widthPoints,heightPoints:session.source.heightPoints},session.calibration.scale,controls);
       mapSymbols(symbols,result);
-      preview={label:sheet.label,input:{sheetId:id,sourceId,fingerprint,rows,symbols,verified:true},result};
+      preview={label:sheet.label,input:{controls,sheetId:id,sourceId,fingerprint,rows,symbols,verified:true},result};
     } catch(error) {message=error instanceof Error?error.message:'Check the coordinates.';}
   }
   function reset(active:boolean) {verify(false);change(active?null:undefined);}
@@ -45,7 +46,8 @@ export function AlignmentEditor({sheets,session,scope,change}:{sheets:AiReferenc
       }}><option value="">No alignment</option>{sheets.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
       {sheet && <>
         <a href={sheet.href} target="_blank" rel="noreferrer">Open reference sheet</a>
-        <small>Use displayed PDF points from the top left. First 3 rows fit the sheets. Add at least 3 separate check points. Maximum error 2 mm.</small>
+        <small>Use displayed PDF points from the top left. List fit controls first, then at least 3 separate checks. Maximum error 2 mm.</small>
+        <label className="form-field">Fit controls<input type="number" min="3" max="29" value={controls} onChange={e=>{setControls(Number(e.target.value));reset(true);}}/></label>
         <label className="form-field">Common points<textarea rows={6} placeholder="Name, plumbing X, Y, architectural X, Y" maxLength={6000} value={rows}
           onChange={e=>{setRows(e.target.value);reset(true);}}/></label>
         <label className="form-field">Plumbing symbols (optional)<textarea rows={3} placeholder="Tag, plumbing X, Y" value={symbols} maxLength={4000}

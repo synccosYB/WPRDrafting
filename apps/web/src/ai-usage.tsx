@@ -21,17 +21,17 @@ export function AiUsage({ admin = false }: { admin?: boolean }) {
           <div><dt>Recorded output tokens</dt><dd>{numbers.format(data.totals.outputTokens)}</dd></div>
           <div><dt>Total charges</dt><dd>{formatAiCharge(data.totals.chargeNanoUsd)}</dd></div>
         </dl>
-        {data.totals.unpriced > 0 && <p>{numbers.format(data.totals.unpriced)} completed analyses have no verified cost or recorded charge.</p>}
+        {data.totals.unpriced > 0 && <p>{numbers.format(data.totals.unpriced)} analyses have no verified cost or recorded charge.</p>}
       </section>
       <section className="panel">
         <h2>Recent analyses</h2>
         {!data.requests.length ? <p>No completed or failed analyses yet.</p> :
           <ul className="usage-list">{data.requests.map((row) => <li key={row.id}>
             <div><strong>{row.project}</strong>
-              <p>{dateFormat.format(new Date(row.date))}{admin && ` · ${row.user}`} · {row.status === 'succeeded' ? 'Completed' : 'Failed'}</p>
-              <small>{row.model}</small>
+              <p>{dateFormat.format(new Date(row.date))}{admin && ` · ${row.user}`} · {row.status === 'succeeded' ? 'Completed' : row.status === 'running' ? 'Outcome unconfirmed' : 'Failed'}</p>
+              <small>{row.model}{row.kind === 'coordination' ? ' · Coordination review' : ''}</small>
             </div>
-            <div><strong>{row.chargeNanoUsd === null ? row.status === 'failed' ? 'No charge' : 'Cost unavailable' : formatAiCharge(row.chargeNanoUsd)}</strong>
+            <div><strong>{row.chargeNanoUsd === null ? row.status === 'failed' && row.kind !== 'coordination' ? 'No charge' : 'Cost unavailable' : formatAiCharge(row.chargeNanoUsd)}</strong>
               <p>{row.inputTokens === null || row.outputTokens === null ? 'Token count unavailable' :
                 `${numbers.format(row.inputTokens)} input · ${numbers.format(row.outputTokens)} output${row.complete ? '' : ' (partial)'}`}</p>
             </div>

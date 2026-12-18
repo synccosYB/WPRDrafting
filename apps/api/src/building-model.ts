@@ -10,6 +10,10 @@ import { compareFloorNames } from '../../../src/domain/sheet-order.ts';
 import { readInput, writeInput, RequestError, requireUser, uuid } from './accounts.ts';
 import type { Database } from './db.ts';
 import { floorCalibrations, floorRevisions, floors, projectGrids, projects, projectCoordinationRevisions, projectCoordinationProposalDecisions } from './schema.ts';
+import { customerCharge } from './ai-pricing.ts';
+import { validateAdvice } from './coordination-advisor.ts';
+import type { AdvisoryCandidate, CoordinationAdvisor, AdvisoryUsage, CoordinationAdvice } from './coordination-advisor.ts';
+import { coordinationAiRuns, coordinationAiResults } from './schema.ts';
 import { projectVisibility } from './workspace.ts';
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -62,7 +66,86 @@ function proposalsFor(source:Awaited<ReturnType<typeof snapshot>>,previous:Await
     id:hashText(JSON.stringify([sourcePin,generated.baseVersion,p.kind,p.key]))}))};
 }
 
-export function registerBuildingModel(app: FastifyInstance, db: Database) {
+async function pendingProposals(tx:Tx,id:string) {
+  const generated=proposalsFor(await snapshot(tx,id),await latest(tx,id));
+  const current=await tx.select({proposalId:projectCoordinationProposalDecisions.proposalId})
+    .from(projectCoordinationProposalDecisions).where(and(eq(projectCoordinationProposalDecisions.projectId,id),
+      eq(projectCoordinationProposalDecisions.sourcePin,generated.sourcePin),eq(projectCoordinationProposalDecisions.baseVersion,generated.baseVersion)));
+  const decided=new Set(current.map(d=>d.proposalId));
+  const proposals=generated.proposals.filter(p=>!decided.has(p.id));
+  const candidatePin=hashText(JSON.stringify(proposals.map(p=>p.id).sort()));
+  return {...generated,proposals,candidatePin};
+}
+const reviewInput=z.strictObject({requestId:uuid,baseVersion:z.number().int().nonnegative(),
+  sourcePin:z.string().regex(/^[a-f0-9]{64}$/),candidatePin:z.string().regex(/^[a-f0-9]{64}$/),
+  prompt:z.string().trim().min(1).max(500)});
+type Run=typeof coordinationAiRuns.$inferSelect;
+type Result=typeof coordinationAiResults.$inferSelect;
+function advisoryView(run:Run,result:Result|null,pin:{sourcePin:string;baseVersion:number;candidatePin:string}) {
+  const stale=run.sourcePin!==pin.sourcePin||run.baseVersion!==pin.baseVersion||run.candidatePin!==pin.candidatePin;
+  return {id:run.id,model:run.model,baseVersion:run.baseVersion,createdAt:run.createdAt,prompt:run.prompt,
+    stale,status:result?.status??'running',advice:stale?null:result?.advice??null};
+}
+
+export function registerBuildingModel(app: FastifyInstance, db: Database, advisor?:CoordinationAdvisor) {
+  const aiPath='/api/projects/:id/coordination-ai';
+  app.get(aiPath,async request=>{
+    const actor=await requireUser(db,request),{id}=readInput(z.object({id:uuid}),request.params);
+    return db.transaction(async tx=>{
+      const [project]=await tx.select({id:projects.id}).from(projects).where(and(eq(projects.id,id),projectVisibility(db,actor)));
+      if(!project)throw new RequestError(404,'Project was not found.');
+      const pin=await pendingProposals(tx,id);
+      const rows=await tx.select({run:coordinationAiRuns,result:coordinationAiResults}).from(coordinationAiRuns)
+        .leftJoin(coordinationAiResults,eq(coordinationAiResults.runId,coordinationAiRuns.id))
+        .where(eq(coordinationAiRuns.projectId,id)).orderBy(desc(coordinationAiRuns.createdAt),desc(coordinationAiRuns.id)).limit(10);
+      return {available:!!advisor,model:advisor?.model??null,runs:rows.map(r=>advisoryView(r.run,r.result,pin)),
+        sourcePin:pin.sourcePin,baseVersion:pin.baseVersion,candidatePin:pin.candidatePin};
+    },{isolationLevel:'repeatable read',accessMode:'read only'});
+  });
+  app.post(aiPath,async request=>{
+    const actor=await requireUser(db,request),{id}=readInput(z.object({id:uuid}),request.params);
+    if(actor.role!=='admin'&&!actor.canReviewDrawings)throw new RequestError(403,'Coordination reviewer permission is required.');
+    if(!advisor)throw new RequestError(503,'Generative AI is not configured.');
+    const input=writeInput(reviewInput,request);
+    const fingerprint=hashText(JSON.stringify(['coordination-advice-v1',advisor.model,input.sourcePin,input.baseVersion,input.candidatePin,input.prompt]));
+    const reserved=await db.transaction(async tx=>{
+      const [project]=await tx.select({id:projects.id}).from(projects).where(and(eq(projects.id,id),projectVisibility(db,actor))).for('update');
+      if(!project)throw new RequestError(404,'Project was not found.');
+      const pin=await pendingProposals(tx,id);
+      if(pin.sourcePin!==input.sourcePin||pin.baseVersion!==input.baseVersion||pin.candidatePin!==input.candidatePin)
+        throw new RequestError(409,'Saved coordination proposals changed. Refresh before generating a review.');
+      const [prior]=await tx.select().from(coordinationAiRuns).where(and(eq(coordinationAiRuns.actorId,actor.id),eq(coordinationAiRuns.requestId,input.requestId)));
+      if(prior&&(prior.projectId!==id||prior.fingerprint!==fingerprint))throw new RequestError(409,'Request ID was already used.');
+      const [same]=prior?[prior]:await tx.select().from(coordinationAiRuns).where(and(eq(coordinationAiRuns.projectId,id),eq(coordinationAiRuns.fingerprint,fingerprint)));
+      if(same)return {run:same,created:false,pin};
+      if(!pin.proposals.length)throw new RequestError(400,'There are no pending proposals to review.');
+      // Reserve the exact paid request before contacting the provider. No automatic paid retry.
+      const [run]=await tx.insert(coordinationAiRuns).values({projectId:id,actorId:actor.id,requestId:input.requestId,
+        fingerprint,sourcePin:input.sourcePin,baseVersion:input.baseVersion,candidatePin:input.candidatePin,model:advisor.model,prompt:input.prompt})
+        .onConflictDoNothing().returning();
+      if(!run)throw new RequestError(409,'A review was just requested. Refresh the review list.');
+      return {run,created:true,pin};
+    },{isolationLevel:'repeatable read'});
+    if(reserved.created) {
+      const candidates:AdvisoryCandidate[]=reserved.pin.proposals.map(({id,kind,title,detail})=>({id,kind,title:title.slice(0,500),detail:detail.slice(0,1000)}));
+      let advice:CoordinationAdvice|null=null,usage:AdvisoryUsage|undefined;
+      try {
+        const result=await advisor.review({prompt:input.prompt,candidates,limited:reserved.pin.limited,signal:AbortSignal.timeout(45000)});
+        usage=result.usage;
+        advice=validateAdvice(result.output,candidates);
+      } catch {/* Unverified model output is never returned or applied. Preserve any known usage. */}
+      await db.insert(coordinationAiResults).values({runId:reserved.run.id,status:advice?'succeeded':'failed',advice,
+        providerRequestId:usage?.providerRequestId,inputTokens:usage?.inputTokens,outputTokens:usage?.outputTokens,
+        providerCostNanoUsd:usage?.providerCostNanoUsd,
+        chargeNanoUsd:usage?.providerCostNanoUsd==null?null:customerCharge(usage.providerCostNanoUsd)});
+    }
+    return db.transaction(async tx=>{
+      const pin=await pendingProposals(tx,id);
+      const [result]=await tx.select().from(coordinationAiResults).where(eq(coordinationAiResults.runId,reserved.run.id));
+      return advisoryView(reserved.run,result??null,pin);
+    },{isolationLevel:'repeatable read',accessMode:'read only'});
+  });
+
   app.get('/api/projects/:id/building-model', async request => {
     const actor=await requireUser(db,request);
     const {id}=readInput(z.object({id:uuid}),request.params);
@@ -79,16 +162,10 @@ export function registerBuildingModel(app: FastifyInstance, db: Database) {
     return db.transaction(async tx=>{
       const [project]=await tx.select({id:projects.id}).from(projects).where(and(eq(projects.id,id),projectVisibility(db,actor)));
       if(!project) throw new RequestError(404,'Project was not found.');
-      const source=await snapshot(tx,id), previous=await latest(tx,id);
-      const generated=proposalsFor(source,previous);
+      const generated=await pendingProposals(tx,id);
       const history=await tx.select().from(projectCoordinationProposalDecisions)
         .where(eq(projectCoordinationProposalDecisions.projectId,id)).orderBy(desc(projectCoordinationProposalDecisions.createdAt)).limit(25);
-      const current=await tx.select({proposalId:projectCoordinationProposalDecisions.proposalId,decision:projectCoordinationProposalDecisions.decision})
-        .from(projectCoordinationProposalDecisions).where(and(eq(projectCoordinationProposalDecisions.projectId,id),
-          eq(projectCoordinationProposalDecisions.sourcePin,generated.sourcePin),eq(projectCoordinationProposalDecisions.baseVersion,generated.baseVersion)));
-      const decided=new Map(current.map(d=>[d.proposalId,d.decision]));
       return {...generated,canReview:actor.role==='admin'||actor.canReviewDrawings,
-        proposals:generated.proposals.filter(p=>!decided.has(p.id)),
         history:history.map(d=>({id:d.proposalId,decision:d.decision,reason:d.reason,baseVersion:d.baseVersion,
           appliedVersion:d.appliedVersion,title:d.proposal.title,createdAt:d.createdAt}))};
     },{isolationLevel:'repeatable read',accessMode:'read only'});

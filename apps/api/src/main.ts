@@ -1,4 +1,5 @@
 import { crossCheckFixtures, fixtureModels } from './ai-cross-check.ts';
+import { openAiCoordination } from './coordination-advisor.ts';
 import { openAiFixtures } from './ai-provider.ts';
 import { userPermissions } from './schema.ts';
 import { openDatabase } from './db.ts';
@@ -24,6 +25,8 @@ const app = createServer({
     provider: crossCheckFixtures(openAiFixtures(planAiKey, primaryModel), reviewModels.map((model) => openAiFixtures(planAiKey, model))),
     release,
   } : undefined,
+  coordinationAdvisor: selectedProvider === 'openai' && planAiKey && process.env.AI_MODEL?.trim() && primaryModel
+    ? openAiCoordination(planAiKey, primaryModel) : undefined,
   logger: true,
   webRoot: builtWebRoot,
   planStorage: bucketId ? replitPlanStorage(bucketId) : undefined,

@@ -444,3 +444,30 @@ export const projectCoordinationProposalDecisions=pgTable('project_coordination_
   index('coordination_proposal_history_idx').on(table.projectId,table.createdAt),
   check('coordination_proposal_decision_valid',sql`${table.baseVersion} >= 0 and ((${table.decision} = 'dismiss' and ${table.appliedVersion} is null) or (${table.decision} = 'apply' and ${table.appliedVersion} = ${table.baseVersion}+1))`)
 ]);
+
+export const coordinationAiRuns=pgTable('coordination_ai_runs',{
+  id:uuid().primaryKey().defaultRandom(),
+  projectId:uuid('project_id').notNull().references(()=>projects.id),
+  actorId:uuid('actor_id').notNull().references(()=>users.id),
+  requestId:uuid('request_id').notNull(),
+  fingerprint:text().notNull(),
+  sourcePin:text('source_pin').notNull(),
+  baseVersion:integer('base_version').notNull(),
+  candidatePin:text('candidate_pin').notNull(),
+  model:text().notNull(),
+  prompt:text().notNull(),
+  createdAt:createdAt(),
+},t=>[unique().on(t.actorId,t.requestId),unique().on(t.projectId,t.fingerprint),
+  index('coordination_ai_project_date_idx').on(t.projectId,t.createdAt)]);
+
+export const coordinationAiResults=pgTable('coordination_ai_results',{
+  runId:uuid('run_id').primaryKey().references(()=>coordinationAiRuns.id),
+  status:text({enum:['succeeded','failed']}).notNull(),
+  advice:jsonb().$type<import('./coordination-advisor.ts').CoordinationAdvice>(),
+  providerRequestId:text('provider_request_id'),
+  inputTokens:integer('input_tokens'),
+  outputTokens:integer('output_tokens'),
+  providerCostNanoUsd:bigint('provider_cost_nano_usd',{mode:'number'}),
+  chargeNanoUsd:bigint('charge_nano_usd',{mode:'number'}),
+  createdAt:createdAt(),
+},t=>[check('coordination_ai_result_valid',sql`(${t.status}='succeeded' and ${t.advice} is not null) or (${t.status}='failed' and ${t.advice} is null)`)]);

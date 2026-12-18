@@ -85,7 +85,7 @@ export type AiJobView = {
 export type AiUsageView = {
   totals: { analyses: number; inputTokens: number; outputTokens: number; chargeNanoUsd: number; unpriced: number };
   requests: {
-    id: string; date: string; project: string; user: string; model: string; status: 'succeeded' | 'failed';
+    id: string; date: string; project: string; user: string; model: string; status: 'succeeded' | 'failed' | 'running'; kind?: 'drafting' | 'coordination';
     inputTokens: number | null; outputTokens: number | null; complete: boolean | null; chargeNanoUsd: number | null;
   }[];
 };

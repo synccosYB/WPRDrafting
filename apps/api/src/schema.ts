@@ -1,3 +1,4 @@
+import type { CoordinationDraft } from '../../../src/domain/coordination.ts';
 import type { RiserDraft, RiserHistory } from '../../../src/domain/risers.ts';
 import type { GridEvidence } from '../../../src/domain/grid-alignment.ts';
 import type { CadSheet } from './plan-dwg.ts';
@@ -407,3 +408,18 @@ export const wprRuleActivationReceipts = pgTable('wpr_rule_activation_receipts',
   activatedBy: uuid('activated_by').notNull().references(() => users.id),
   createdAt: createdAt(),
 });
+
+export const projectCoordinationRevisions = pgTable('project_coordination_revisions', {
+  projectId: uuid('project_id').notNull().references(() => projects.id),
+  version: integer().notNull(),
+  sourceSnapshotKey: text('source_snapshot_key').notNull(),
+  draft: jsonb().notNull().$type<CoordinationDraft>(),
+  actorId: uuid('actor_id').notNull().references(() => users.id),
+  requestId: uuid('request_id').notNull(),
+  payloadHash: text('payload_hash').notNull(),
+  createdAt: createdAt(),
+}, (table) => [
+  primaryKey({columns:[table.projectId,table.version]}),
+  unique().on(table.actorId,table.requestId),
+  check('project_coordination_version_positive',sql`${table.version} > 0`)
+]);

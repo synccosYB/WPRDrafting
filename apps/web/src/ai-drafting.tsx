@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {agentNames,effectiveDraftingAgent} from '../../../src/domain/synccos-agents.ts';
 import type { DraftingAgentChoice } from '../../../src/domain/synccos-agents.ts';
-import { fixtureTypes } from '../../../src/domain/ai-drafting.ts';
+import { fixtureTypes, referenceReviewNote } from '../../../src/domain/ai-drafting.ts';
 import type { AiJobView, AiReferenceOptions, FixtureReview, FixtureSuggestion, FixtureType, ReferenceMode } from '../../../src/domain/ai-drafting.ts';
 import { sheetToWorld } from '../../../src/domain/calibration.ts';
 import type { DraftSession, StagedFixtures } from '../../../src/domain/drawing.ts';
@@ -163,11 +163,18 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
       </ul>}
     </details>}
     {questions.length > 0 && <fieldset><legend>Open questions</legend>
-      {questions.map((question, i) => <label key={i}>{question}
+      {questions.map((question, i) => {
+        const note = referenceReviewNote(question, references);
+        const ids = new Set(question.match(/\bR\d+\b/g));
+        return <div key={i}>
+        {note && <strong>{note}</strong>}
+        {note ? <details open><summary>Original batch observation</summary>{question}</details> : <span>{question}</span>}
+        {references?.sheets.filter(s => ids.has(s.reference)).map(s =>
+          <a key={s.reference} href={s.href} target="_blank" rel="noreferrer" title={s.label}>Open {s.reference} </a>)}
         <input aria-label={`Resolve question ${i + 1}`} maxLength={500} placeholder="Answer or explain why you dismissed it"
           disabled={blocked||advisory} value={resolutions[i] ?? ''}
           onChange={(event) => setResolutions({ ...resolutions, [i]: event.target.value })} />
-      </label>)}
+      </div>; })}
     </fieldset>}
     {fixtures.length === 0 && <p>No fixtures were detected. Check the plan before relying on this result.</p>}
     {fixtures.map((fixture, i) => <fieldset key={i}>

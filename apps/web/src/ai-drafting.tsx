@@ -1,3 +1,5 @@
+import { AlignmentEditor,AlignmentReport } from './sheet-alignment.tsx';
+import type { Registration } from '../../../src/domain/ai-drafting.ts';
 import { useEffect, useState } from 'react';
 import {agentNames,effectiveDraftingAgent} from '../../../src/domain/synccos-agents.ts';
 import type { DraftingAgentChoice } from '../../../src/domain/synccos-agents.ts';
@@ -24,6 +26,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
   const [agent,setAgent]=useState<DraftingAgentChoice>('automatic');
   const [selected, setSelected] = useState('');
   const [referenceMode, setReferenceMode] = useState<ReferenceMode>('recommended');
+  const [alignment,setAlignment]=useState<Registration['input']|null>();
   const write = useWrite();
   useEffect(() => {
     const controller = new AbortController();
@@ -47,10 +50,10 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
   const referenceCount = referenceMode === 'recommended' ? recommended.length : data?.references.selected ?? 0;
   const reload = () => setRefresh((value) => value + 1);
 
-  function run(text: string, mode: ReferenceMode,selectedAgent:DraftingAgentChoice=agent) {
+  function run(text: string, mode: ReferenceMode,selectedAgent:DraftingAgentChoice=agent,pair=alignment) {
     void write.run<{ id: string }>(url, {
       prompt: text, baseRevision: session.revision?.number ?? 0, mappingVersion: session.mapping.version, calibrationId: session.calibrationId,
-      referenceMode: mode,agent:selectedAgent,
+      referenceMode: mode,agent:selectedAgent,alignment:pair??undefined,
     }, ({ id }) => { setSelected(id); reload(); });
   }
   return <section className="ai-drafting form-stack" aria-label="AI drafting">
@@ -68,10 +71,12 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
       <label className="form-field">Instructions<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={1000} rows={2} required /></label>
       {data.references.selected > 0 && <>
         <label className="form-field">Reference pages<select value={referenceMode}
-          onChange={(event) => setReferenceMode(event.target.value === 'all' ? 'all' : 'recommended')}>
+          onChange={(event) => {setAlignment(undefined);setReferenceMode(event.target.value === 'all' ? 'all' : 'recommended');}}>
           <option value="recommended">Recommended for this floor ({recommended.length})</option>
           <option value="all">All pages selected in Plan Sets ({data.references.selected})</option>
         </select></label>
+        <AlignmentEditor key={referenceMode+'-'+data.references.fingerprint+'-'+session.calibrationId} session={session}
+          scope={data.references} sheets={referenceMode==='all'?data.references.sheets:recommended} change={setAlignment}/>
         <details>
           <summary>Review page recommendations</summary>
           {recommended.length > 0 && <ReferenceLinks title="Recommended" sheets={recommended} />}
@@ -84,7 +89,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
         AI will check {referenceCount} reference pages in {Math.ceil(referenceCount / data.references.perBatch)} batches.
       </small>}
       <small>Your charge appears in AI Usage after the analysis. Failed or incomplete cross-checks are free.</small>
-      <button type="submit" disabled={write.busy || busy || active || Boolean(staged) || !prompt.trim()}>{effectiveDraftingAgent(agent)==='plan-analyst'?'Analyze plan evidence':'Detect plumbing fixtures'}</button>
+      <button type="submit" disabled={alignment===null || Boolean(alignment && (alignment.fingerprint!==data.references.fingerprint || alignment.sourceId!==data.references.sourceId)) || write.busy || busy || active || Boolean(staged) || !prompt.trim()}>{effectiveDraftingAgent(agent)==='plan-analyst'?'Analyze plan evidence':'Detect plumbing fixtures'}</button>
     </form>}
     {data && data.jobs.length > 1 && <label>Analysis history<select value={current?.id} onChange={(event) => setSelected(event.target.value)}>
       {data.jobs.map((job, i) => <option key={job.id} value={job.id}>{data.jobs.length - i}. {job.decision ?? job.status} · {job.prompt.slice(0, 60)}</option>)}
@@ -98,15 +103,17 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
       {current.progress && !current.stale && (current.status === 'queued' || current.status === 'running') &&
         <small>{current.progress.batchesDone} of {current.progress.batchesTotal} batches finished · {current.progress.referencesReviewed} of {current.progress.referencesTotal} selected pages reviewed</small>}
       <small>{agentNames[current.agent]}{current.chargeNanoUsd != null && ` · ${formatAiCharge(current.chargeNanoUsd)} charged`}</small>
+      {current.registration && <details><summary>Saved sheet alignment · {current.registration.result.passed?'Passed':'Blocked'}</summary>
+        <AlignmentReport registration={current.registration}/></details>}
       {!current.decision && (current.status === 'succeeded' || current.status === 'failed') && <>
         {current.stale && <p>The saved drawing, selected sheets, or analysis configuration changed. Run a fresh analysis to apply suggestions.</p>}
         {current.result && <FixtureChoices key={current.id} job={current} url={url} session={session}
-          blocked={current.stale || busy || Boolean(staged)} setPreview={setPreview} onStage={onStage} />}
+          blocked={current.registration?.result.passed===false || current.stale || busy || Boolean(staged)} setPreview={setPreview} onStage={onStage} />}
         {current.id === staged && <p>Fixtures are staged as pending edits. Save the revision when you’re ready.</p>}
         <div className="actions">
           <button type="button" className="secondary" disabled={write.busy || busy || Boolean(staged)}
             onClick={() => void write.run(`${url}/${current.id}/discard`, {}, reload)}>Discard analysis</button>
-          {current.status === 'failed' && <button type="button" className="secondary" onClick={() => run(current.prompt, current.referenceMode ?? 'all',current.agent)}
+          {current.status === 'failed' && <button type="button" className="secondary" onClick={() => run(current.prompt, current.referenceMode ?? 'all',current.agent,current.registration?.input??null)}
             disabled={!data?.ready || write.busy || active || busy || Boolean(staged)}>Retry analysis</button>}
         </div>
       </>}

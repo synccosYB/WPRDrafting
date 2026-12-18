@@ -1,3 +1,4 @@
+import { alignSheets,mapSymbols } from '../../../src/domain/sheet-alignment.ts';
 import { draftingAgentChoices,effectiveDraftingAgent } from '../../../src/domain/synccos-agents.ts';
 import { privateAgentText,publicDetection } from './agent-privacy.ts';
 import { and, desc, eq, inArray } from 'drizzle-orm';
@@ -21,6 +22,7 @@ const version = z.number().int().min(0).max(2147483647);
 const startInput = requestSchema.extend({
   prompt: z.string().trim().min(1).max(1000), baseRevision: version, mappingVersion: version, calibrationId: version.nullable(),
   referenceMode: z.enum(['recommended', 'all']).default('all'),
+  alignment:z.strictObject({sheetId:uuid,sourceId:uuid,fingerprint:z.string().length(64),symbols:z.string().max(4000),rows:z.string().min(1).max(6000),controls:z.number().int().min(3).max(29),verified:z.literal(true)}).optional(),
   agent:z.enum(draftingAgentChoices).default('automatic'),
 }).strict();
 
@@ -41,7 +43,7 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       .orderBy(desc(aiJobs.createdAt), desc(aiJobs.id)).limit(10);
     const pin = await currentAiPin(db, floor, runtime);
     const result: AiJobView[] = await Promise.all(jobs.map(async ({ job, decision }) => ({
-      id: job.id, status: job.status === 'batch_queued' ? 'queued' : job.status === 'batch_running' ? 'running' : job.status,
+      registration: job.pin.registration, id: job.id, status: job.status === 'batch_queued' ? 'queued' : job.status === 'batch_running' ? 'running' : job.status,
       prompt: privateAgentText(job.prompt,job.pin.model), attempts: job.attempts, result: publicDetection(job.result,job.pin.model),
       error:job.error===null?null:privateAgentText(job.error,job.pin.model),
       decision, agent: effectiveDraftingAgent(job.pin.agent), chargeNanoUsd: job.chargeNanoUsd, stale: !sameAiPin(job.pin, pin),
@@ -51,9 +53,9 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       evidenceUrl: job.result ? await aiEvidenceUrl(db, floor.projectId, job.pin) : '',
     })));
     const references: AiReferenceOptions = {
-      selected: pin?.referenceScope?.total ?? 0, perBatch: aiReferencesPerBatch,
+      sourceId:pin?.sourcePageId, fingerprint:pin?.referenceScope?.fingerprint, selected: pin?.referenceScope?.total ?? 0, perBatch: aiReferencesPerBatch,
       sheets: pin?.referenceScope?.sheets.map((sheet) => ({
-        label: sheet.label, href: aiReferenceHref(floor.projectId, sheet),
+        id:sheet.id,widthPoints:sheet.widthPoints,heightPoints:sheet.heightPoints,label: sheet.label, href: aiReferenceHref(floor.projectId, sheet),
         relevance: sheet.relevance ?? 'review',
       })) ?? [],
     };
@@ -72,7 +74,11 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       const matches = (pin: { baseRevision: number; mappingVersion: number; calibrationId: number | null }) =>
         pin.baseRevision === input.baseRevision && pin.mappingVersion === input.mappingVersion && pin.calibrationId === input.calibrationId;
       if (prior) {
-        if (prior.floorId !== floor.id || prior.actorId !== actor.id || prior.prompt !== input.prompt ||
+        if (prior.pin.registration?.input.controls !== input.alignment?.controls || prior.pin.registration?.input.symbols !== input.alignment?.symbols || prior.pin.registration?.input.rows !== input.alignment?.rows ||
+            prior.pin.registration?.input.sheetId !== input.alignment?.sheetId ||
+            prior.pin.registration?.input.fingerprint !== input.alignment?.fingerprint ||
+            prior.pin.registration?.input.sourceId !== input.alignment?.sourceId ||
+            prior.floorId !== floor.id || prior.actorId !== actor.id || prior.prompt !== input.prompt ||
           (prior.pin.referenceMode ?? 'all') !== input.referenceMode || effectiveDraftingAgent(prior.pin.agent)!==agent || !matches(prior.pin)) {
           throw new RequestError(409, 'This request ID is already used.');
         }
@@ -80,6 +86,22 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       }
       const pin = selectAiReferenceMode(await currentAiPin(tx, saved, runtime), input.referenceMode);
       if (!pin || !matches(pin)) throw new RequestError(409, 'Confirm plan calibration and reload the drawing before running AI.');
+      if (input.alignment) {
+        const alignment=input.alignment;
+        const sheet=pin.referenceScope?.sheets.find(s=>s.id===alignment.sheetId);
+        if (!sheet?.widthPoints || !sheet.heightPoints || pin.sourcePageId!==alignment.sourceId ||
+            pin.referenceScope?.fingerprint!==alignment.fingerprint)
+          throw new RequestError(409,'Recheck alignment against the selected source pages.');
+        try {
+          pin.registration={input:alignment,label:sheet.label,result:alignSheets(alignment.rows,
+            {widthPoints:sheet.widthPoints,heightPoints:sheet.heightPoints},
+            {widthPoints:pin.widthPoints,heightPoints:pin.heightPoints},pin.calibration.scale,alignment.controls)};
+          mapSymbols(alignment.symbols,pin.registration.result);
+        } catch (error) {
+          if(error instanceof RangeError) throw new RequestError(400,error.message);
+          throw error;
+        }
+      }
       const active = and(eq(aiJobs.floorId, floor.id), eq(aiJobs.actorId, actor.id),
         inArray(aiJobs.status, ['queued', 'running', 'batch_queued', 'batch_running']));
       const [pending] = await tx.select({ id: aiJobs.id, pin: aiJobs.pin }).from(aiJobs).where(active);

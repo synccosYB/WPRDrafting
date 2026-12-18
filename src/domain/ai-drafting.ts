@@ -13,7 +13,13 @@ export type FixtureSuggestion = {
   point: Point;
   referenceEvidence?: { reference: string; evidence: string }[];
 };
+export type Registration = {
+  input: import('./sheet-alignment.ts').PairInput & { fingerprint:string; sourceId:string };
+  label: string;
+  result: import('./sheet-alignment.ts').Alignment;
+};
 export type DraftingReference = {
+  widthPoints?:number; heightPoints?:number;
   id: string;
   setId: string;
   page: number;
@@ -25,9 +31,10 @@ export type DraftingReference = {
 export type ReferenceMode = 'recommended' | 'all';
 export type ReferenceScope = { total: number; fingerprint: string; sheets: DraftingReference[] };
 export type AiReferenceOptions = {
+  fingerprint?:string; sourceId?:string;
   selected: number;
   perBatch: number;
-  sheets: { label: string; href: string; relevance: NonNullable<DraftingReference['relevance']> }[];
+  sheets: { id?:string; widthPoints?:number; heightPoints?:number; label: string; href: string; relevance: NonNullable<DraftingReference['relevance']> }[];
 };
 export type ReferenceReview = {
   reference: string;
@@ -45,6 +52,7 @@ export type Detection = {
   };
 };
 export type DraftingPin = {
+  registration?: Registration;
   baseRevision: number;
   mappingVersion: number;
   calibrationId: number | null;
@@ -67,6 +75,7 @@ export type FixtureReview = {
   note: string;
 };
 export type AiJobView = {
+  registration?: Registration;
   id: string;
   prompt: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed';

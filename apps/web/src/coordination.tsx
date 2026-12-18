@@ -22,17 +22,25 @@ function Projection({model}:{model:CoordinatedBuilding}) {
   const project=(p:{x:number;y:number;z:number|null})=>({x:(p.x-p.y)*.866,y:(p.x+p.y)*.5-p.z!});
   const paths=[...objects.map(o=>({key:o.key,label:o.object.label??o.object.id,points:o.points!.map(project),link:false,blocked:false})),
     ...model.links.map(l=>({key:JSON.stringify(l.from),label:'Cross-floor connection',points:l.points.map(project),link:true,blocked:l.status==='blocked'}))];
-  const pts=paths.flatMap(p=>p.points);
+  const boxes=objects.flatMap(o=>{
+    if(!o.envelope)return [];
+    const {min,max}=o.envelope.bounds;
+    const vertices=[0,1,2,3,4,5,6,7].map(i=>project({x:i&1?max.x:min.x,y:i&2?max.y:min.y,z:i&4?max.z:min.z}));
+    const edges=vertices.flatMap((v,i)=>[1,2,4].filter(bit=>!(i&bit)).map(bit=>[v,vertices[i|bit]!] as const));
+    return [{key:o.key,kind:o.envelope.kind,vertices,edges}];
+  });
+  const pts=[...paths.flatMap(p=>p.points),...boxes.flatMap(b=>b.vertices)];
   if(!pts.length) return <p>No verified 3D geometry. Register floor datums and object elevations to show geometry here.</p>;
   const x=Math.min(...pts.map(p=>p.x)), y=Math.min(...pts.map(p=>p.y));
   const w=Math.max(1,Math.max(...pts.map(p=>p.x))-x), h=Math.max(1,Math.max(...pts.map(p=>p.y))-y);
   const scale=Math.min(700/w,310/h);
   const xy=(p:{x:number;y:number})=>[30+(p.x-x)*scale,30+(p.y-y)*scale];
   return <figure style={{margin:0}}><svg role="img" aria-label="Isometric projection of verified building geometry" viewBox="0 0 760 370" style={{width:'100%',maxHeight:370,background:'#f3f6fa',borderRadius:8}}>
+    {boxes.map(b=><g key={'envelope:'+b.key} stroke="#64748b" strokeDasharray="3 3" strokeWidth="1.2"><title>{b.kind} envelope</title>{b.edges.map(([a,c],i)=><line key={i} x1={xy(a)[0]} y1={xy(a)[1]} x2={xy(c)[0]} y2={xy(c)[1]}/>)}</g>)}
     {paths.map(p=><g key={p.key}><title>{p.label}</title>{p.points.length===1?
       <circle cx={xy(p.points[0]!)[0]} cy={xy(p.points[0]!)[1]} r="4" fill="#204b7c"/>:
       <polyline points={p.points.map(q=>xy(q).join(',')).join(' ')} fill="none" stroke={p.blocked?'#b42318':p.link?'#087d75':'#204b7c'} strokeWidth={p.link?3:2} strokeDasharray={p.link?'6 3':undefined}/>}</g>)}
-  </svg><figcaption>Verified-coordinate isometric preview. Dashed lines are cross-floor links; red means a recorded envelope is intersected. Unknown geometry is omitted. Not a clearance certification.</figcaption></figure>;
+  </svg><figcaption>Verified-coordinate isometric preview. Colored dashed lines are cross-floor links; red means a recorded envelope is intersected. Gray wireframes are conservative recorded envelopes. Unknown geometry is omitted. Not a clearance certification.</figcaption></figure>;
 }
 export function CoordinationPanel({model,reload}:{model:CoordinatedBuilding;reload:()=>void}) {
   const {coordination,floors,schedule,links}=model;
@@ -107,10 +115,11 @@ export function CoordinationPanel({model,reload}:{model:CoordinatedBuilding;relo
     </details>
     <details><summary>Synchronized 3D preview</summary><Projection model={model}/></details>
     <details><summary>Coordination schedule ({schedule.length} objects, {links.length} links)</summary>
-      <p>Lengths include verified Z where applicable. Unresolved objects are counted but excluded from verified length quantities. Cross-floor lengths appear separately above; this is not a fabrication takeoff.</p>
+      <p>Lengths include verified Z where applicable. Unresolved objects are counted but excluded from verified length quantities. Cross-floor lengths are listed separately below to avoid double counting. This is not a fabrication takeoff.</p>
       <table className="responsive-table" aria-label="Coordination schedule"><thead><tr><th>Saved object</th><th>Trade</th><th>Quantity</th><th>3D length</th><th>Absolute elevation</th></tr></thead><tbody>
-        {schedule.map(s=><tr key={s.key}><td>{objectLabel(s.key)} ({s.kind})<br/>Revision {s.revisionNumber}{s.nominalSize?' · '+s.nominalSize:''}{s.material?' · '+s.material:''}</td>
+        {schedule.map(s=><tr key={s.key}><td>{objectLabel(s.key)} ({s.kind})<br/>Revision {s.revisionNumber}{s.nominalSize?' · '+s.nominalSize:''}{s.material?' · '+s.material:''}{s.envelopeKind&&s.envelopeDimensionsMm&&<><br/>{s.envelopeKind}: {mm(s.envelopeDimensionsMm.x)} × {mm(s.envelopeDimensionsMm.y)} × {mm(s.envelopeDimensionsMm.z)}</>}</td>
           <td>{s.discipline}</td><td>{s.quantity}</td><td>{s.lengthMm===null?(s.needsReview?'Unresolved':'—'):mm(s.lengthMm)}</td><td>{s.elevationMinMm===null?'Unresolved':mm(s.elevationMinMm)+' to '+mm(s.elevationMaxMm)}</td></tr>)}
+        {links.map(l=><tr key={'schedule:'+JSON.stringify(l.from)}><td>Cross-floor link: {objectLabel(l.from.key)} → {objectLabel(l.to.key)}{l.status==='blocked'?' — BLOCKED':''}</td><td>{l.discipline}</td><td>1</td><td>{mm(l.lengthMm)}</td><td>{mm(l.points[0]!.z)} to {mm(l.points[1]!.z)}</td></tr>)}
       </tbody></table>
     </details>
   </div>;

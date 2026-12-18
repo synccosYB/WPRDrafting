@@ -8,8 +8,9 @@ import type { AccountOptions } from './accounts.ts';
 import type { Database } from './db.ts';
 import type { PlanStorage } from './plan-storage.ts';
 import { projectVisibility } from './workspace.ts';
-import { projects,projectMembers,planFiles,planSets,planSheets,planPlotVersions,floors,floorCalibrations,floorDetailConfirmations,projectGrids,projectHeatingSettings,projectRiserDrafts,floorRevisions,drawingPackages,projectChangeReceipts } from './schema.ts';
+import { projects,projectMembers,planFiles,planSets,planSheets,planPlotVersions,floors,floorCalibrations,floorDetailConfirmations,projectGrids,projectHeatingSettings,projectRiserDrafts,projectCoordinationRevisions,floorRevisions,drawingPackages,projectChangeReceipts } from './schema.ts';
 import type { Calibration } from '../../../src/domain/calibration.ts';
+import type { CoordinationDraft } from '../../../src/domain/coordination.ts';
 import type { RiserDraft } from '../../../src/domain/risers.ts';
 
 const maxArchiveBytes=60*1024*1024;
@@ -33,6 +34,7 @@ async function collect(tx:Tx,id:string,actorId:string,storage:PlanStorage|undefi
  const [grid]=await tx.select().from(projectGrids).where(eq(projectGrids.projectId,id));
  const heating=await tx.select().from(projectHeatingSettings).where(eq(projectHeatingSettings.projectId,id)).orderBy(asc(projectHeatingSettings.version));
  const risers=await tx.select().from(projectRiserDrafts).where(eq(projectRiserDrafts.projectId,id)).orderBy(asc(projectRiserDrafts.version));
+ const coordination=await tx.select().from(projectCoordinationRevisions).where(eq(projectCoordinationRevisions.projectId,id)).orderBy(asc(projectCoordinationRevisions.version));
  const blobs:Record<string,string>={};
  let bytes=0;
  async function include(key:string,hash:string){
@@ -45,7 +47,7 @@ async function collect(tx:Tx,id:string,actorId:string,storage:PlanStorage|undefi
  }
  for(const file of files){await include(file.storageKey,file.sha256);if(file.dwgSha256)await include('plans/projects/'+id+'/cad/'+file.dwgSha256+'.dwg',file.dwgSha256);}
  for(const plot of plots)await include(plot.storageKey,plot.sha256);
- return {project,files,sets,sheets,plots,floors:projectFloors,calibrations,details,revisions,packages,grid:grid??null,heating,risers,blobs};
+ return {project,files,sets,sheets,plots,floors:projectFloors,calibrations,details,revisions,packages,grid:grid??null,heating,risers,coordination,blobs};
 }
 type Archive=Awaited<ReturnType<typeof collect>>;
 function decode(payload:string):Archive {
@@ -103,6 +105,24 @@ export function registerProjectArchive(app:FastifyInstance,{db,secret}:AccountOp
     const calibrationId=(old:number)=>required(calibrationIds.get(old));
     const transform=(old:Calibration)=>({...old,sourcePageId:sheetId(old.sourcePageId)});
     function remapDraft(draft:RiserDraft):RiserDraft{return {...draft,layouts:draft.layouts.map(l=>({...l,floorId:floorId(l.floorId),follows:l.follows?floorId(l.follows):null})),feeds:draft.feeds.map(f=>({...f,floorId:floorId(f.floorId)})),rangeLinks:draft.rangeLinks.map(l=>({...l,sourceFloorId:floorId(l.sourceFloorId),targetFloorId:floorId(l.targetFloorId)}))};}
+    function remapObjectKey(key:string){
+      const [project,oldFloor,objectId]=JSON.parse(key) as [string,string,string];
+      if(project!==archive.project.id||!objectId)throw new RequestError(422,'Invalid coordination object reference.');
+      return JSON.stringify([id,floorId(oldFloor),objectId]);
+    }
+    function remapCoordination(draft:CoordinationDraft):CoordinationDraft{
+      return {datums:draft.datums.map(d=>({...d,floorId:floorId(d.floorId)})),
+        elevations:draft.elevations.map(e=>({...e,key:remapObjectKey(e.key)})),
+        links:draft.links.map(l=>({from:{...l.from,key:remapObjectKey(l.from.key)},to:{...l.to,key:remapObjectKey(l.to.key)}}))};
+    }
+    function remapModelSource(key:string){
+      const [project,root,rows]=JSON.parse(key) as [string,number|null,[string,number|null,number,string|null,number|null,string][]];
+      if(project!==archive.project.id)throw new RequestError(422,'Invalid coordination source reference.');
+      const mapped=rows.map(([oldFloor,version,mapping,checksum,calibration,status])=>
+        [floorId(oldFloor),version,mapping,checksum,calibration===null?null:calibrationId(calibration),status] as const)
+        .sort((a,b)=>a[0].localeCompare(b[0]));
+      return JSON.stringify([id,root===null?null:calibrationId(root),mapped]);
+    }
     async function saveBlob(key:string,hash:string){
       if(written.includes(key))return;
       const data=Buffer.from(required(archive.blobs[hash]),'base64');
@@ -133,6 +153,13 @@ export function registerProjectArchive(app:FastifyInstance,{db,secret}:AccountOp
     for(const row of archive.heating)await tx.insert(projectHeatingSettings).values({...row,projectId:id,actorId:actor.id,requestId:randomUUID(),createdAt:date(row.createdAt)});
     for(const row of archive.risers)await tx.insert(projectRiserDrafts).values({...row,id:required(riserIds.get(row.id)),projectId:id,actorId:actor.id,requestId:randomUUID(),draft:remapDraft(row.draft),history:null,createdAt:date(row.createdAt)});
     for(const row of archive.revisions)await tx.insert(floorRevisions).values({...row,id:randomUUID(),floorId:floorId(row.floorId),riserDraftId:row.riserDraftId?required(riserIds.get(row.riserDraftId)):null,plotVersionId:row.plotVersionId?required(plotIds.get(row.plotVersionId)):null,transform:row.transform?transform(row.transform):null,savedBy:actor.id,createdAt:date(row.createdAt)});
+    // Old signed archives predate coordination. A new copy remaps every immutable
+    // revision, preserving whether its source is current or stale.
+    for(const row of archive.coordination??[]){
+      const draft=remapCoordination(row.draft),sourceSnapshotKey=remapModelSource(row.sourceSnapshotKey);
+      await tx.insert(projectCoordinationRevisions).values({...row,projectId:id,actorId:actor.id,requestId:randomUUID(),
+        draft,sourceSnapshotKey,payloadHash:digest(JSON.stringify([id,row.version,sourceSnapshotKey,draft])),createdAt:date(row.createdAt)});
+    }
     // Only the exporter's working draft is included. AI job identities and review approvals do not transfer.
     for(const row of archive.packages){const {aiStage,...drawing}=row.drawing;void aiStage;await tx.insert(drawingPackages).values({floorId:floorId(row.floorId),actorId:actor.id,version:randomUUID(),drawing:{...drawing,edits:drawing.edits.map(e=>e.type==='calibration'?{...e,value:transform(e.value)}:e),redo:drawing.redo.map(e=>e.type==='calibration'?{...e,value:transform(e.value)}:e),setupCalibrationId:drawing.setupCalibrationId===null?null:calibrationId(drawing.setupCalibrationId)}});}
     return {id,restored:true};

@@ -124,9 +124,9 @@ export function coordinatedBuilding(snapshot: SavedBuildingSnapshot, record: Coo
     return {...link,points:[from,to],discipline:a.object.discipline,lengthMm:length3([from,to]),
       horizontalErrorMm,conflicts,status:conflicts.length?'blocked' as const:'no-recorded-intersection' as const};
   });
-  const schedule=all.filter(o=>o.object.kind!=='note').map(o=>({key:o.key,floorId:o.floorId,revisionNumber:o.revisionNumber,
+  const schedule=all.filter(o=>o.object.kind!=='note'||o.envelope!==null).map(o=>({key:o.key,floorId:o.floorId,revisionNumber:o.revisionNumber,
     discipline:o.object.discipline,kind:o.object.kind,label:o.object.label??o.object.id,nominalSize:o.object.nominalSize??null,
-    material:o.object.material??null,quantity:1,lengthMm:o.needsReview||!['pipe','duct'].includes(o.object.kind)?null:length3(o.points as Point3[]),
+    material:o.object.material??null,envelopeKind:o.envelope?.kind??null,envelopeDimensionsMm:o.envelope?{x:quantizeMm(o.envelope.bounds.max.x-o.envelope.bounds.min.x),y:quantizeMm(o.envelope.bounds.max.y-o.envelope.bounds.min.y),z:quantizeMm(o.envelope.bounds.max.z-o.envelope.bounds.min.z)}:null,quantity:1,lengthMm:o.needsReview||!['pipe','duct'].includes(o.object.kind)?null:length3(o.points as Point3[]),
     elevationMinMm:o.needsReview?null:Math.min(...o.points!.map(p=>p.z!)),
     elevationMaxMm:o.needsReview?null:Math.max(...o.points!.map(p=>p.z!)),needsReview:o.needsReview}));
   return {...snapshot,floors,coordination:{version:record?.version??0,status:!record?'not-configured' as const:current?'current' as const:'stale' as const,draft},

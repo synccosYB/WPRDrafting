@@ -7,6 +7,7 @@ import fastify from 'fastify';
 import type { SavedBuildingSnapshot } from '../../../src/domain/saved-building.ts';
 import { fromPrintedScale } from '../../../src/domain/calibration.ts';
 import type { DrawingObject } from '../../../src/domain/revisions.ts';
+import { registerProjectArchive } from './project-archive.ts';
 import { registerBuildingModel } from './building-model.ts';
 import { openDatabase } from './db.ts';
 import { digest } from './password.ts';
@@ -26,6 +27,10 @@ test('authenticated building inventory projects saved revisions from a shared gr
     {id:drafter,name:'Building staff QA',email:`${drafter}@example.invalid`,role:'drafter',passwordHash:'test-only'},
   ]);
   await db.insert(sessions).values([admin,drafter].map((userId,i)=>({userId,tokenHash:digest(tokens[i]!),expiresAt:new Date(Date.now()+120_000)})));
+  const blobs=new Map([[fileId,Buffer.from(projectId)]]);
+  registerProjectArchive(app,{db,secret:'synthetic-archive-signing-secret-only',secureCookies:false},{
+    read:async key=>blobs.get(key)??null,write:async(key,data)=>{blobs.set(key,data)},remove:async key=>{blobs.delete(key)}
+  });
   const checksum=createHash('sha256').update(projectId).digest('hex');
   await db.insert(projects).values({id:projectId,code:projectId,name:'Building QA project'});
   await db.insert(planFiles).values({id:fileId,projectId,name:'Synthetic plan.pdf',size:100,sha256:checksum,storageKey:fileId,uploadedBy:admin});
@@ -91,6 +96,23 @@ test('authenticated building inventory projects saved revisions from a shared gr
   assert.equal(latest.floors[1]!.objects[0]!.points![0]!.z,3200);
   const history=await db.select().from(projectCoordinationRevisions).where(eq(projectCoordinationRevisions.projectId,projectId));
   assert.equal(history.length,2);
+  const headers={cookie:'wpr_session='+tokens[0],'X-WPR-Request':'1'};
+  const packed=await app.inject({method:'GET',url:'/api/projects/'+projectId+'/project-file',headers});
+  assert.equal(packed.statusCode,200,packed.body);
+  const reopened=await app.inject({method:'POST',url:'/api/project-files/open',headers,payload:{file:packed.body,requestId:randomUUID()}});
+  assert.equal(reopened.json().id,projectId);
+  assert.equal(reopened.json().restored,false);
+  const restoredId=randomUUID();
+  const restored=await app.inject({method:'POST',url:'/api/project-files/open',headers,
+    payload:{file:packed.body,requestId:restoredId,code:'QA-copy-'+restoredId.slice(0,8)}});
+  assert.equal(restored.statusCode,201,restored.body);
+  const restoredModel=(await app.inject({method:'GET',url:'/api/projects/'+restoredId+'/building-model',headers})).json<CoordinatedBuilding>();
+  assert.equal(restoredModel.coordination.status,'current');
+  assert.equal(restoredModel.coordination.version,2);
+  assert.equal(restoredModel.links[0]!.lengthMm,3100);
+  assert.notEqual(restoredModel.links[0]!.from.key,latest.links[0]!.from.key);
+  const restoredHistory=await db.select().from(projectCoordinationRevisions).where(eq(projectCoordinationRevisions.projectId,restoredId));
+  assert.equal(restoredHistory.length,2);
   const savedPlans=await db.select().from(floorRevisions).where(eq(floorRevisions.floorId,first));
   assert.equal(savedPlans.length,1);
   assert.deepEqual(savedPlans[0]!.objects,[object]);

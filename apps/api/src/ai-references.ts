@@ -26,11 +26,19 @@ function isPlumbing(sheet: IndexedSheet) {
     /^(?:P|PL|PLBG)[\s.-]*\d/i.test(sheet.number ?? '') || /\bpl\s*[-.]?\.pdf$/i.test(sheet.file);
 }
 
+// A title block can name only the lower of two plans on a domestic-water sheet.
+export function sharedWaterPlan(sheet: IndexedSheet, storey?: string) {
+  const title = sheet.title ?? '';
+  return storey === '1' && isPlumbing(sheet) && /\b(cellar|basement)\b/i.test(title) &&
+    /\bdomestic water plan\b/i.test(title) && !storeys(title).length &&
+    !/\b(demolition|existing|cover)\b/i.test(title) && sheet.purpose !== 'cover';
+}
+
 function referencePriority(sheet: IndexedSheet, storey?: string) {
   const plumbing = isPlumbing(sheet);
   const schedule = sheet.purpose === 'schedule' || /\bschedules?\b/i.test(sheet.title ?? '');
   const sameStorey = storey && storeys(sheet.title ?? '').includes(storey);
-  if (plumbing && (schedule || sameStorey)) return 0;
+  if (plumbing && (schedule || sameStorey || sharedWaterPlan(sheet, storey))) return 0;
   if (!plumbing && sameStorey && sheet.purpose === 'floor_plan') return 1;
   if (plumbing && sheet.purpose === 'floor_plan') return 2;
   if (schedule || plumbing) return 3;
@@ -42,6 +50,7 @@ function referenceRelevance(sheet: IndexedSheet, storey?: string) {
   const title = sheet.title ?? '';
   if (sheet.purpose === 'cover' || /\b(?:title sheet|cover sheet|drawing index|table of contents)\b/i.test(title)) return 'unrelated';
   const plumbing = isPlumbing(sheet) || /\b(?:sanitary|domestic water)\b/i.test(title);
+  if (sharedWaterPlan(sheet, storey)) return 'recommended';
   const floors = storeys(title);
   const range = floors.length >= 2 && /\b(?:through|to|thru)\b|\d(?:st|nd|rd|th)\s*[-–]\s*\d/i.test(title);
   const target = Number(storey);
@@ -89,7 +98,7 @@ export async function getAiReferenceScope(db: Connection, projectId: string, pri
     .orderBy(asc(planFiles.name), asc(planSets.id), asc(planSheets.page));
   const [storey] = storeys(floorLabel);
   rows.sort((a, b) => referencePriority(a, storey) - referencePriority(b, storey));
-  const fingerprint = createHash('sha256').update('reference-batches-v2').update(JSON.stringify(rows)).digest('hex');
+  const fingerprint = createHash('sha256').update('reference-batches-v3').update(JSON.stringify(rows)).digest('hex');
   return {
     total: rows.length, fingerprint,
     sheets: rows.map((sheet) => ({

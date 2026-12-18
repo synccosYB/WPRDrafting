@@ -771,6 +771,6 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByText(/fixture-model|Provider cost:|input tokens/i)).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Usage totals' })).toContainText('$0.026');
   await expect(page.getByText(/model usage cost plus|30% markup/i)).toHaveCount(0);
-  await expect(page.getByText('120 input · 25 output', { exact: true })).toHaveCount(2);
+  await expect(page.getByText('120 input · 25 output', { exact: true })).toHaveCount(0);
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });

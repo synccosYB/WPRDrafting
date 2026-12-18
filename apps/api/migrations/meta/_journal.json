@@ -155,6 +155,13 @@
       "when": 1797292800021,
       "tag": "0021_riser_history",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797292800022,
+      "tag": "0022_project_coordination",
+      "breakpoints": true
     }
   ]
 }

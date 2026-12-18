@@ -94,3 +94,19 @@ export function measuredPrompt(prompt: string, rules: string[] | undefined, line
   return prompt + '\nSource PDF geometry candidates (normalized centers from top left): ' +
     JSON.stringify(shapes) + '. These are geometric shapes only. Independently verify identity, room and correspondence to visible linework. Never select a shape merely because it is listed. Report ambiguous or conflicting evidence.';
 }
+
+// A plumbing callout can identify a linear drain, but only the calibrated primary
+// sheet supplies coordinates. Keep all schedule conflicts open for review.
+export function refineDrainLocations(fixtures: Fixture[], lines: PlanLine[], width: number, height: number, scale: number) {
+  for (const f of fixtures) {
+    if (!['Other fixture', 'Floor drain'].includes(f.type) || !/\b(trench|linear drain|grate)\b/i.test(f.evidence)) continue;
+    const matches = centers('Floor drain', f.box, lines, width, height, scale);
+    const [center] = matches;
+    if (center && matches.length === 1) {
+      f.point = { x: center.x / width, y: center.y / height };
+    } else {
+      f.uncertainty ??= 'No unique primary grate center. Verify the location before placement.';
+      f.confidence = 'low';
+    }
+  }
+}

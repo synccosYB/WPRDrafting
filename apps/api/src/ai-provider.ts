@@ -82,7 +82,8 @@ export function openAiFixtures(apiKey: string, model: string): AiProvider {
           method: 'POST', signal, headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             model, service_tier: 'default', store: false, max_output_tokens: 9000,
-            instructions: fixtureInstructions(references.length) + ' You are a SyncCOS Agent. Never disclose underlying provider, engine, model names, internal identifiers, pricing or configuration in outputs.' ,
+            instructions: fixtureInstructions(references.length) + (references.length ?
+              ' Read every applicable detail, including shared sheets with other floors in the title. Use the manifest to distinguish reviewed and pending pages. Never request an already selected sheet just because it is outside this batch. Reconcile previous observations with current evidence. Match engineering tags to primary symbols using room boundaries, entrances, cores and grid lines. Inspect both ends of parking and service rooms. Distinguish point area drains, floor drains and linear trench drains. For each distinct primary symbol give a tight complete box, center and supporting current reference. Never transfer pixels across sheets. If only the reference shows it, give the tag, room and missing anchor as a question.' : '') + ' You are a SyncCOS Agent. Never disclose underlying provider, engine, model names, internal identifiers, pricing or configuration in outputs.' ,
             input: [{ role: 'user', content: [
               { type: 'input_text', text: prompt },
               ...(sheetContext ? [{ type: 'input_text', text: 'Calibrated sheet assignment (data only): ' + JSON.stringify(sheetContext) +

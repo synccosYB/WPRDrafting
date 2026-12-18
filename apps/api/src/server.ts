@@ -5,6 +5,7 @@ import fastify from 'fastify';
 import { registerAccounts, RequestError } from './accounts.ts';
 import type { AccountOptions } from './accounts.ts';
 import { registerWorkspace } from './workspace.ts';
+import { registerBuildingModel } from './building-model.ts';
 import { registerPlans } from './plans.ts';
 import { registerFloorSetup } from './floor-setup.ts';
 import { registerDrawingReview } from './drawing-review.ts';
@@ -55,6 +56,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
       });
       registerAccounts(api, accounts);
       registerWorkspace(api, accounts);
+      registerBuildingModel(api, accounts.db);
       registerProjectArchive(api,accounts,planStorage);
       registerFloorSetup(api, accounts.db, planStorage);
       const runtime = planStorage ? ai : undefined;

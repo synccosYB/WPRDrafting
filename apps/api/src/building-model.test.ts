@@ -8,6 +8,7 @@ import type { SavedBuildingSnapshot } from '../../../src/domain/saved-building.t
 import { fromPrintedScale } from '../../../src/domain/calibration.ts';
 import type { DrawingObject } from '../../../src/domain/revisions.ts';
 import { registerProjectArchive } from './project-archive.ts';
+import { registerAiUsage } from './ai-usage.ts';
 import { registerBuildingModel } from './building-model.ts';
 import { openDatabase } from './db.ts';
 import { digest } from './password.ts';
@@ -17,7 +18,13 @@ test('authenticated building inventory projects saved revisions from a shared gr
   assert.ok(process.env.DATABASE_URL);
   const { db, pool } = openDatabase(process.env.DATABASE_URL);
   const app = fastify();
-  registerBuildingModel(app, db);
+  let calls=0;
+  registerBuildingModel(app, db,{model:'synthetic-test-model',async review({prompt,candidates}){
+    calls++;
+    return {output:{summary:'Synthetic guidance',recommendations:candidates.map(c=>({proposalId:prompt==='invalid output'?'invented-id':c.id,priority:'high',explanation:'Verify independent evidence.'}))},
+      usage:{providerRequestId:'synthetic-'+calls,inputTokens:100,outputTokens:20,providerCostNanoUsd:1000}};
+  }});
+  registerAiUsage(app,db);
   t.after(async () => { await app.close(); await pool.end(); });
   const admin = randomUUID(), drafter = randomUUID(), projectId = randomUUID(), sheetId = randomUUID(),
     fileId = randomUUID(), setId = randomUUID(), first = randomUUID(), second = randomUUID();
@@ -71,6 +78,29 @@ test('authenticated building inventory projects saved revisions from a shared gr
   const proposals=(await app.inject({method:'GET',url:proposalPath,headers:adminHeaders})).json();
   assert.equal(proposals.proposals.length,2);
   assert.equal(proposals.proposals[0].kind,'verify-datum');
+  const aiPath='/api/projects/'+projectId+'/coordination-ai';
+  const aiInput={requestId:randomUUID(),sourcePin:proposals.sourcePin,baseVersion:0,candidatePin:proposals.candidatePin,prompt:'Prioritize evidence'};
+  const generate=(body:typeof aiInput,headers=adminHeaders)=>app.inject({method:'POST',url:aiPath,headers,payload:body});
+  assert.equal((await generate(aiInput,staffHeaders)).statusCode,403);
+  assert.equal((await generate({...aiInput,candidatePin:'a'.repeat(64)})).statusCode,409);
+  assert.equal(calls,0);
+  const advice=await generate(aiInput);
+  assert.equal(advice.statusCode,200,advice.body);
+  assert.equal(advice.json().status,'succeeded');
+  assert.equal(advice.json().advice.recommendations.length,2);
+  assert.equal((await generate(aiInput)).json().id,advice.json().id);
+  assert.equal((await generate({...aiInput,requestId:randomUUID()})).json().id,advice.json().id);
+  assert.equal(calls,1);
+  const rejected=await generate({...aiInput,requestId:randomUUID(),prompt:'invalid output'});
+  assert.equal(rejected.json().status,'failed');
+  assert.equal(rejected.json().advice,null);
+  assert.equal(calls,2);
+  const usage=(await app.inject({method:'GET',url:'/api/ai-usage',headers:adminHeaders})).json();
+  assert.equal(usage.totals.analyses,2);
+  assert.equal(usage.totals.chargeNanoUsd,2600);
+  assert.equal(usage.totals.inputTokens,200);
+  assert.equal((await get(tokens[0])).json<CoordinatedBuilding>().coordination.version,0);
+  assert.equal((await get(tokens[0])).json<CoordinatedBuilding>().floors[0]!.objects[0]!.points![0]!.z,null);
   const dismissal={requestId:randomUUID(),sourcePin:proposals.sourcePin,baseVersion:0,
     proposalId:proposals.proposals[0].id,decision:'dismiss',reason:'Synthetic QA reviewed'};
   const review=(body:typeof dismissal,headers=adminHeaders,url=proposalPath)=>app.inject({method:'POST',url,headers,payload:body});
@@ -83,6 +113,9 @@ test('authenticated building inventory projects saved revisions from a shared gr
   assert.equal(afterDismiss.proposals.length,1);
   assert.equal(afterDismiss.history.length,1);
   assert.equal(afterDismiss.baseVersion,0);
+  assert.equal((await app.inject({method:'GET',url:aiPath,headers:adminHeaders})).json().runs.every((r:{stale:boolean;advice:unknown})=>r.stale&&r.advice===null),true);
+  assert.equal((await generate(aiInput)).statusCode,409);
+  assert.equal(calls,2);
   const ev=(valueMm:number,checkMm=valueMm)=>({valueMm,checkMm,source:'Synthetic plan dimension',checkSource:'Independent QA CAD dimension'});
   const aKey=model.floors[0]!.objects[0]!.key,bKey=model.floors[1]!.objects[0]!.key;
   const coordinated:CoordinationDraft={datums:[{floorId:first,evidence:ev(0)},{floorId:second,evidence:ev(3000)}],

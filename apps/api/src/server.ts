@@ -5,6 +5,7 @@ import fastify from 'fastify';
 import { registerAccounts, RequestError } from './accounts.ts';
 import type { AccountOptions } from './accounts.ts';
 import { registerWorkspace } from './workspace.ts';
+import type { CoordinationAdvisor } from './coordination-advisor.ts';
 import { registerBuildingModel } from './building-model.ts';
 import { registerPlans } from './plans.ts';
 import { registerFloorSetup } from './floor-setup.ts';
@@ -28,9 +29,10 @@ type ServerOptions = {
   accounts?: AccountOptions;
   planStorage?: PlanStorage;
   ai?: AiRuntime;
+  coordinationAdvisor?: CoordinationAdvisor;
 };
 
-export function createServer({ commit, checkDatabase, logger = false, webRoot, accounts, planStorage, ai }: ServerOptions) {
+export function createServer({ commit, checkDatabase, logger = false, webRoot, accounts, planStorage, ai, coordinationAdvisor }: ServerOptions) {
   const app = fastify({ logger, bodyLimit: 32 * 1024 });
   if (accounts) {
     if (planStorage && ai) {
@@ -56,7 +58,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
       });
       registerAccounts(api, accounts);
       registerWorkspace(api, accounts);
-      registerBuildingModel(api, accounts.db);
+      registerBuildingModel(api, accounts.db, coordinationAdvisor);
       registerProjectArchive(api,accounts,planStorage);
       registerFloorSetup(api, accounts.db, planStorage);
       const runtime = planStorage ? ai : undefined;

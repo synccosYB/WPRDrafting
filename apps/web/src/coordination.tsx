@@ -1,3 +1,4 @@
+import { CoordinationProposalPanel } from './coordination-proposals.tsx';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import type { CoordinatedBuilding, CoordinationDraft, Evidence, Envelope, Endpoint } from '../../../src/domain/coordination.ts';
@@ -77,6 +78,7 @@ export function CoordinationPanel({model,reload}:{model:CoordinatedBuilding;relo
       <span className={'status-chip '+(coordination.status==='current'?'status-info':'status-warning')}>{coordination.status==='current'?'Current source':coordination.status==='stale'?'Source changed — reverify':'No elevation evidence'}</span></div>
     {coordination.status==='stale'&&<p role="alert">A saved floor or calibration changed. Previous evidence remains in history but is not used in this snapshot.</p>}
     {write.error&&<p role="alert">{write.error}</p>}
+    <CoordinationProposalPanel projectId={model.projectId} reloadModel={reload}/>
     <details><summary>Manage verified elevations and envelopes</summary>
       <p>Use the same building datum for all floors. Enter two independent measured values and their actual plan or survey references. Agreement must be within 2 mm. Absolute Z values are never inferred from floor numbers.</p>
       {!registered.length?<p>No registered floor is available.</p>:<>

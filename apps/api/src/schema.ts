@@ -1,3 +1,4 @@
+import type { CoordinationProposal } from '../../../src/domain/coordination-proposals.ts';
 import type { CoordinationDraft } from '../../../src/domain/coordination.ts';
 import type { RiserDraft, RiserHistory } from '../../../src/domain/risers.ts';
 import type { GridEvidence } from '../../../src/domain/grid-alignment.ts';
@@ -422,4 +423,24 @@ export const projectCoordinationRevisions = pgTable('project_coordination_revisi
   primaryKey({columns:[table.projectId,table.version]}),
   unique().on(table.actorId,table.requestId),
   check('project_coordination_version_positive',sql`${table.version} > 0`)
+]);
+
+export const projectCoordinationProposalDecisions=pgTable('project_coordination_proposal_decisions',{
+  projectId:uuid('project_id').notNull().references(()=>projects.id),
+  proposalId:text('proposal_id').notNull(),
+  sourcePin:text('source_pin').notNull(),
+  baseVersion:integer('base_version').notNull(),
+  proposal:jsonb().notNull().$type<CoordinationProposal>(),
+  decision:text().notNull().$type<'apply'|'dismiss'>(),
+  reason:text().notNull(),
+  appliedVersion:integer('applied_version'),
+  actorId:uuid('actor_id').notNull().references(()=>users.id),
+  requestId:uuid('request_id').notNull(),
+  payloadHash:text('payload_hash').notNull(),
+  createdAt:createdAt(),
+},(table)=>[
+  primaryKey({columns:[table.projectId,table.proposalId]}),
+  unique().on(table.actorId,table.requestId),
+  index('coordination_proposal_history_idx').on(table.projectId,table.createdAt),
+  check('coordination_proposal_decision_valid',sql`${table.baseVersion} >= 0 and ((${table.decision} = 'dismiss' and ${table.appliedVersion} is null) or (${table.decision} = 'apply' and ${table.appliedVersion} = ${table.baseVersion}+1))`)
 ]);

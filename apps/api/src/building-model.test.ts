@@ -49,7 +49,7 @@ test('authenticated building inventory projects saved revisions from a shared gr
   await db.insert(floorCalibrations).values({...common,floorId:second,gridEvidence:{
     referenceFloorId:first,referenceCalibrationId:root.id,rootCalibrationId:root.id,
     matches:[a,b,c].map(p=>({reference:p,target:p})),errorsMm:[0,0,0]}});
-  const object: DrawingObject={id:'pipe-1',kind:'pipe',discipline:'Plumbing',points:[{x:10,y:20},{x:50,y:20}]};
+  const object: DrawingObject={id:'pipe-1',kind:'pipe',discipline:'Plumbing',nominalSize:'50 mm',material:'PVC',points:[{x:10,y:20},{x:50,y:20}]};
   const revision={number:1,mappingVersion:1,sourceChecksum:checksum,objects:[object],underlay:{visible:true,opacity:.5},transform,savedBy:admin};
   await db.insert(floorRevisions).values([{...revision,floorId:first},{...revision,floorId:second}]);
   const path=`/api/projects/${projectId}/building-model`;
@@ -65,6 +65,24 @@ test('authenticated building inventory projects saved revisions from a shared gr
   assert.deepEqual(model.floors[0]!.objects[0]!.points,[{x:10,y:20,z:null},{x:50,y:20,z:null}]);
   assert.notEqual(model.floors[0]!.objects[0]!.key,model.floors[1]!.objects[0]!.key);
   assert.equal((await get(tokens[1])).json<SavedBuildingSnapshot>().snapshotKey,model.snapshotKey);
+  const proposalPath='/api/projects/'+projectId+'/coordination-proposals';
+  const adminHeaders={cookie:'wpr_session='+tokens[0],'X-WPR-Request':'1'};
+  const staffHeaders={cookie:'wpr_session='+tokens[1],'X-WPR-Request':'1'};
+  const proposals=(await app.inject({method:'GET',url:proposalPath,headers:adminHeaders})).json();
+  assert.equal(proposals.proposals.length,2);
+  assert.equal(proposals.proposals[0].kind,'verify-datum');
+  const dismissal={requestId:randomUUID(),sourcePin:proposals.sourcePin,baseVersion:0,
+    proposalId:proposals.proposals[0].id,decision:'dismiss',reason:'Synthetic QA reviewed'};
+  const review=(body:typeof dismissal,headers=adminHeaders,url=proposalPath)=>app.inject({method:'POST',url,headers,payload:body});
+  assert.equal((await review(dismissal,staffHeaders)).statusCode,403);
+  assert.equal((await review({...dismissal,decision:'apply'})).statusCode,400);
+  assert.equal((await review(dismissal)).statusCode,200);
+  assert.equal((await review(dismissal)).statusCode,200);
+  assert.equal((await review({...dismissal,requestId:randomUUID()})).statusCode,409);
+  const afterDismiss=(await app.inject({method:'GET',url:proposalPath,headers:adminHeaders})).json();
+  assert.equal(afterDismiss.proposals.length,1);
+  assert.equal(afterDismiss.history.length,1);
+  assert.equal(afterDismiss.baseVersion,0);
   const ev=(valueMm:number,checkMm=valueMm)=>({valueMm,checkMm,source:'Synthetic plan dimension',checkSource:'Independent QA CAD dimension'});
   const aKey=model.floors[0]!.objects[0]!.key,bKey=model.floors[1]!.objects[0]!.key;
   const coordinated:CoordinationDraft={datums:[{floorId:first,evidence:ev(0)},{floorId:second,evidence:ev(3000)}],
@@ -113,12 +131,30 @@ test('authenticated building inventory projects saved revisions from a shared gr
   assert.notEqual(restoredModel.links[0]!.from.key,latest.links[0]!.from.key);
   const restoredHistory=await db.select().from(projectCoordinationRevisions).where(eq(projectCoordinationRevisions.projectId,restoredId));
   assert.equal(restoredHistory.length,2);
+  const restoredPath='/api/projects/'+restoredId+'/coordination-proposals';
+  const restoredProposals=(await app.inject({method:'GET',url:restoredPath,headers})).json();
+  const connect=restoredProposals.proposals.find((p:{kind:string})=>p.kind==='connect');
+  assert.ok(connect);
+  const accept={requestId:randomUUID(),baseVersion:2,sourcePin:restoredProposals.sourcePin,
+    proposalId:connect.id,decision:'apply',reason:'Synthetic QA matching verified endpoint'};
+  const accepted=await review(accept,headers,restoredPath);
+  assert.equal(accepted.statusCode,200,accepted.body);
+  assert.equal(accepted.json().appliedVersion,3);
+  assert.equal((await review(accept,headers,restoredPath)).json().appliedVersion,3);
+  assert.equal((await review({...accept,requestId:randomUUID()},headers,restoredPath)).statusCode,409);
+  const linked=(await app.inject({method:'GET',url:'/api/projects/'+restoredId+'/building-model',headers})).json<CoordinatedBuilding>();
+  assert.equal(linked.coordination.version,3);
+  assert.equal(linked.links.length,2);
+  const oldProposals=(await app.inject({method:'GET',url:proposalPath,headers:adminHeaders})).json();
+  const oldConnect=oldProposals.proposals.find((p:{kind:string})=>p.kind==='connect');
+  assert.ok(oldConnect);
   const savedPlans=await db.select().from(floorRevisions).where(eq(floorRevisions.floorId,first));
   assert.equal(savedPlans.length,1);
   assert.deepEqual(savedPlans[0]!.objects,[object]);
   await db.insert(floorRevisions).values({...revision,floorId:first,number:2,objects:[]});
   const refreshed=(await get(tokens[0])).json<CoordinatedBuilding>();
   assert.equal(refreshed.coordination.status,'stale');
+  assert.equal((await review({...accept,requestId:randomUUID(),sourcePin:oldProposals.sourcePin,proposalId:oldConnect.id})).statusCode,409);
   assert.equal(refreshed.links.length,0);
   assert.equal(refreshed.floors.find(f=>f.floorId===second)?.unresolvedElevationCount,1);
   assert.equal((await post({...next,baseVersion:2,requestId:randomUUID()})).statusCode,409);

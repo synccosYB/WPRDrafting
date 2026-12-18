@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
+import { eq } from 'drizzle-orm';
+import type { CoordinatedBuilding, CoordinationDraft } from '../../../src/domain/coordination.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import fastify from 'fastify';
 import type { SavedBuildingSnapshot } from '../../../src/domain/saved-building.ts';
 import { fromPrintedScale } from '../../../src/domain/calibration.ts';
 import type { DrawingObject } from '../../../src/domain/revisions.ts';
+import { registerProjectArchive } from './project-archive.ts';
 import { registerBuildingModel } from './building-model.ts';
 import { openDatabase } from './db.ts';
 import { digest } from './password.ts';
-import { floorCalibrations, floorRevisions, floors, planFiles, planSets, planSheets, projectGrids, projectMembers, projects, sessions, users } from './schema.ts';
+import { floorCalibrations, floorRevisions, floors, planFiles, planSets, planSheets, projectGrids, projectMembers, projects, sessions, users, projectCoordinationRevisions } from './schema.ts';
 
 test('authenticated building inventory projects saved revisions from a shared grid without copying or editing them', async t => {
   assert.ok(process.env.DATABASE_URL);
@@ -24,6 +27,10 @@ test('authenticated building inventory projects saved revisions from a shared gr
     {id:drafter,name:'Building staff QA',email:`${drafter}@example.invalid`,role:'drafter',passwordHash:'test-only'},
   ]);
   await db.insert(sessions).values([admin,drafter].map((userId,i)=>({userId,tokenHash:digest(tokens[i]!),expiresAt:new Date(Date.now()+120_000)})));
+  const blobs=new Map<string,Buffer>([[fileId,Buffer.from(projectId)]]);
+  registerProjectArchive(app,{db,secret:'synthetic-archive-signing-secret-only',secureCookies:false},{
+    read:async key=>blobs.get(key)??null,write:async(key,data)=>{blobs.set(key,data)},remove:async key=>{blobs.delete(key)}
+  });
   const checksum=createHash('sha256').update(projectId).digest('hex');
   await db.insert(projects).values({id:projectId,code:projectId,name:'Building QA project'});
   await db.insert(planFiles).values({id:fileId,projectId,name:'Synthetic plan.pdf',size:100,sha256:checksum,storageKey:fileId,uploadedBy:admin});
@@ -58,8 +65,63 @@ test('authenticated building inventory projects saved revisions from a shared gr
   assert.deepEqual(model.floors[0]!.objects[0]!.points,[{x:10,y:20,z:null},{x:50,y:20,z:null}]);
   assert.notEqual(model.floors[0]!.objects[0]!.key,model.floors[1]!.objects[0]!.key);
   assert.equal((await get(tokens[1])).json<SavedBuildingSnapshot>().snapshotKey,model.snapshotKey);
+  const ev=(valueMm:number,checkMm=valueMm)=>({valueMm,checkMm,source:'Synthetic plan dimension',checkSource:'Independent QA CAD dimension'});
+  const aKey=model.floors[0]!.objects[0]!.key,bKey=model.floors[1]!.objects[0]!.key;
+  const coordinated:CoordinationDraft={datums:[{floorId:first,evidence:ev(0)},{floorId:second,evidence:ev(3000)}],
+    elevations:[{key:aKey,vertices:[ev(100),ev(100)]},{key:bKey,vertices:[ev(3100),ev(3100)]}],
+    links:[{from:{key:aKey,vertex:0},to:{key:bKey,vertex:0}}]};
+  const payload={baseVersion:0,sourceSnapshotKey:model.snapshotKey,draft:coordinated,requestId:randomUUID()};
+  const post=(body:typeof payload,token=tokens[0])=>app.inject({method:'POST',url:path,
+    headers:{cookie:'wpr_session='+token,'X-WPR-Request':'1'},payload:body});
+  const bad=structuredClone(payload);bad.draft.datums[0]!.evidence=ev(0,2.01);
+  assert.equal((await post(bad)).statusCode,400);
+  const saved=await post(payload);
+  assert.equal(saved.statusCode,200,saved.body);
+  assert.equal(saved.json().version,1);
+  assert.equal((await post(payload)).json().version,1);
+  assert.equal((await post({...payload,requestId:randomUUID()})).statusCode,409);
+  const persisted=(await get(tokens[1])).json<CoordinatedBuilding>();
+  assert.equal(persisted.coordination.version,1);
+  assert.equal(persisted.coordination.status,'current');
+  assert.equal(persisted.links[0]!.lengthMm,3000);
+  assert.equal(persisted.schedule[0]!.lengthMm,40);
+  assert.equal(persisted.floors[0]!.objects[0]!.points![0]!.z,100);
+  const edit=structuredClone(coordinated);edit.elevations[1]!.vertices[0]=ev(3200);
+  const next={...payload,baseVersion:1,requestId:randomUUID(),draft:edit};
+  const outcomes=await Promise.all([post(next),post({...next,requestId:randomUUID()})]);
+  assert.deepEqual(outcomes.map(o=>o.statusCode).sort(),[200,409]);
+  const latest=(await get(tokens[0])).json<CoordinatedBuilding>();
+  assert.equal(latest.coordination.version,2);
+  assert.equal(latest.links[0]!.lengthMm,3100);
+  assert.equal(latest.floors[1]!.objects[0]!.points![0]!.z,3200);
+  const history=await db.select().from(projectCoordinationRevisions).where(eq(projectCoordinationRevisions.projectId,projectId));
+  assert.equal(history.length,2);
+  const headers={cookie:'wpr_session='+tokens[0],'X-WPR-Request':'1'};
+  const packed=await app.inject({method:'GET',url:'/api/projects/'+projectId+'/project-file',headers});
+  assert.equal(packed.statusCode,200,packed.body);
+  const reopened=await app.inject({method:'POST',url:'/api/project-files/open',headers,payload:{file:packed.body,requestId:randomUUID()}});
+  assert.equal(reopened.json().id,projectId);
+  assert.equal(reopened.json().restored,false);
+  const restoredId=randomUUID();
+  const restored=await app.inject({method:'POST',url:'/api/project-files/open',headers,
+    payload:{file:packed.body,requestId:restoredId,code:'QA-copy-'+restoredId.slice(0,8)}});
+  assert.equal(restored.statusCode,201,restored.body);
+  const restoredModel=(await app.inject({method:'GET',url:'/api/projects/'+restoredId+'/building-model',headers})).json<CoordinatedBuilding>();
+  assert.equal(restoredModel.coordination.status,'current');
+  assert.equal(restoredModel.coordination.version,2);
+  assert.equal(restoredModel.links[0]!.lengthMm,3100);
+  assert.notEqual(restoredModel.links[0]!.from.key,latest.links[0]!.from.key);
+  const restoredHistory=await db.select().from(projectCoordinationRevisions).where(eq(projectCoordinationRevisions.projectId,restoredId));
+  assert.equal(restoredHistory.length,2);
+  const savedPlans=await db.select().from(floorRevisions).where(eq(floorRevisions.floorId,first));
+  assert.equal(savedPlans.length,1);
+  assert.deepEqual(savedPlans[0]!.objects,[object]);
   await db.insert(floorRevisions).values({...revision,floorId:first,number:2,objects:[]});
-  const refreshed=(await get(tokens[0])).json<SavedBuildingSnapshot>();
+  const refreshed=(await get(tokens[0])).json<CoordinatedBuilding>();
+  assert.equal(refreshed.coordination.status,'stale');
+  assert.equal(refreshed.links.length,0);
+  assert.equal(refreshed.floors.find(f=>f.floorId===second)?.unresolvedElevationCount,1);
+  assert.equal((await post({...next,baseVersion:2,requestId:randomUUID()})).statusCode,409);
   assert.notEqual(refreshed.snapshotKey,model.snapshotKey);
   assert.equal(refreshed.floors.find(f=>f.floorId===first)?.objectCount,0);
   assert.equal(refreshed.floors.find(f=>f.floorId===second)?.objectCount,1);

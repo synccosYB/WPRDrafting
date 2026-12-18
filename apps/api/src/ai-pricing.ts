@@ -35,6 +35,8 @@ export function standardProviderCost(model: string | undefined, tier: string | u
   return rate.longContext && usage.input_tokens > 272_000 ? 2 * input + (3 * output) / 2 : input + output;
 }
 
+export const customerMarkupPercent = 30;
+
 export function customerCharge(providerCostNanoUsd: number) {
-  return Math.round((providerCostNanoUsd * 13) / 10);
+  return Math.round((providerCostNanoUsd * (100 + customerMarkupPercent)) / 100);
 }

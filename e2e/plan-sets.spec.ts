@@ -295,6 +295,11 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   const referenceMode = page.getByRole('combobox', { name: 'Reference pages', exact: true });
   await expect(referenceMode).toHaveValue('recommended');
   await referenceMode.selectOption('all');
+  const agentChoice=page.getByRole('combobox',{name:'Choose SyncCOS Agent'});
+  await expect(agentChoice).toHaveValue('automatic');
+  await agentChoice.selectOption('plan-analyst');
+  await expect(page.getByRole('button',{name:'Analyze plan evidence'})).toBeVisible();
+  await agentChoice.selectOption('automatic');
   const detection = page.getByRole('button', { name: 'Detect plumbing fixtures', exact: true });
   await expect(page.getByText(/Your charge appears in AI Usage/)).toBeVisible();
   await expect(page.getByText(/model usage cost plus|30% markup/i)).toHaveCount(0);
@@ -762,6 +767,8 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   if (page.viewportSize()!.width <= 760) await page.getByRole('button', { name: 'Open workspace menu' }).click();
   await page.getByRole('link', { name: 'AI Usage', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'AI Usage' })).toBeVisible();
+  await expect(page.getByText('SyncCOS Drafting Specialist',{exact:true}).first()).toBeVisible();
+  await expect(page.getByText(/fixture-model|Provider cost:|input tokens/i)).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Usage totals' })).toContainText('$0.026');
   await expect(page.getByText(/model usage cost plus|30% markup/i)).toHaveCount(0);
   await expect(page.getByText('120 input · 25 output', { exact: true })).toHaveCount(2);

@@ -76,7 +76,7 @@ export function RuleValidationControls({ ruleId, discipline, version, cases, con
         </label>)}
       </fieldset>
       <div className="actions"><button className="secondary" type="button"
-        disabled={!model || running || write.busy || available.filter(({ id }) => selected.includes(id)).length < minimumValidationCases}
+        disabled={!configured || running || write.busy || available.filter(({ id }) => selected.includes(id)).length < minimumValidationCases}
         onClick={() => void write.run('/validations', { versionId: version.id, caseIds: selected }, refresh)}>Run validation</button></div>
     </details>
     {current && <>

@@ -1,3 +1,4 @@
+import { customerMarkupPercent } from './ai-pricing.ts';
 import { desc } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { requireSuperAdmin } from './accounts.ts';
@@ -17,6 +18,6 @@ export function registerSyncCosAdmin(app:FastifyInstance,db:Database,runtime?:Ai
       {agent:'coordination',provider:advisor?'OpenAI':null,model:advisor?.model??null},
       {agent:'clash-detection',provider:null,model:null},
       {agent:'accuracy',provider:runtime?'OpenAI':null,model:runtime?.provider.model??null},
-    ],validations,markupPercent:30};
+    ],validations,markupPercent:customerMarkupPercent};
   });
 }

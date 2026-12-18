@@ -4,6 +4,7 @@ import type { Calibration, Point } from './calibration.ts';
 export const fixtureTypes = ['Toilet', 'Sink', 'Urinal', 'Shower', 'Bathtub', 'Floor drain', 'Drinking fountain', 'Other fixture'] as const;
 export type FixtureType = typeof fixtureTypes[number];
 export type FixtureSuggestion = {
+  plumbingSymbol?: number;
   type: FixtureType;
   room: string | null;
   confidence: 'high' | 'medium' | 'low';
@@ -19,6 +20,7 @@ export type Registration = {
   result: import('./sheet-alignment.ts').Alignment;
 };
 export type DraftingReference = {
+  plumbingPlan?: boolean;
   widthPoints?:number; heightPoints?:number;
   id: string;
   setId: string;
@@ -70,7 +72,7 @@ export type DraftingPin = {
   ruleVersions?: { id: string; validationId: string; instruction: string }[];
 };
 export type FixtureReview = {
-  fixtures: { index: number; type: FixtureType | null }[];
+  fixtures: { index: number; plumbingConfirmed?:boolean; type: FixtureType | null }[];
   questions: { index: number; resolution: string }[];
   note: string;
 };

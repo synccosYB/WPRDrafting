@@ -132,6 +132,7 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
   job: AiJobView; url: string; session: DraftSession; blocked: boolean;
   setPreview: (objects: DrawingObject[]) => void; onStage: (review: StagedFixtures) => boolean;
 }) {
+  const [confirmed,confirm]=useState<Record<number,boolean>>({});
   const [choices, setChoices] = useState<Record<number, string>>({});
   const [resolutions, setResolutions] = useState<Record<number, string>>({});
   const [note, setNote] = useState('');
@@ -157,7 +158,8 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
     return () => setPreview([]);
   }, [blocked, calibration, choices, fixtures, job.id, job.agent, setPreview, source]);
   const advisory=job.agent==='plan-analyst';
-  const canApply = !advisory && fixtures.length > 0 && fixtures.every((_, i) => Boolean(choices[i])) &&
+  const canApply = !advisory && fixtures.length > 0 && fixtures.every((f, i) => Boolean(choices[i]) &&
+      (f.plumbingSymbol===undefined || choices[i]==='exclude' || confirmed[i])) &&
     Object.values(choices).some((value) => value !== 'exclude') &&
     questions.every((_, i) => Boolean(resolutions[i]?.trim())) && Boolean(note.trim());
   return <div className="form-stack">
@@ -186,16 +188,24 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
     {fixtures.length === 0 && <p>No fixtures were detected. Check the plan before relying on this result.</p>}
     {fixtures.map((fixture, i) => <fieldset key={i}>
       <legend>{i + 1}. {fixture.type}{fixture.room ? ` · ${fixture.room}` : ''}</legend>
+      {fixture.plumbingSymbol!==undefined && <strong>Plumbing placement · manual review required</strong>}
       <p>{fixture.confidence} confidence · {fixture.evidence}</p>
       {!!fixture.referenceEvidence?.length && <ul aria-label="Reference evidence">
         {fixture.referenceEvidence.map(({ reference, evidence }, i) => <li key={i}>{reference} · {evidence}</li>)}
       </ul>}
       {fixture.uncertainty && <p className="ai-uncertain">{fixture.uncertainty}</p>}
+      {fixture.plumbingSymbol!==undefined && <>
+        {references?.sheets.filter(r=>r.reference===fixture.referenceEvidence?.[0]?.reference).map(r=>
+          <a key={r.reference} href={r.href} target="_blank" rel="noreferrer">Open plumbing source · {r.reference}</a>)}
+        {!advisory && choices[i] && choices[i]!=='exclude' && <label><input type="checkbox" disabled={blocked}
+          checked={!!confirmed[i]} onChange={e=>confirm({...confirmed,[i]:e.target.checked})}/>
+          I checked the source symbol, floor, location and duplicates for fixture {i+1}.</label>}
+      </>}
       {job.evidenceUrl && <button type="button" className="secondary" aria-expanded={shown === i}
         onClick={() => setShown(shown === i ? undefined : i)}>{shown === i ? 'Hide plan evidence' : 'Show plan evidence'}</button>}
       {shown === i && <EvidenceCrop fixture={fixture} job={job} />}
       {!advisory&&<label>Fixture {i + 1} decision<select value={choices[i] ?? ''} disabled={blocked}
-        onChange={(event) => setChoices({ ...choices, [i]: event.target.value })}>
+        onChange={(event) => {confirm({...confirmed,[i]:false});setChoices({ ...choices, [i]: event.target.value });}}>
         <option value="">Choose…</option>
         <option value={fixture.type}>Keep {fixture.type}</option>
         {fixtureTypes.filter((type) => type !== fixture.type).map((type) => <option key={type} value={type}>Change to {type}</option>)}
@@ -208,7 +218,7 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
         onChange={(event) => setNote(event.target.value)} /></label>
       <button type="button" disabled={blocked || write.busy || !canApply} onClick={() => {
         const review: FixtureReview = {
-          fixtures: fixtures.map((_, index) => ({ index, type: choices[index] === 'exclude' ? null : choices[index] as FixtureType })),
+          fixtures: fixtures.map((f, index) => ({ index, ...(f.plumbingSymbol!==undefined?{plumbingConfirmed:!!confirmed[index]}:{}), type: choices[index] === 'exclude' ? null : choices[index] as FixtureType })),
           questions: questions.map((_, index) => ({ index, resolution: resolutions[index]! })), note,
         };
         void write.run<{ edits: FixtureEdit[] }>(`${url}/${job.id}/stage`, { review },

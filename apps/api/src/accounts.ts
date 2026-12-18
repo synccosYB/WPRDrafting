@@ -60,6 +60,7 @@ export async function requireUser(db: Database, request: FastifyRequest, admin =
   if (!token) throw new RequestError(401, 'Sign in to continue.');
   const [account] = await db.select({
     ...publicUserFields,
+    isSuperAdmin: users.isSuperAdmin,
     canReviewDrawings: sql<boolean>`coalesce(${userPermissions.canReviewDrawings}, false)`,
   }).from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
@@ -68,6 +69,12 @@ export async function requireUser(db: Database, request: FastifyRequest, admin =
   if (!account) throw new RequestError(401, 'Your session expired. Sign in to continue.');
   if (admin && account.role !== 'admin') throw new RequestError(403, 'Only administrators can do this.');
   return account;
+}
+
+export async function requireSuperAdmin(db:Database,request:FastifyRequest) {
+  const actor=await requireUser(db,request,true);
+  if(!actor.isSuperAdmin)throw new RequestError(403,'Only the SyncCOS Super Admin can access this information.');
+  return actor;
 }
 
 export async function createPasswordLink(

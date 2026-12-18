@@ -1,3 +1,5 @@
+import { draftingAgentChoices,effectiveDraftingAgent } from '../../../src/domain/synccos-agents.ts';
+import { privateAgentText,publicDetection } from './agent-privacy.ts';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -9,7 +11,7 @@ import { aiReferenceHref, aiReferencesPerBatch, selectAiReferenceMode } from './
 import { aiBatchProgress } from './ai-batches.ts';
 import type { AiRuntime } from './ai-jobs.ts';
 import type { Database } from './db.ts';
-import { aiDecisions, aiJobs, aiUsage, floors, projects } from './schema.ts';
+import { aiDecisions, aiJobs, floors, projects } from './schema.ts';
 import { projectVisibility } from './workspace.ts';
 
 const path = '/api/projects/:projectId/floors/:floorId/ai/jobs';
@@ -19,7 +21,8 @@ const version = z.number().int().min(0).max(2147483647);
 const startInput = requestSchema.extend({
   prompt: z.string().trim().min(1).max(1000), baseRevision: version, mappingVersion: version, calibrationId: version.nullable(),
   referenceMode: z.enum(['recommended', 'all']).default('all'),
-});
+  agent:z.enum(draftingAgentChoices).default('automatic'),
+}).strict();
 
 export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?: AiRuntime) {
   async function authorize(request: FastifyRequest) {
@@ -33,16 +36,15 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
 
   app.get(path, async (request) => {
     const { actor, floor } = await authorize(request);
-    const jobs = await db.select({ job: aiJobs, decision: aiDecisions.decision,
-      usage: { inputTokens: aiUsage.inputTokens, outputTokens: aiUsage.outputTokens },
-    }).from(aiJobs).leftJoin(aiUsage, eq(aiUsage.jobId, aiJobs.id))
+    const jobs = await db.select({ job: aiJobs, decision: aiDecisions.decision }).from(aiJobs)
       .leftJoin(aiDecisions, eq(aiDecisions.jobId, aiJobs.id)).where(and(eq(aiJobs.floorId, floor.id), eq(aiJobs.actorId, actor.id)))
       .orderBy(desc(aiJobs.createdAt), desc(aiJobs.id)).limit(10);
     const pin = await currentAiPin(db, floor, runtime);
-    const result: AiJobView[] = await Promise.all(jobs.map(async ({ job, decision, usage }) => ({
+    const result: AiJobView[] = await Promise.all(jobs.map(async ({ job, decision }) => ({
       id: job.id, status: job.status === 'batch_queued' ? 'queued' : job.status === 'batch_running' ? 'running' : job.status,
-      prompt: job.prompt, attempts: job.attempts, result: job.result, error: job.error,
-      decision, usage, model: job.pin.model, chargeNanoUsd: job.chargeNanoUsd, stale: !sameAiPin(job.pin, pin),
+      prompt: privateAgentText(job.prompt,job.pin.model), attempts: job.attempts, result: publicDetection(job.result,job.pin.model),
+      error:job.error===null?null:privateAgentText(job.error,job.pin.model),
+      decision, agent: effectiveDraftingAgent(job.pin.agent), chargeNanoUsd: job.chargeNanoUsd, stale: !sameAiPin(job.pin, pin),
       sheetAspect: job.pin.widthPoints / job.pin.heightPoints,
       progress: aiBatchProgress(job.pin, job.batches),
       referenceMode: job.pin.referenceMode ?? 'all',
@@ -60,8 +62,9 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
 
   app.post(path, { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }, async (request, reply) => {
     const { actor, floor } = await authorize(request);
-    if (!runtime) throw new RequestError(503, 'Fixture detection is unavailable until an AI provider is configured.');
+    if (!runtime) throw new RequestError(503, 'The SyncCOS Drafting Specialist is not configured.');
     const input = writeInput(startInput, request);
+    const agent=effectiveDraftingAgent(input.agent);
     const result = await db.transaction(async (tx) => {
       const [saved] = await tx.select().from(floors).where(eq(floors.id, floor.id)).for('update');
       if (!saved) throw new RequestError(404, 'Floor was not found.');
@@ -70,7 +73,7 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
         pin.baseRevision === input.baseRevision && pin.mappingVersion === input.mappingVersion && pin.calibrationId === input.calibrationId;
       if (prior) {
         if (prior.floorId !== floor.id || prior.actorId !== actor.id || prior.prompt !== input.prompt ||
-          (prior.pin.referenceMode ?? 'all') !== input.referenceMode || !matches(prior.pin)) {
+          (prior.pin.referenceMode ?? 'all') !== input.referenceMode || effectiveDraftingAgent(prior.pin.agent)!==agent || !matches(prior.pin)) {
           throw new RequestError(409, 'This request ID is already used.');
         }
         return prior.id;
@@ -86,7 +89,7 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
           .where(and(active, eq(aiJobs.id, pending.id)));
       }
       const [job] = await tx.insert(aiJobs).values({ id: input.requestId, floorId: floor.id, actorId: actor.id,
-        prompt: input.prompt, pin, status: 'batch_queued' })
+        prompt: input.prompt, pin:{...pin,agent}, status: 'batch_queued' })
         .onConflictDoNothing().returning({ id: aiJobs.id });
       if (!job) throw new RequestError(409, 'An analysis is already running, or this request ID has been used.');
       return job.id;

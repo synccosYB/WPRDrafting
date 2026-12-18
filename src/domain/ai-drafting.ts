@@ -1,3 +1,4 @@
+import type { DraftingAgent, SyncCosAgent } from './synccos-agents.ts';
 import type { Calibration, Point } from './calibration.ts';
 
 export const fixtureTypes = ['Toilet', 'Sink', 'Urinal', 'Shower', 'Bathtub', 'Floor drain', 'Drinking fountain', 'Other fixture'] as const;
@@ -54,6 +55,7 @@ export type DraftingPin = {
   heightPoints: number;
   calibration: Calibration;
   model: string;
+  agent?: DraftingAgent;
   release: string;
   referenceScope?: ReferenceScope;
   referenceMode?: ReferenceMode;
@@ -73,19 +75,18 @@ export type AiJobView = {
   result: Detection | null;
   decision: 'applied' | 'discarded' | null;
   stale: boolean;
-  model: string;
+  agent: DraftingAgent;
   chargeNanoUsd: number | null;
   evidenceUrl: string;
   sheetAspect: number;
-  usage: { inputTokens: number; outputTokens: number } | null;
   progress?: { batchesDone: number; batchesTotal: number; referencesReviewed: number; referencesTotal: number };
   referenceMode?: ReferenceMode;
 };
 
 export type AiUsageView = {
-  totals: { analyses: number; inputTokens: number; outputTokens: number; chargeNanoUsd: number; unpriced: number };
+  totals: { analyses: number; chargeNanoUsd: number; unpriced: number; inputTokens?: number; outputTokens?: number; providerCostNanoUsd?: number; unknownProviderCost?: number };
   requests: {
-    id: string; date: string; project: string; user: string; model: string; status: 'succeeded' | 'failed' | 'running'; kind?: 'drafting' | 'coordination';
-    inputTokens: number | null; outputTokens: number | null; complete: boolean | null; chargeNanoUsd: number | null;
+    id: string; date: string; project: string; user: string; agent: SyncCosAgent; model?: string; status: 'succeeded' | 'failed' | 'running'; kind?: 'drafting' | 'coordination';
+    inputTokens?: number | null; outputTokens?: number | null; complete?: boolean | null; providerCostNanoUsd?: number | null; chargeNanoUsd: number | null;
   }[];
 };

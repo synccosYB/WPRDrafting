@@ -5,7 +5,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { eq } from 'drizzle-orm';
-import { aiJobs, aiUsage, floors, planFiles, planSets, planSheets, wprRuleVersions } from './schema.ts';
+import { aiJobs, aiUsage, floors, planFiles, planSets, planSheets, users, wprRuleVersions } from './schema.ts';
 import type { DraftingPin } from '../../../src/domain/ai-drafting.ts';
 import { openDatabase } from './db.ts';
 import type { SendLink } from './mailer.ts';
@@ -135,11 +135,11 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
     { ...request, id: billedJob, actorId: drafterUser.json().id, chargeNanoUsd: 13_000_000 },
     { ...request, id: randomUUID(), actorId: adminUser.json().id },
   ]);
-  await database.db.insert(aiUsage).values({ jobId: billedJob, providerRequestId: 'redacted', inputTokens: 120, outputTokens: 60 });
+  await database.db.insert(aiUsage).values({ jobId: billedJob, providerRequestId: 'redacted', inputTokens: 120, outputTokens: 60, providerCostNanoUsd: 10_000_000 });
   assert.equal((await get('/ai-usage')).statusCode, 401);
   assert.equal((await get('/settings/ai-usage', drafterCookie)).statusCode, 403);
   const own = (await get('/ai-usage', drafterCookie)).json();
-  assert.deepEqual(own.totals, { analyses: 1, inputTokens: 120, outputTokens: 60, chargeNanoUsd: 13_000_000, unpriced: 0 });
+  assert.deepEqual(own.totals, { analyses: 1, chargeNanoUsd: 13_000_000, unpriced: 0 });
   assert.equal(own.requests[0].project, 'Assigned');
   assert.doesNotMatch(JSON.stringify(own), /redacted|Fixture test/);
   const all = (await get('/settings/ai-usage', adminCookie)).json();
@@ -147,12 +147,39 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   assert.equal(all.totals.unpriced, 1);
   assert.equal(all.totals.chargeNanoUsd, 13_000_000);
 
+  assert.equal(own.requests[0].agent, 'drafting');
+  for(const view of [own,all]) assert.doesNotMatch(JSON.stringify(view), /test-model|providerCost|inputTokens|outputTokens|providerRequestId|markupPercent/);
+  for(const path of ['/settings/synccos-agents','/settings/synccos-agents/usage']) {
+    assert.equal((await get(path)).statusCode,401);
+    assert.equal((await get(path,adminCookie)).statusCode,403);
+    assert.equal((await get(path,drafterCookie)).statusCode,403);
+  }
+  assert.equal(adminUser.json().isSuperAdmin,false);
+  await database.db.update(users).set({isSuperAdmin:true}).where(eq(users.id,adminUser.json().id));
+  assert.equal((await get('/auth/session',adminCookie)).json().isSuperAdmin,true);
+  assert.equal((await get('/settings/synccos-agents',adminCookie)).json().markupPercent,30);
+  const internal=(await get('/settings/synccos-agents/usage',adminCookie)).json();
+  assert.equal(internal.totals.providerCostNanoUsd,10_000_000);
+  assert.equal(internal.totals.chargeNanoUsd,all.totals.chargeNanoUsd);
+  assert.equal(internal.totals.inputTokens,120);
+  assert.equal(internal.requests.find((r:{id:string})=>r.id===billedJob).model,'test-model');
+  assert.equal(internal.requests.find((r:{id:string})=>r.id===billedJob).providerCostNanoUsd,10_000_000);
+  await assert.rejects(database.db.update(users).set({role:'admin',isSuperAdmin:true}).where(eq(users.id,inviteRequest)));
+
   const grant = { canReviewDrawings: true, version: 0, requestId: randomUUID() };
   const permission = await post(`/users/${inviteRequest}/permissions`, grant, adminCookie);
   assert.equal(permission.statusCode, 200, permission.body);
   assert.equal((await post(`/users/${inviteRequest}/permissions`, grant, adminCookie)).json().version, 1);
   assert.equal((await get('/auth/session', drafterCookie)).json().canReviewDrawings, true);
   assert.equal((await get(`/users/${inviteRequest}/changes`, adminCookie)).json().length, 1);
+
+  assert.equal((await post(`/users/${inviteRequest}`, {role:'admin',active:true,isSuperAdmin:true},adminCookie)).statusCode,200);
+  assert.equal((await get('/auth/session',drafterCookie)).json().isSuperAdmin,false);
+  assert.equal((await get('/settings/synccos-agents',drafterCookie)).statusCode,403);
+  assert.equal((await get('/settings/synccos-agents/usage',drafterCookie)).statusCode,403);
+  assert.equal((await post(`/users/${adminUser.json().id}`,{role:'drafter',active:false},drafterCookie)).statusCode,403);
+  assert.equal((await post(`/users/${adminUser.json().id}/permissions`,{canReviewDrawings:true,version:0},drafterCookie)).statusCode,403);
+  assert.equal((await post(`/users/${inviteRequest}`, {role:'drafter',active:true},adminCookie)).statusCode,200);
 
   const edit = { code: 'WPR-0001', name: 'New name', members: [], requestId: randomUUID() };
   assert.equal((await post(`/projects/${inside.json().id}`, edit, adminCookie)).statusCode, 200);

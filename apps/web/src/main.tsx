@@ -11,6 +11,7 @@ import { DrawingEditor } from './drawing-editor.tsx';
 import { FloorSetup } from './floor-setup.tsx';
 import { PlanSets } from './plans.tsx';
 import { AiUsage } from './ai-usage.tsx';
+import { SyncCosAgents } from './synccos-agents.tsx';
 import { Settings } from './settings.tsx';
 import { WprRules } from './wpr-rules.tsx';
 import '@fontsource-variable/inter/wght.css';
@@ -28,7 +29,7 @@ function Sidebar({ actor, isSettings, isUsage, isReviews, signingOut, signOut }:
       {actor.role === 'admin' && <a href="/settings" aria-current={isSettings ? 'page' : undefined}>Settings</a>}
     </nav>
     <div className="sidebar-account">
-      <div><strong>{actor.name}</strong><span>{actor.role === 'admin' ? 'Administrator' : 'Drafter'}</span></div>
+      <div><strong>{actor.name}</strong><span>{actor.isSuperAdmin ? 'SyncCOS Super Admin' : actor.role === 'admin' ? 'Administrator' : 'Drafter'}</span></div>
       <button className="sidebar-sign-out" disabled={signingOut} onClick={signOut}>Sign out</button>
     </div>
   </>;
@@ -55,7 +56,9 @@ function Workspace({ path }: { path: string }) {
   const actor = session.data;
   const adminUsage = path === '/settings/ai-usage';
   const adminRules = path === '/settings/rules';
-  const isSettings = path === '/settings' || adminUsage || adminRules;
+  const privateAgents=path==='/settings/synccos-agents';
+  const privateUsage=path==='/settings/synccos-agents/usage';
+  const isSettings = path === '/settings' || adminUsage || adminRules || privateAgents || privateUsage;
   const isUsage = path === '/ai-usage';
   const isReviews = path === '/reviews';
   const projectId = path.startsWith('/projects/') ? path.split('/')[2] : undefined;
@@ -99,7 +102,7 @@ function Workspace({ path }: { path: string }) {
         </button>
         <nav className="breadcrumb" aria-label="Breadcrumb">
           {projectId ? <><a href="/projects">Projects</a><span aria-hidden="true">/</span><span aria-current="page">{isPlans ? 'Plan Sets' : floorId ? isDraft ? 'Drawing editor' : isRevisions ? 'Revisions & output' : 'Floor setup' : 'Project overview'}</span></> :
-            <span aria-current="page">{isUsage || adminUsage ? 'AI Usage' : adminRules ? 'WPR Rules' : isSettings ? 'Settings' : isReviews ? 'Drawing reviews' : 'Projects'}</span>}
+            <span aria-current="page">{isUsage || adminUsage ? 'AI Usage' : privateAgents ? 'SyncCOS Agents' : privateUsage ? 'Internal AI Costs' : adminRules ? 'WPR Rules' : isSettings ? 'Settings' : isReviews ? 'Drawing reviews' : 'Projects'}</span>}
         </nav>
       </div>
       <div className="topbar-tools">
@@ -111,7 +114,7 @@ function Workspace({ path }: { path: string }) {
     </header>
     <main id="main-content">
       {write.error && !navigationOpen && <p className="error" role="alert">{write.error}</p>}
-      {isSettings ? actor.role === 'admin' ? (adminUsage ? <AiUsage admin /> : adminRules ? <WprRules /> : <Settings actor={actor} />) :
+      {isSettings ? actor.role === 'admin' ? (privateAgents||privateUsage ? (actor.isSuperAdmin ? privateAgents?<SyncCosAgents/>:<AiUsage admin internal superAdmin/>:<p role="alert">Only the SyncCOS Super Admin can access this page.</p>) : adminUsage ? <AiUsage admin superAdmin={actor.isSuperAdmin}/> : adminRules ? <WprRules superAdmin={actor.isSuperAdmin}/> : <Settings actor={actor} />) :
         <p className="error" role="alert">Only administrators can open settings.</p> :
         isUsage ? <AiUsage /> : isReviews ? <ReviewQueue /> : projectId ? (isPlans ? <PlanSets id={projectId} /> : floorId ? (isDraft ? <DrawingEditor projectId={projectId} floorId={floorId} /> : isRevisions ? <RevisionHistory projectId={projectId} floorId={floorId} /> : <FloorSetup projectId={projectId} floorId={floorId} />) : <ProjectHome id={projectId} actor={actor} />) : <ProjectList actor={actor} query={search.query}
           page={search.page} setPage={(page) => setSearch((value) => ({ ...value, page }))} />}

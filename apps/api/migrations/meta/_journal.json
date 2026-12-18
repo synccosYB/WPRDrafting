@@ -176,6 +176,13 @@
       "when": 1797292800024,
       "tag": "0024_coordination_ai",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797292800025,
+      "tag": "0025_synccos_owner",
+      "breakpoints": true
     }
   ]
 }

@@ -1,3 +1,4 @@
+import { agentNames } from '../../../src/domain/synccos-agents.ts';
 import { useState } from 'react';
 import type { CoordinationProposal } from '../../../src/domain/coordination-proposals.ts';
 import { useLoad, useWrite } from './api.ts';
@@ -11,9 +12,9 @@ const kinds:Record<CoordinationProposal['kind'],string>={
   'verify-grid':'Grid review','verify-datum':'Datum evidence','verify-elevation':'Elevation evidence',
   'review-blocked':'Recorded conflict','review-ambiguous':'Engineering review','connect':'Link proposal',
 };
-type AiRun={id:string;model:string;createdAt:string;baseVersion:number;prompt:string;stale:boolean;
+type AiRun={id:string;agent:'coordination';createdAt:string;baseVersion:number;prompt:string;stale:boolean;
   status:'running'|'succeeded'|'failed';advice:{summary:string;recommendations:{proposalId:string;priority:'high'|'medium'|'low';explanation:string}[]}|null};
-type AiReview={available:boolean;model:string|null;sourcePin:string;candidatePin:string;baseVersion:number;runs:AiRun[]};
+type AiReview={available:boolean;agent:'coordination';sourcePin:string;candidatePin:string;baseVersion:number;runs:AiRun[]};
 function GenerativeReview({projectId,data,refresh}:{projectId:string;data:ProposalResponse;refresh:()=>void}) {
   const path='/projects/'+encodeURIComponent(projectId)+'/coordination-ai';
   const state=useLoad<AiReview>(path);
@@ -22,7 +23,7 @@ function GenerativeReview({projectId,data,refresh}:{projectId:string;data:Propos
   const result=state.data;
   const synchronized=result?.sourcePin===data.sourcePin&&result?.candidatePin===data.candidatePin&&result?.baseVersion===data.baseVersion;
   const titles=new Map(data.proposals.map(p=>[p.id,p.title]));
-  return <section className="stack" aria-label="Generative AI assistant">
+  return <section className="stack" aria-label="SyncCOS Coordination Specialist">
     <h3>Generative AI assistant</h3>
     <p>Ask AI to prioritize and explain the verified proposal list. Advice cannot create measurements, approve changes or edit drawings. Independent evidence must still meet 2 mm accuracy.</p>
     {state.error?<p role="alert">{state.error.message}</p>:!result?<p>Loading AI reviews…</p>:<>
@@ -33,12 +34,12 @@ function GenerativeReview({projectId,data,refresh}:{projectId:string;data:Propos
         <label>Review instructions<textarea value={prompt} maxLength={500} required onChange={e=>setPrompt(e.target.value)}/></label>
         <div className="actions"><button type="submit" disabled={write.busy||!synchronized||!prompt.trim()||!data.proposals.length}>
           {write.busy?'Generating review…':'Generate AI review'}</button>
-          <span>Uses {result.model}. Only explicit new requests incur AI usage; review identical requests without calling the model again.</span></div>
+          <span>Uses {agentNames[result.agent]}. Only explicit new requests incur AI usage; review identical requests without calling the model again.</span></div>
       </form>}
       {!synchronized&&<p role="alert">Proposal list changed. Refresh before requesting AI guidance.</p>}
       {result.runs.map(run=><details key={run.id} open={run.id===result.runs[0]?.id}>
-        <summary>{run.status==='succeeded'?'AI review':run.status==='failed'?'AI review unsuccessful':'AI review outcome unconfirmed'} · Model R{run.baseVersion||'—'}{run.stale||!synchronized?' · Outdated':''}</summary>
-        <p>{run.prompt} · {run.model} · {new Date(run.createdAt).toLocaleString('en-US')}</p>
+        <summary>{run.status==='succeeded'?'AI review':run.status==='failed'?'AI review unsuccessful':'AI review outcome unconfirmed'} · Coordination revision {run.baseVersion||'—'}{run.stale||!synchronized?' · Outdated':''}</summary>
+        <p>{run.prompt} · {agentNames[run.agent]} · {new Date(run.createdAt).toLocaleString('en-US')}</p>
         {run.stale||!synchronized?<p>This advice no longer matches the current saved proposals. Generate a new review for the current revision.</p>:
           run.advice?<><p><strong>AI guidance — not verified evidence:</strong> {run.advice.summary}</p>
             <table className="responsive-table" aria-label="AI review recommendations"><thead><tr><th>Current proposal</th><th>AI guidance</th></tr></thead>
@@ -71,7 +72,7 @@ function ProposalReview({projectId,reloadModel}:{projectId:string;reloadModel:()
   return <div className="stack">
     <div className="actions"><strong>{data.proposals.length} pending · Coordination revision {data.baseVersion||'—'}</strong>
       <button className="secondary" disabled={write.busy} onClick={state.reload}>Refresh proposals</button></div>
-    <p>Constraint-based proposals from the saved model. Reviewing these proposals does not incur AI usage.</p>
+    <p>SyncCOS Clash Detection Specialist and coordination checks derive proposals from the saved model. Reviewing these proposals does not incur AI usage.</p>
     {data.limited&&<p role="alert">Analysis limit reached. Review the displayed tasks; this is not a complete clash or route analysis.</p>}
     {data.proposals.length===0?<p>No pending proposals for this revision.</p>:<table className="responsive-table" aria-label="Coordination proposals">
       <thead><tr><th>Proposal</th><th>Evidence and required action</th>{data.canReview&&<th>Review</th>}</tr></thead>

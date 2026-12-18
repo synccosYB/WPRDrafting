@@ -95,10 +95,11 @@ export async function reviewedFixtures(tx: Transaction, floor: typeof floors.$in
   const [job] = await tx.select().from(aiJobs).where(and(eq(aiJobs.id, input.jobId), eq(aiJobs.floorId, floor.id), eq(aiJobs.actorId, actorId)))
     .for('update');
   if (!job || job.status !== 'succeeded' || !job.result) throw new RevisionConflict('This fixture analysis is unavailable.');
+  if(job.pin.agent==='plan-analyst')throw new RevisionConflict('Plan Analyst observations are advisory only. Run a Drafting Specialist analysis to stage fixtures.');
   const [decision] = await tx.select({ id: aiDecisions.jobId }).from(aiDecisions).where(eq(aiDecisions.jobId, job.id));
   if (decision) throw new RevisionConflict('This fixture analysis has already been resolved.');
   await lockRuleEvidence(tx);
-  if (!sameAiPin(job.pin, await currentAiPin(tx, floor, runtime))) throw new RevisionConflict('The saved drawing, selected sheets, or AI model changed. Run a fresh analysis.');
+  if (!sameAiPin(job.pin, await currentAiPin(tx, floor, runtime))) throw new RevisionConflict('The saved drawing, selected sheets, or analysis configuration changed. Run a fresh analysis.');
   const choices = new Map(input.review.fixtures.map((choice) => [choice.index, choice.type]));
   const required = job.result.questions.length;
   if (choices.size !== job.result.fixtures.length || input.review.fixtures.length !== choices.size) {
@@ -197,7 +198,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
         .where(and(eq(floorRevisions.floorId, floor.id), eq(floorRevisions.number, job.pin.baseRevision))) : [];
     const response = await runtime.provider.detect({ image, references: [...inputs.values()], earlierFixtures,
       sheetContext: { floor: floor.name, title: plan.title, sourceName: plan.sourceName, range: plan.floorRange },
-      rules, baseline: rules?.length ? baseline?.objects ?? [] : undefined, prompt: measuredPrompt(job.prompt, rules, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale), signal: AbortSignal.timeout(120_000) });
+      rules, baseline: rules?.length ? baseline?.objects ?? [] : undefined, prompt: measuredPrompt((job.pin.agent==='plan-analyst'?'Plan Analyst evidence review only. Identify visible fixture evidence and unresolved questions; do not claim approval or installation readiness. ':'')+job.prompt, rules, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale), signal: AbortSignal.timeout(120_000) });
     const output = parseDetection(response.output);
     if (rules?.some(rule => /\b(center|centre|midpoint)\b/i.test(rule))) refineCenters(output.fixtures, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale);
     for (const fixture of output.fixtures) {

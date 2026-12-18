@@ -4,7 +4,7 @@ import test from 'node:test';
 import { eq } from 'drizzle-orm';
 import { PDFDocument } from 'pdf-lib';
 import type { Calibration } from '../../../src/domain/calibration.ts';
-import { currentAiPin, runAiJob, sameAiPin } from './ai-jobs.ts';
+import { currentAiPin, runAiJob, sameAiPin, reviewedFixtures } from './ai-jobs.ts';
 import type { AiProvider } from './ai-provider.ts';
 import { selectAiReferenceMode } from './ai-references.ts';
 import { openDatabase } from './db.ts';
@@ -88,6 +88,10 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   assert.equal(done.result?.references?.sheets.filter(({ sent }) => sent).length, 2);
   const [usage] = await db.select().from(aiUsage).where(eq(aiUsage.jobId, id));
   assert.equal(usage?.providerCostNanoUsd, 10_000_001);
+
+  const analystId=randomUUID();
+  await db.insert(aiJobs).values({id:analystId,floorId,actorId,prompt:'Plan review',pin:{...pin,agent:'plan-analyst'},status:'succeeded',result:done.result});
+  await assert.rejects(db.transaction(tx=>reviewedFixtures(tx,floor!,actorId,{jobId:analystId,review:{fixtures:[],questions:[],note:'Reviewed'}},runtime)),/advisory only/);
 
   malformed = true;
   const failedId = randomUUID();

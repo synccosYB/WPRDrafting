@@ -41,8 +41,11 @@ def paper_bounds(layout):
     # A drawn outer frame is useful when a Revit export has empty plot settings.
     frames = []
     for insert in layout.query("INSERT"):
-        if not re.search(r"title[ _-]*block|sheet[ _-]*border", insert.dxf.name, re.I):
+        if not re.search(r"title[ _-]*block|sheet[ _-]*border|\b\d{2}\s*x\s*\d{2}.*project address", insert.dxf.name, re.I):
             continue
+        # Some architectural exports draw only the inner plan rectangle.
+        # Retain the adjacent title strip when nominal paper and frame agree.
+        nominal = re.search(r"\b(\d{2})\s*x\s*(\d{2}).*project address", insert.dxf.name, re.I)
         sides = []
         for entity in insert.virtual_entities():
             if entity.dxftype() != "LINE":
@@ -63,7 +66,14 @@ def paper_bounds(layout):
                 if all(any(abs(u.x-x) < 1e-6 and abs(w.x-x) < 1e-6
                            and abs(min(u.y,w.y)-a.y) < 1e-6 and abs(max(u.y,w.y)-c.y) < 1e-6
                            for u,w in sides) for x in (left, right)):
-                    frames.append((left, a.y, right, c.y))
+                    if nominal and layout.dxf_layout.dxf.plot_paper_units == 0:
+                        h, w = sorted(map(int, nominal.groups()))
+                        if not (0 <= h-(c.y-a.y) <= 2 and 0 <= w-(right-left) <= 6):
+                            continue
+                        bottom = (a.y+c.y-h)/2
+                        frames.append((left, bottom, left+w, bottom+h))
+                    else:
+                        frames.append((left, a.y, right, c.y))
     if frames:
         return max(frames, key=lambda b: (b[2]-b[0]) * (b[3]-b[1]))
     p = layout.dxf_layout.dxf

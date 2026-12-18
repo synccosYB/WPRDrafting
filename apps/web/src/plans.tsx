@@ -134,6 +134,41 @@ export function PlanSets({ id }: { id: string }) {
 
 const imageUrl = (path: string, page: number, width: number, plot?: string | null) => `/api${path}/pages/${page}/image?width=${width}&plot=${plot ?? 'original'}`;
 
+function IndependentStudy({ path }: { path: string }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  async function generate() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const response = await fetch(`/api${path}/independent-study`, {
+        method: 'POST', headers: { 'X-WPR-Request': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestId: crypto.randomUUID() }),
+      });
+      if (!response.ok) throw new Error((await response.json()).message || 'Study unavailable.');
+      if (!response.headers.get('content-type')?.includes('application/zip')) throw new Error('Unexpected response.');
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'WPR-review.zip';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+      setMessage('Download started. Review all four studies and the dimension report.');
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Generation failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <details>
+    <summary>Independent DWG study</summary>
+    <p>Uses every labelled floor view in this original DWG only. Generates schematic plumbing, mechanical, sprinkler and electrical PDF and DXF files. No project drawings are changed.</p>
+    <strong>Review required · 2 mm limit · No sign-off</strong>
+    <button type="button" disabled={busy} onClick={generate}>{busy ? 'Generating…' : 'Generate four disciplines'}</button>
+    <p role="status">{message}</p>
+  </details>;
+}
+
 function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged }: {
   path: string; projectPath: string; selected: number; select: (page: number) => void;
   onOrganizationChanged: (organization: SheetOrder) => void;
@@ -178,6 +213,7 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
     {writeScope.error && <p className="error" role="alert">{writeScope.error}</p>}
     <div className="sheet-workspace">
       <nav className="panel sheet-sidebar" aria-label="Sheet index">
+        {index.data.canRegenerate && <IndependentStudy path={path} />}
         <h2>Sheets <span className="subtle">{sheets.length}</span></h2>
         <div className="sheet-scope-controls">
           <label className="inline"><input type="checkbox" checked={editable.length > 0 && selectedEditable === editable.length}

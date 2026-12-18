@@ -162,6 +162,13 @@
       "when": 1797292800022,
       "tag": "0022_project_coordination",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797292800023,
+      "tag": "0023_coordination_proposal_decisions",
+      "breakpoints": true
     }
   ]
 }

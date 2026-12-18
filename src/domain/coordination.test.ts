@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { coordinationProposals } from './coordination-proposals.ts';
 import { coordinatedBuilding, emptyCoordination } from './coordination.ts';
 import type { CoordinationDraft, Evidence } from './coordination.ts';
 import { savedBuildingSnapshot } from './saved-building.ts';
@@ -8,7 +9,7 @@ import type { SavedBuildingFloor } from './saved-building.ts';
 const mapping={version:1,sourcePageId:'sheet',sourceVersion:1,sourceChecksum:'sha'};
 const transform={sourcePageId:'sheet',sourceVersion:1,scale:48,origin:{x:0,y:0},rotation:0,handedness:1 as const,status:'confirmed' as const};
 const p={x:0,y:0}, q={x:100,y:0}, r={x:0,y:100};
-const pipe={id:'pipe',kind:'pipe' as const,discipline:'Plumbing' as const,points:[p,q]};
+const pipe={id:'pipe',kind:'pipe' as const,discipline:'Plumbing' as const,nominalSize:'50 mm',material:'PVC',points:[p,q]};
 const structure={id:'slab',kind:'note' as const,discipline:'BIM' as const,points:[p]};
 function floor(floorId:string,root:boolean):SavedBuildingFloor{
   return {floorId,name:floorId,mapping,revision:{number:1,mappingVersion:1,sourceChecksum:'sha',underlay:{visible:true,opacity:.5},
@@ -69,4 +70,34 @@ test('missing and stale evidence stay unresolved, including source changes',()=>
   assert.deepEqual(stale.coordination.draft,emptyCoordination());
   assert.equal(stale.links.length,0);
   assert.ok(stale.schedule.every(row=>row.needsReview&&row.lengthMm===null));
+});
+
+test('agent derives exact unique candidates without modifying source or inventing measurements',()=>{
+  const d=structuredClone(draft);d.links=[];
+  const record={version:1,sourceSnapshotKey:snapshot.snapshotKey,draft:d};
+  const before=structuredClone(record);
+  const result=coordinationProposals(snapshot,record);
+  const candidates=result.proposals.filter(p=>p.kind==='connect');
+  assert.equal(candidates.length,2);
+  assert.ok(candidates.every(p=>p.link&&p.detail.includes('0.000 mm')));
+  assert.deepEqual(record,before);
+  assert.deepEqual(coordinationProposals(snapshot,record),result);
+  const missing=coordinationProposals(snapshot,null);
+  assert.equal(missing.proposals.filter(p=>p.kind==='verify-datum').length,2);
+  assert.equal(missing.proposals.filter(p=>p.kind==='connect').length,0);
+});
+test('blocked or ambiguous proposals cannot become executable link proposals',()=>{
+  const d=structuredClone(draft);d.links=[];
+  d.elevations.push({key:slab,vertices:[ev(1500)],envelope:{kind:'slab',padding:[ev(20),ev(20),ev(50)]}});
+  const result=coordinationProposals(snapshot,{version:1,sourceSnapshotKey:snapshot.snapshotKey,draft:d});
+  assert.ok(result.proposals.some(p=>p.kind==='review-blocked'&&!p.link));
+  assert.equal(result.proposals.filter(p=>p.kind==='connect').length,1);
+  const third={...floor('third',false),calibration:{...floor('third',false).calibration!,id:3}};
+  const three=savedBuildingSnapshot('p',grid,[floor('lower',true),floor('upper',false),third]);
+  const key=three.floors[2]!.objects[0]!.key;
+  d.datums.push({floorId:'third',evidence:ev(6000)});
+  d.elevations.push({key,vertices:[ev(6100),ev(6200)]});
+  const amb=coordinationProposals(three,{version:1,sourceSnapshotKey:three.snapshotKey,draft:d});
+  assert.ok(amb.proposals.some(p=>p.kind==='review-ambiguous'&&!p.link));
+  assert.equal(amb.proposals.filter(p=>p.kind==='connect').length,0);
 });

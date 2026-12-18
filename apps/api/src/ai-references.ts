@@ -88,7 +88,7 @@ export async function getAiReferenceScope(db: Connection, projectId: string, pri
   floorLabel: string): Promise<ReferenceScope> {
   const rows = await db.select({
     id: planSheets.id, setId: planSets.id, page: planSheets.page,
-    file: planFiles.name, number: planSheets.sheetNumber, title: planSheets.title, purpose: planSheets.purpose,
+    widthPoints:planSheets.widthPoints, heightPoints:planSheets.heightPoints, file: planFiles.name, number: planSheets.sheetNumber, title: planSheets.title, purpose: planSheets.purpose,
     storageKey: planFiles.storageKey, checksum: planFiles.sha256,
     indexVersion: planSets.indexVersion, reviewVersion: planSheets.reviewVersion,
   }).from(planSheets).innerJoin(planSets, eq(planSets.id, planSheets.planSetId))
@@ -102,7 +102,7 @@ export async function getAiReferenceScope(db: Connection, projectId: string, pri
   return {
     total: rows.length, fingerprint,
     sheets: rows.map((sheet) => ({
-      id: sheet.id, setId: sheet.setId, page: sheet.page, storageKey: sheet.storageKey, checksum: sheet.checksum,
+      widthPoints:sheet.widthPoints, heightPoints:sheet.heightPoints, id: sheet.id, setId: sheet.setId, page: sheet.page, storageKey: sheet.storageKey, checksum: sheet.checksum,
       label: [sheet.file, `Page ${sheet.page}`, sheet.number, sheet.title].filter(Boolean).join(' · '),
       relevance: referenceRelevance(sheet, storey),
     })),

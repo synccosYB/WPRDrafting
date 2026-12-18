@@ -51,8 +51,8 @@ function TeachingPagePicker({ projectId, setId, onSelect }: { projectId: string;
   </>;
 }
 
-export function WprRules() {
-  const result = useLoad<{ rules: WprRuleView[]; model: string | null }>('/rules');
+export function WprRules({superAdmin=false}:{superAdmin?:boolean}) {
+  const result = useLoad<{ rules: WprRuleView[]; available: boolean }>('/rules');
   const validationCases = useLoad<{ cases: ValidationCaseView[] }>('/validation-cases');
   const [ruleId, setRule] = useState('');
   const [sheetId, setSheet] = useState('');
@@ -61,7 +61,7 @@ export function WprRules() {
   const rule = result.data?.rules.find(({ id }) => id === ruleId);
   return <>
     <div className="page-title"><h1>WPR Rules</h1></div>
-    <SettingsTabs active="rules" />
+    <SettingsTabs active="rules" superAdmin={superAdmin}/>
     {!result.data ? <LoadState {...result} /> : <>
       <section className="panel">
         <h2>Admin Teaching</h2>
@@ -113,7 +113,7 @@ export function WprRules() {
               <p>{version.instruction}</p>
               <a href={`/projects/${version.source.projectId}/plans?set=${version.source.planSetId}&page=${version.source.page}`} target="_blank" rel="noreferrer">{version.source.label}</a>
               <RuleValidationControls ruleId={item.id} discipline={item.discipline} version={version}
-                cases={validationCases.data?.cases ?? []} model={result.data!.model} refresh={result.reload} />
+                cases={validationCases.data?.cases ?? []} configured={result.data!.available} refresh={result.reload} />
             </div>
             <small>{dateFormat.format(new Date(version.createdAt))}</small>
           </li>)}</ol>

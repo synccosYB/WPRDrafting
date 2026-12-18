@@ -23,10 +23,13 @@ export const users = pgTable('users', {
   name: text().notNull(),
   role: text({ enum: ['drafter', 'admin'] }).notNull(),
   passwordHash: text('password_hash').notNull(),
+  isSuperAdmin: boolean('is_super_admin').notNull().default(false),
   active: boolean().notNull().default(true),
   createdAt: createdAt(),
 }, (table) => [
   uniqueIndex('users_active_email_unique').on(sql`lower(${table.email})`).where(sql`${table.active}`),
+  uniqueIndex('users_single_super_admin').on(table.isSuperAdmin).where(sql`${table.isSuperAdmin}`),
+  check('users_super_admin_active',sql`not ${table.isSuperAdmin} or (${table.active} and ${table.role}='admin')`),
   check('users_role_valid', sql`${table.role} in ('drafter', 'admin')`),
 ]);
 

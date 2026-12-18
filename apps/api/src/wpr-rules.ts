@@ -1,3 +1,4 @@
+import { privateAgentText } from './agent-privacy.ts';
 import { createHash } from 'node:crypto';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -42,12 +43,16 @@ export function registerWprRules(app: FastifyInstance, db: Database, runtime?: A
         .innerJoin(users, eq(wprRuleActivationReceipts.activatedBy, users.id))
         .orderBy(desc(wprRuleActivationReceipts.createdAt)),
     ]);
-    const runsByVersion = new Map(runs.map(({ versionId, ...run }) => [versionId, run]));
+    const visibleRun=<T extends {model:string;outcomes:{caseId:string;passed:boolean;message:string}[]}>(run:T)=>{
+      const {model,outcomes,...rest}=run;
+      return {...rest,agent:'accuracy' as const,outcomes:outcomes.map(o=>({...o,message:privateAgentText(o.message,model)}))};
+    };
+    const runsByVersion = new Map(runs.map(({ versionId, ...run }) => [versionId, visibleRun(run)]));
     const activeVersions = new Set(active.map(({ id }) => id));
-    const historyByVersion = new Map<string, Omit<typeof history[number], 'versionId'>[]>();
+    const historyByVersion = new Map<string, ReturnType<typeof visibleRun<Omit<typeof history[number], 'versionId'>>>[]>();
     for (const { versionId, ...run } of history) {
       const list = historyByVersion.get(versionId) ?? [];
-      list.push(run);
+      list.push(visibleRun(run));
       historyByVersion.set(versionId, list);
     }
     const receiptsByVersion = new Map<string, Omit<typeof receipts[number], 'versionId'>[]>();
@@ -62,7 +67,7 @@ export function registerWprRules(app: FastifyInstance, db: Database, runtime?: A
       ruleVersions.push(version);
       versions.set(ruleId, ruleVersions);
     }
-    return { model: runtime?.provider.model ?? null, rules: rules.map((rule) => ({
+    return { available: Boolean(runtime), rules: rules.map((rule) => ({
       ...rule, versions: (versions.get(rule.id) ?? []).map((version) => ({
         ...version, validation: runsByVersion.get(version.id), active: activeVersions.has(version.id),
         validationHistory: historyByVersion.get(version.id) ?? [],

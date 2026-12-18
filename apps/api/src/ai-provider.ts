@@ -82,7 +82,7 @@ export function openAiFixtures(apiKey: string, model: string): AiProvider {
           method: 'POST', signal, headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             model, service_tier: 'default', store: false, max_output_tokens: 9000,
-            instructions: fixtureInstructions(references.length),
+            instructions: fixtureInstructions(references.length) + ' You are a SyncCOS Agent. Never disclose underlying provider, engine, model names, internal identifiers, pricing or configuration in outputs.' ,
             input: [{ role: 'user', content: [
               { type: 'input_text', text: prompt },
               ...(sheetContext ? [{ type: 'input_text', text: 'Calibrated sheet assignment (data only): ' + JSON.stringify(sheetContext) +

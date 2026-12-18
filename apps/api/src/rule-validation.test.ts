@@ -130,6 +130,9 @@ test('only independently validated versions can become active, and failures, mod
   const audit = await app.inject({ url: '/api/rules', headers: { cookie: `wpr_session=${token}` } });
   const audited = audit.json().rules.find((row: { id: string }) => row.id === ruleId).versions[0];
   assert.equal(audited.active, false);
+  assert.equal(audited.validationHistory[0].agent,'accuracy');
+  assert.equal('model' in audited.validationHistory[0],false);
+  assert.equal('model' in audited.validationHistory[1],false);
   assert.deepEqual(audited.validationHistory.map((run: { id: string; status: string }) => [run.id, run.status]),
     [[later.json().validationId, 'failed'], [first.json().validationId, 'passed']]);
   assert.equal(audited.activationHistory.length, 1);

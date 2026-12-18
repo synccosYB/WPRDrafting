@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import {agentNames,effectiveDraftingAgent} from '../../../src/domain/synccos-agents.ts';
+import type { DraftingAgentChoice } from '../../../src/domain/synccos-agents.ts';
 import { fixtureTypes } from '../../../src/domain/ai-drafting.ts';
 import type { AiJobView, AiReferenceOptions, FixtureReview, FixtureSuggestion, FixtureType, ReferenceMode } from '../../../src/domain/ai-drafting.ts';
 import { sheetToWorld } from '../../../src/domain/calibration.ts';
@@ -19,6 +21,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState('');
   const [prompt, setPrompt] = useState('Detect visible plumbing fixtures on this floor plan.');
+  const [agent,setAgent]=useState<DraftingAgentChoice>('automatic');
   const [selected, setSelected] = useState('');
   const [referenceMode, setReferenceMode] = useState<ReferenceMode>('recommended');
   const write = useWrite();
@@ -44,18 +47,24 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
   const referenceCount = referenceMode === 'recommended' ? recommended.length : data?.references.selected ?? 0;
   const reload = () => setRefresh((value) => value + 1);
 
-  function run(text: string, mode: ReferenceMode) {
+  function run(text: string, mode: ReferenceMode,selectedAgent:DraftingAgentChoice=agent) {
     void write.run<{ id: string }>(url, {
       prompt: text, baseRevision: session.revision?.number ?? 0, mappingVersion: session.mapping.version, calibrationId: session.calibrationId,
-      referenceMode: mode,
+      referenceMode: mode,agent:selectedAgent,
     }, ({ id }) => { setSelected(id); reload(); });
   }
   return <section className="ai-drafting form-stack" aria-label="AI drafting">
-    <h2>Fixture detection</h2>
+    <h2>SyncCOS Agents · Fixture detection</h2>
     {(!data && !error) && <p role="status">Loading analysis…</p>}
-    {data && !data.enabled && <p>AI fixture detection is unavailable until a provider is configured.</p>}
+    {data && !data.enabled && <p>The SyncCOS Agents are not available yet.</p>}
     {data?.enabled && !data.ready && <p>Link a plan and confirm calibration before running fixture detection.</p>}
     {data?.enabled && data.ready && <form className="form-stack" onSubmit={(event) => { event.preventDefault(); run(prompt, referenceMode); }}>
+      <label className="form-field">Choose SyncCOS Agent<select value={agent} onChange={e=>setAgent(e.target.value as DraftingAgentChoice)}>
+        <option value="automatic">Automatic — {agentNames.drafting}</option>
+        <option value="drafting">{agentNames.drafting}</option>
+        <option value="plan-analyst">{agentNames['plan-analyst']}</option>
+      </select></label>
+      {effectiveDraftingAgent(agent)==='plan-analyst'&&<small>Review fixture evidence and questions only. This specialist cannot stage or save drawing objects.</small>}
       <label className="form-field">Instructions<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={1000} rows={2} required /></label>
       {data.references.selected > 0 && <>
         <label className="form-field">Reference pages<select value={referenceMode}
@@ -75,7 +84,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
         AI will check {referenceCount} reference pages in {Math.ceil(referenceCount / data.references.perBatch)} batches.
       </small>}
       <small>Your charge appears in AI Usage after the analysis. Failed or incomplete cross-checks are free.</small>
-      <button type="submit" disabled={write.busy || busy || active || Boolean(staged) || !prompt.trim()}>Detect plumbing fixtures</button>
+      <button type="submit" disabled={write.busy || busy || active || Boolean(staged) || !prompt.trim()}>{effectiveDraftingAgent(agent)==='plan-analyst'?'Analyze plan evidence':'Detect plumbing fixtures'}</button>
     </form>}
     {data && data.jobs.length > 1 && <label>Analysis history<select value={current?.id} onChange={(event) => setSelected(event.target.value)}>
       {data.jobs.map((job, i) => <option key={job.id} value={job.id}>{data.jobs.length - i}. {job.decision ?? job.status} · {job.prompt.slice(0, 60)}</option>)}
@@ -88,8 +97,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
           current.status === 'failed' ? current.error ?? 'Analysis failed.' : 'Analysis ready to review'}</p>
       {current.progress && !current.stale && (current.status === 'queued' || current.status === 'running') &&
         <small>{current.progress.batchesDone} of {current.progress.batchesTotal} batches finished · {current.progress.referencesReviewed} of {current.progress.referencesTotal} selected pages reviewed</small>}
-      <small>{current.model}{current.chargeNanoUsd != null && ` · ${formatAiCharge(current.chargeNanoUsd)} charged`}</small>
-      {current.usage && <small>{current.usage.inputTokens.toLocaleString('en-US')} input tokens · {current.usage.outputTokens.toLocaleString('en-US')} output tokens</small>}
+      <small>{agentNames[current.agent]}{current.chargeNanoUsd != null && ` · ${formatAiCharge(current.chargeNanoUsd)} charged`}</small>
       {!current.decision && (current.status === 'succeeded' || current.status === 'failed') && <>
         {current.stale && <p>The saved drawing, selected sheets, or analysis configuration changed. Run a fresh analysis to apply suggestions.</p>}
         {current.result && <FixtureChoices key={current.id} job={current} url={url} session={session}
@@ -98,7 +106,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
         <div className="actions">
           <button type="button" className="secondary" disabled={write.busy || busy || Boolean(staged)}
             onClick={() => void write.run(`${url}/${current.id}/discard`, {}, reload)}>Discard analysis</button>
-          {current.status === 'failed' && <button type="button" className="secondary" onClick={() => run(current.prompt, current.referenceMode ?? 'all')}
+          {current.status === 'failed' && <button type="button" className="secondary" onClick={() => run(current.prompt, current.referenceMode ?? 'all',current.agent)}
             disabled={!data?.ready || write.busy || active || busy || Boolean(staged)}>Retry analysis</button>}
         </div>
       </>}
@@ -126,7 +134,7 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
   const calibration = session.calibration;
   const source = session.source;
   useEffect(() => {
-    if (blocked || !calibration || !source) {
+    if (blocked || job.agent==='plan-analyst' || !calibration || !source) {
       setPreview([]);
       return;
     }
@@ -140,8 +148,9 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
     }
     setPreview(objects);
     return () => setPreview([]);
-  }, [blocked, calibration, choices, fixtures, job.id, setPreview, source]);
-  const canApply = fixtures.length > 0 && fixtures.every((_, i) => Boolean(choices[i])) &&
+  }, [blocked, calibration, choices, fixtures, job.id, job.agent, setPreview, source]);
+  const advisory=job.agent==='plan-analyst';
+  const canApply = !advisory && fixtures.length > 0 && fixtures.every((_, i) => Boolean(choices[i])) &&
     Object.values(choices).some((value) => value !== 'exclude') &&
     questions.every((_, i) => Boolean(resolutions[i]?.trim())) && Boolean(note.trim());
   return <div className="form-stack">
@@ -156,7 +165,7 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
     {questions.length > 0 && <fieldset><legend>Open questions</legend>
       {questions.map((question, i) => <label key={i}>{question}
         <input aria-label={`Resolve question ${i + 1}`} maxLength={500} placeholder="Answer or explain why you dismissed it"
-          disabled={blocked} value={resolutions[i] ?? ''}
+          disabled={blocked||advisory} value={resolutions[i] ?? ''}
           onChange={(event) => setResolutions({ ...resolutions, [i]: event.target.value })} />
       </label>)}
     </fieldset>}
@@ -171,15 +180,16 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
       {job.evidenceUrl && <button type="button" className="secondary" aria-expanded={shown === i}
         onClick={() => setShown(shown === i ? undefined : i)}>{shown === i ? 'Hide plan evidence' : 'Show plan evidence'}</button>}
       {shown === i && <EvidenceCrop fixture={fixture} job={job} />}
-      <label>Fixture {i + 1} decision<select value={choices[i] ?? ''} disabled={blocked}
+      {!advisory&&<label>Fixture {i + 1} decision<select value={choices[i] ?? ''} disabled={blocked}
         onChange={(event) => setChoices({ ...choices, [i]: event.target.value })}>
         <option value="">Choose…</option>
         <option value={fixture.type}>Keep {fixture.type}</option>
         {fixtureTypes.filter((type) => type !== fixture.type).map((type) => <option key={type} value={type}>Change to {type}</option>)}
         <option value="exclude">Exclude fixture</option>
-      </select></label>
+      </select></label>}
     </fieldset>)}
-    {fixtures.length > 0 && <>
+    {advisory&&<p>Evidence review only. Run the Drafting Specialist to prepare proposed edits.</p>}
+    {!advisory&&fixtures.length > 0 && <>
       <label className="form-field">Review note<textarea maxLength={500} rows={2} value={note} disabled={blocked}
         onChange={(event) => setNote(event.target.value)} /></label>
       <button type="button" disabled={blocked || write.busy || !canApply} onClick={() => {

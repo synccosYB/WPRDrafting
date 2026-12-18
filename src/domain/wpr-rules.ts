@@ -33,7 +33,7 @@ export type ValidationCaseView = {
 export type ValidationOutcome = { caseId: string; passed: boolean; message: string };
 export type RuleValidationView = {
   id: string;
-  model: string;
+  agent: 'accuracy';
   status: 'queued' | 'running' | 'passed' | 'failed';
   caseIds: string[];
   outcomes: ValidationOutcome[];

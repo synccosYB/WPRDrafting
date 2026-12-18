@@ -41,9 +41,9 @@ function reconcile({ observations, ambiguous }: Location, configured: number): F
   const rooms = new Set(fixtures.map(({ room }) => room?.toLowerCase()));
   const questions = [
     ambiguous ? 'Check overlapping detections for duplicate or adjacent fixtures.' : '',
-    types.length > 1 ? `Check fixture type. Models reported ${types.join(', ')}.` : '',
-    rooms.size > 1 ? 'Models disagreed on the room label.' : '',
-    observations.length < configured ? `Confirmed by ${observations.length} of ${configured} configured models. Check the symbol and position.` : '',
+    types.length > 1 ? `Check fixture type. Specialists reported ${types.join(', ')}.` : '',
+    rooms.size > 1 ? 'Specialists disagreed on the room label.' : '',
+    observations.length < configured ? `Confirmed by ${observations.length} of ${configured} configured analysis passes. Check the symbol and position.` : '',
     ...new Set(fixtures.flatMap(({ uncertainty }) => uncertainty ? [uncertainty] : [])),
   ].filter(Boolean).join(' ');
   return {
@@ -91,12 +91,12 @@ export function crossCheckFixtures(primary: AiProvider, reviewers: AiProvider[])
         }
       }
       if (unavailable.length === providers.length) {
-        throw new AiProviderError('No configured model returned a usable analysis.', results.some((result) =>
+        throw new AiProviderError('No configured analysis pass returned a usable analysis.', results.some((result) =>
           result.status === 'rejected' && result.reason instanceof AiProviderError && result.reason.retryable));
       }
-      if (unavailable.length) questions.add(`Cross-check incomplete. No usable result from ${unavailable.join(', ')}. Verify the full sheet manually.`.slice(0, 300));
+      if (unavailable.length) questions.add(`Cross-check incomplete. ${unavailable.length} analysis pass(es) did not return usable evidence. Verify the full sheet manually.`.slice(0, 300));
       if (locations.length > 40 || questions.size > 12) {
-        throw new AiProviderError('The models returned too many locations or questions for one review. Analyze a more focused portion of the plan.');
+        throw new AiProviderError('The analysis returned too many locations or questions for one review. Analyze a more focused portion of the plan.');
       }
       return {
         output: { fixtures: locations.map((location) => reconcile(location, providers.length)), questions: [...questions] },

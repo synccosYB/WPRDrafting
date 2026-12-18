@@ -10,6 +10,7 @@ import { compareFloorNames } from '../../../src/domain/sheet-order.ts';
 import { readInput, writeInput, RequestError, requireUser, uuid } from './accounts.ts';
 import type { Database } from './db.ts';
 import { floorCalibrations, floorRevisions, floors, projectGrids, projects, projectCoordinationRevisions, projectCoordinationProposalDecisions } from './schema.ts';
+import { privateAgentText,publicAdvice } from './agent-privacy.ts';
 import { customerCharge } from './ai-pricing.ts';
 import { validateAdvice } from './coordination-advisor.ts';
 import type { AdvisoryCandidate, CoordinationAdvisor, AdvisoryUsage, CoordinationAdvice } from './coordination-advisor.ts';
@@ -83,8 +84,8 @@ type Run=typeof coordinationAiRuns.$inferSelect;
 type Result=typeof coordinationAiResults.$inferSelect;
 function advisoryView(run:Run,result:Result|null,pin:{sourcePin:string;baseVersion:number;candidatePin:string}) {
   const stale=run.sourcePin!==pin.sourcePin||run.baseVersion!==pin.baseVersion||run.candidatePin!==pin.candidatePin;
-  return {id:run.id,model:run.model,baseVersion:run.baseVersion,createdAt:run.createdAt,prompt:run.prompt,
-    stale,status:result?.status??'running',advice:stale?null:result?.advice??null};
+  return {id:run.id,agent:'coordination' as const,baseVersion:run.baseVersion,createdAt:run.createdAt,prompt:privateAgentText(run.prompt,run.model),
+    stale,status:result?.status??'running',advice:stale?null:publicAdvice(result?.advice??null,run.model)};
 }
 
 export function registerBuildingModel(app: FastifyInstance, db: Database, advisor?:CoordinationAdvisor) {
@@ -98,7 +99,7 @@ export function registerBuildingModel(app: FastifyInstance, db: Database, adviso
       const rows=await tx.select({run:coordinationAiRuns,result:coordinationAiResults}).from(coordinationAiRuns)
         .leftJoin(coordinationAiResults,eq(coordinationAiResults.runId,coordinationAiRuns.id))
         .where(eq(coordinationAiRuns.projectId,id)).orderBy(desc(coordinationAiRuns.createdAt),desc(coordinationAiRuns.id)).limit(10);
-      return {available:!!advisor,model:advisor?.model??null,runs:rows.map(r=>advisoryView(r.run,r.result,pin)),
+      return {available:!!advisor,agent:'coordination' as const,runs:rows.map(r=>advisoryView(r.run,r.result,pin)),
         sourcePin:pin.sourcePin,baseVersion:pin.baseVersion,candidatePin:pin.candidatePin};
     },{isolationLevel:'repeatable read',accessMode:'read only'});
   });

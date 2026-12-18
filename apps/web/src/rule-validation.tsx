@@ -1,3 +1,4 @@
+import { agentNames } from '../../../src/domain/synccos-agents.ts';
 import { useState } from 'react';
 import { minimumValidationCases } from '../../../src/domain/rule-validation.ts';
 import type { RuleDiscipline, RuleVersionView, ValidationCaseView } from '../../../src/domain/wpr-rules.ts';
@@ -55,8 +56,8 @@ function ValidationFloor({ projectId, floorId, setFloor }: { projectId: string; 
   </>;
 }
 
-export function RuleValidationControls({ ruleId, discipline, version, cases, model, refresh }: {
-  ruleId: string; discipline: RuleDiscipline; version: RuleVersionView; cases: ValidationCaseView[]; model: string | null; refresh: () => void;
+export function RuleValidationControls({ ruleId, discipline, version, cases, configured, refresh }: {
+  ruleId: string; discipline: RuleDiscipline; version: RuleVersionView; cases: ValidationCaseView[]; configured: boolean; refresh: () => void;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const write = useWrite();
@@ -67,7 +68,7 @@ export function RuleValidationControls({ ruleId, discipline, version, cases, mod
   return <div className="form-stack">
     <details>
       <summary>Validate version {version.version}</summary>
-      <fieldset disabled={!model || running || write.busy}>
+      <fieldset disabled={!configured || running || write.busy}>
         <legend>Choose at least three independent cases</legend>
         {available.map(({ id, name }) => <label className="inline" key={id}>
           <input type="checkbox" checked={selected.includes(id)} onChange={(event) =>
@@ -79,7 +80,7 @@ export function RuleValidationControls({ ruleId, discipline, version, cases, mod
         onClick={() => void write.run('/validations', { versionId: version.id, caseIds: selected }, refresh)}>Run validation</button></div>
     </details>
     {current && <>
-      <p>Validation {current.status} · {current.outcomes.length} of {current.caseIds.length} cases · {current.model}</p>
+      <p>Validation {current.status} · {current.outcomes.length} of {current.caseIds.length} cases · {agentNames[current.agent]}</p>
       <ul>{current.outcomes.map(({ caseId, passed, message }) => <li key={caseId}>
         {cases.find(({ id }) => id === caseId)?.name ?? 'Held-out case'} · {passed ? 'Passed' : 'Failed'} · {message}
       </li>)}</ul>
@@ -94,7 +95,7 @@ export function RuleValidationControls({ ruleId, discipline, version, cases, mod
       <summary>Validation and activation history</summary>
       <ul className="form-stack">
         {version.validationHistory?.map(run => <li key={run.id}>
-          <strong>{dateFormat.format(new Date(run.createdAt))} · Validation {run.status} · {run.model}</strong>
+          <strong>{dateFormat.format(new Date(run.createdAt))} · Validation {run.status} · {agentNames[run.agent]}</strong>
           <p style={{ overflowWrap: 'anywhere' }}>Run ID: {run.id}</p>
           <ul>{run.outcomes.map(({ caseId, passed, message }) => <li key={caseId}>
             {cases.find(({ id }) => id === caseId)?.name ?? 'Held-out case'} · {passed ? 'Passed' : 'Failed'} · {message}

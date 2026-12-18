@@ -21,7 +21,7 @@ test('authenticated building inventory projects saved revisions from a shared gr
   let calls=0;
   registerBuildingModel(app, db,{model:'synthetic-test-model',async review({prompt,candidates}){
     calls++;
-    return {output:{summary:'Synthetic guidance',recommendations:candidates.map(c=>({proposalId:prompt==='invalid output'?'invented-id':c.id,priority:'high',explanation:'Verify independent evidence.'}))},
+    return {output:{summary:'Synthetic guidance from synthetic-test-model by OpenAI',recommendations:candidates.map(c=>({proposalId:prompt==='invalid output'?'invented-id':c.id,priority:'high',explanation:'Verify independent evidence.'}))},
       usage:{providerRequestId:'synthetic-'+calls,inputTokens:100,outputTokens:20,providerCostNanoUsd:1000}};
   }});
   registerAiUsage(app,db);
@@ -87,6 +87,8 @@ test('authenticated building inventory projects saved revisions from a shared gr
   const advice=await generate(aiInput);
   assert.equal(advice.statusCode,200,advice.body);
   assert.equal(advice.json().status,'succeeded');
+  assert.equal(advice.json().agent,'coordination');
+  assert.doesNotMatch(advice.body,/synthetic-test-model|OpenAI|providerCostNanoUsd|inputTokens|providerRequestId/);
   assert.equal(advice.json().advice.recommendations.length,2);
   assert.equal((await generate(aiInput)).json().id,advice.json().id);
   assert.equal((await generate({...aiInput,requestId:randomUUID()})).json().id,advice.json().id);
@@ -98,7 +100,7 @@ test('authenticated building inventory projects saved revisions from a shared gr
   const usage=(await app.inject({method:'GET',url:'/api/ai-usage',headers:adminHeaders})).json();
   assert.equal(usage.totals.analyses,2);
   assert.equal(usage.totals.chargeNanoUsd,2600);
-  assert.equal(usage.totals.inputTokens,200);
+  assert.doesNotMatch(JSON.stringify(usage),/synthetic-test-model|providerCostNanoUsd|inputTokens|outputTokens|providerRequestId/);
   assert.equal((await get(tokens[0])).json<CoordinatedBuilding>().coordination.version,0);
   assert.equal((await get(tokens[0])).json<CoordinatedBuilding>().floors[0]!.objects[0]!.points![0]!.z,null);
   const dismissal={requestId:randomUUID(),sourcePin:proposals.sourcePin,baseVersion:0,

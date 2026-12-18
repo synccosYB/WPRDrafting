@@ -10,6 +10,7 @@ import { registerBuildingModel } from './building-model.ts';
 import { registerPlans } from './plans.ts';
 import { registerFloorSetup } from './floor-setup.ts';
 import { registerDrawingReview } from './drawing-review.ts';
+import { registerSyncCosAdmin } from './synccos-admin.ts';
 import { registerAiUsage } from './ai-usage.ts';
 import { registerAiDrafting } from './ai-drafting.ts';
 import { startAiWorker } from './ai-jobs.ts';
@@ -65,6 +66,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
       registerDrawing(api, accounts.db, planStorage, runtime);
       registerAiDrafting(api, accounts.db, runtime);
       registerAiUsage(api, accounts.db);
+      registerSyncCosAdmin(api,accounts.db,runtime,coordinationAdvisor);
       registerDrawingReview(api, accounts.db);
       registerWprRules(api, accounts.db, runtime);
       registerRuleValidation(api, accounts.db, runtime);
@@ -89,7 +91,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
   });
   if (webRoot) {
     app.register(fastifyStatic, { root: webRoot });
-    for (const route of ['/sign-in', '/setup', '/forgot', '/reset', '/projects', '/projects/:id', '/projects/:id/plans', '/projects/:id/floors/:floorId/setup', '/projects/:id/floors/:floorId/draft', '/projects/:id/floors/:floorId/revisions', '/settings', '/settings/rules', '/settings/ai-usage', '/ai-usage', '/reviews']) {
+    for (const route of ['/sign-in', '/setup', '/forgot', '/reset', '/projects', '/projects/:id', '/projects/:id/plans', '/projects/:id/floors/:floorId/setup', '/projects/:id/floors/:floorId/draft', '/projects/:id/floors/:floorId/revisions', '/settings', '/settings/rules', '/settings/ai-usage', '/settings/synccos-agents', '/settings/synccos-agents/usage', '/ai-usage', '/reviews']) {
       app.get(route, async (_request, reply) => reply.sendFile('index.html', { maxAge: 0 }));
     }
   }

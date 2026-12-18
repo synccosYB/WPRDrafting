@@ -24,7 +24,7 @@ export function Settings({ actor }: { actor: Account }) {
   }
   return <>
     <div className="page-title"><h1>Settings</h1></div>
-    <SettingsTabs active="users" />
+    <SettingsTabs active="users" superAdmin={actor.isSuperAdmin} />
     <section className="panel">
       <h2>Invite a drafter</h2>
       <form onSubmit={invite} className="invite-form">
@@ -49,16 +49,16 @@ function UserItem({ user, actor, reload }: { user: User; actor: Account; reload:
   const [resent, setResent] = useState(false);
   const userPath = `/users/${user.id}`;
   return <article className="user-row">
-    <div><strong>{user.name}</strong>{(!user.active || user.invited) && <> <span className="status-chip status-warning">
+    <div><strong>{user.name}</strong>{user.isSuperAdmin&&<> <span className="status-chip">SyncCOS Super Admin</span></>}{(!user.active || user.invited) && <> <span className="status-chip status-warning">
       {user.active ? 'Invitation pending' : 'Inactive'}</span></>}<p>{user.email}</p></div>
     <div className="actions user-actions">
-      <label className="user-role">Role<select aria-label={`Role for ${user.name}`} value={user.role} disabled={write.busy || actor.id === user.id}
+      <label className="user-role">Role<select aria-label={`Role for ${user.name}`} value={user.role} disabled={write.busy || actor.id === user.id || user.isSuperAdmin}
         onChange={(event) => { void write.run(userPath, { role: event.target.value, active: user.active }, reload); }}>
         <option value="drafter">Drafter</option><option value="admin">Administrator</option>
       </select></label>
-      <label className="inline"><input type="checkbox" checked={user.canReviewDrawings} disabled={write.busy}
+      <label className="inline"><input type="checkbox" checked={user.canReviewDrawings} disabled={write.busy || (user.isSuperAdmin&&!actor.isSuperAdmin)}
         onChange={(event) => { void write.run(`${userPath}/permissions`, { canReviewDrawings: event.target.checked, version: user.version }, reload); }} />Review and approve drawings</label>
-      {actor.id !== user.id && <button className="secondary" disabled={write.busy}
+      {actor.id !== user.id && !user.isSuperAdmin && <button className="secondary" disabled={write.busy}
         onClick={() => { void write.run(userPath, { role: user.role, active: !user.active }, reload); }}>
         {user.active ? 'Deactivate' : 'Reactivate'}
       </button>}

@@ -171,6 +171,7 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
     await requireUser(db, request, true);
     return db.select({
       ...publicUserFields,
+      isSuperAdmin:users.isSuperAdmin,
       canReviewDrawings: sql<boolean>`coalesce(${userPermissions.canReviewDrawings}, false)`,
       version: sql<number>`coalesce(${userPermissions.version}, 0)`,
       invited: sql<boolean>`${users.passwordHash} = '!'`,
@@ -226,8 +227,9 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
     const { requestId, role, active } = writeInput(userChange, request);
     await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(818224445)`);
-      const [old] = await tx.select(publicUserFields).from(users).where(eq(users.id, id)).for('update');
+      const [old] = await tx.select({...publicUserFields,isSuperAdmin:users.isSuperAdmin}).from(users).where(eq(users.id, id)).for('update');
       if (!old) throw new RequestError(404, 'User was not found.');
+      if(old.isSuperAdmin)throw new RequestError(403,'The SyncCOS Super Admin account is protected.');
       const newValue = { role, active };
       const [receipt] = await tx.select().from(permissionChanges).where(eq(permissionChanges.id, requestId));
       if (receipt) {
@@ -252,8 +254,9 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
     const { id } = readInput(idParam, request.params);
     const input = writeInput(permissionChange, request);
     const version = await db.transaction(async (tx) => {
-      const [target] = await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for('update');
+      const [target] = await tx.select({ id: users.id,isSuperAdmin:users.isSuperAdmin }).from(users).where(eq(users.id, id)).for('update');
       if (!target) throw new RequestError(404, 'User was not found.');
+      if(target.isSuperAdmin&&!actor.isSuperAdmin)throw new RequestError(403,'The SyncCOS Super Admin account is protected.');
       const [receipt] = await tx.select().from(permissionChanges).where(eq(permissionChanges.id, input.requestId));
       if (receipt) {
         const saved = receipt.newValue as Partial<typeof input>;

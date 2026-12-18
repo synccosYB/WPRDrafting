@@ -40,7 +40,8 @@ test('a missing cross-check is visible and all-provider failures surface for ret
   assert.equal(partial.partial, true);
   assert.equal(partial.usage?.complete, false);
   assert.equal(partial.usage?.providerCostNanoUsd, null);
-  assert.match(parseDetection(partial.output).questions[0] ?? '', /offline/);
+  assert.match(parseDetection(partial.output).questions[0] ?? '', /analysis pass/);
+  assert.doesNotMatch(parseDetection(partial.output).questions[0] ?? '', /offline/);
   await assert.rejects(crossCheckFixtures(offline, [model('malformed', { ...sink, point: { x: 1, y: 1 } })]).detect(input),
     (error) => error instanceof AiProviderError && error.retryable);
 });

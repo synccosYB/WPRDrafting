@@ -1,3 +1,4 @@
+import { proposePlumbing,verifyPlacement } from '../../../src/domain/plumbing-placement.ts';
 import { mapSymbols } from '../../../src/domain/sheet-alignment.ts';
 import { measuredPrompt, refineCenters, refineDrainLocations } from './fixture-centers.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -28,7 +29,7 @@ type Connection = Database | Transaction;
 
 const index = z.number().int().nonnegative();
 export const fixtureReview = z.strictObject({
-  fixtures: z.array(z.strictObject({ index, type: z.enum(fixtureTypes).nullable() })).max(40),
+  fixtures: z.array(z.strictObject({ index, plumbingConfirmed:z.boolean().optional(), type: z.enum(fixtureTypes).nullable() })).max(40),
   questions: z.array(z.strictObject({ index, resolution: z.string().trim().min(1).max(500) })),
   note: z.string().trim().min(1).max(500),
 });
@@ -118,6 +119,7 @@ export async function reviewedFixtures(tx: Transaction, floor: typeof floors.$in
     if (!choices.has(i)) throw new RangeError('Review each fixture before applying.');
     const type = choices.get(i);
     if (!type) continue;
+    verifyPlacement(job.pin,job.result,suggestion,input.review.fixtures.find(c=>c.index===i)?.plumbingConfirmed===true);
     const point = sheetToWorld({ x: suggestion.point.x * job.pin.widthPoints, y: suggestion.point.y * job.pin.heightPoints }, job.pin.calibration);
     if (Math.hypot(point.x, point.y) > 200_000) throw new RangeError('Exclude fixture positions outside the 200 m drawing limit.');
     edits.push({ type: 'add', object: { id: stableFixtureId(job.id, i), kind: 'fixture', discipline: 'Plumbing', points: [point], label: type } });
@@ -240,6 +242,11 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
   const result = combineAiBatches(batches, progress.referencesTotal);
   const usage = combineAiUsage(batches);
   if (result) {
+    if (job.pin.registration && !batches.some(b=>b.incomplete)) {
+      const [saved]=job.pin.baseRevision ? await db.select({objects:floorRevisions.objects}).from(floorRevisions)
+        .where(and(eq(floorRevisions.floorId,floor.id),eq(floorRevisions.number,job.pin.baseRevision))) : [];
+      if (!job.pin.baseRevision || saved) proposePlumbing(job.pin,result,saved?.objects??[]);
+    }
     for (const [i, fixture] of result.fixtures.entries()) {
       if (progress.referencesReviewed && !fixture.referenceEvidence?.length && !fixture.uncertainty) {
         fixture.uncertainty = 'The reference sheets did not corroborate this fixture. Verify its type and location.';

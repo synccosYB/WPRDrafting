@@ -104,6 +104,8 @@ export async function getAiReferenceScope(db: Connection, projectId: string, pri
     sheets: rows.map((sheet) => ({
       widthPoints:sheet.widthPoints, heightPoints:sheet.heightPoints, id: sheet.id, setId: sheet.setId, page: sheet.page, storageKey: sheet.storageKey, checksum: sheet.checksum,
       label: [sheet.file, `Page ${sheet.page}`, sheet.number, sheet.title].filter(Boolean).join(' · '),
+      plumbingPlan: isPlumbing(sheet) && /\bplan\b/i.test(sheet.title ?? '') &&
+        !/\b(?:riser|schematic|schedule|diagram|demolition|details?)\b/i.test(sheet.title ?? ''),
       relevance: referenceRelevance(sheet, storey),
     })),
   };

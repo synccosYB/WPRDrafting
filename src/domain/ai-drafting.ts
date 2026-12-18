@@ -90,3 +90,15 @@ export type AiUsageView = {
     inputTokens?: number | null; outputTokens?: number | null; complete?: boolean | null; providerCostNanoUsd?: number | null; chargeNanoUsd: number | null;
   }[];
 };
+
+// Keep review indices and original evidence intact. A batch-local absence does
+// not mean the completed analysis lacked the referenced images.
+export function referenceReviewNote(question: string, references: Detection['references']) {
+  if (!references || references.selected === 0 || references.sheets.length !== references.selected ||
+      references.sheets.some(s => !(s.reviewed ?? s.sent))) return;
+  if (!/\b(?:this|current) batch\b/i.test(question) ||
+      !/\b(?:not supplied|not visible|not included|absent|not provided|missing)\b/i.test(question)) return;
+  const ids = [...new Set(question.match(/\bR\d+\b/g))];
+  if (!ids.length || ids.some(id => !references.sheets.some(s => s.reference === id))) return;
+  return 'All ' + references.selected + ' selected sheets were reviewed across batches. Check the remaining evidence concerns in the original observation.';
+}

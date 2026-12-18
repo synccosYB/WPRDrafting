@@ -9,6 +9,7 @@ import { HeatingSystemControl } from './heating-system.tsx';
 import { RiserSchedule } from './riser-schedule.tsx';
 import { ProjectArchiveOpen } from './project-archive.tsx';
 import { DrawingSetExport } from './drawing-set-export.tsx';
+import { BuildingModel } from './building-model.tsx';
 
 export const dateFormat = new Intl.DateTimeFormat('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
 type Project = { id: string; code: string; name: string; address: string | null };
@@ -174,6 +175,7 @@ export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
           </tr>)}</tbody>
         </table>}
     </section>
+    <BuildingModel projectId={id} />
     <RiserSchedule projectId={id} />
     <DrawingSetExport projectId={id} floors={floors} />
   </>;

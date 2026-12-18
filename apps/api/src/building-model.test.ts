@@ -27,7 +27,7 @@ test('authenticated building inventory projects saved revisions from a shared gr
     {id:drafter,name:'Building staff QA',email:`${drafter}@example.invalid`,role:'drafter',passwordHash:'test-only'},
   ]);
   await db.insert(sessions).values([admin,drafter].map((userId,i)=>({userId,tokenHash:digest(tokens[i]!),expiresAt:new Date(Date.now()+120_000)})));
-  const blobs=new Map([[fileId,Buffer.from(projectId)]]);
+  const blobs=new Map<string,Buffer>([[fileId,Buffer.from(projectId)]]);
   registerProjectArchive(app,{db,secret:'synthetic-archive-signing-secret-only',secureCookies:false},{
     read:async key=>blobs.get(key)??null,write:async(key,data)=>{blobs.set(key,data)},remove:async key=>{blobs.delete(key)}
   });

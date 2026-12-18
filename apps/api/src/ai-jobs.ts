@@ -1,4 +1,4 @@
-import { measuredPrompt, refineCenters } from './fixture-centers.ts';
+import { measuredPrompt, refineCenters, refineDrainLocations } from './fixture-centers.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -12,7 +12,7 @@ import { uuid } from './accounts.ts';
 import { AiProviderError, parseDetection } from './ai-provider.ts';
 import { activeFixtureRules, lockRuleEvidence } from './active-wpr-rules.ts';
 import { aiReferencesPerBatch, batchReferenceEntries, getAiReferenceScope, loadAiReferences, maxAiImageBytes } from './ai-references.ts';
-import { aiBatchProgress, combineAiBatches, combineAiUsage } from './ai-batches.ts';
+import { aiBatchProgress, batchContext, combineAiBatches, combineAiUsage } from './ai-batches.ts';
 import type { AiBatch } from './ai-batches.ts';
 import { renderAiPages } from './ai-pdf-renderer.ts';
 import { customerCharge } from './ai-pricing.ts';
@@ -186,21 +186,22 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
     if (candidate.exhausted) throw new AiProviderError('The batch timed out after three attempts.');
     const plan = await getPlan(db, floor.projectId, job.pin);
     if (!plan) throw new AiProviderError('The calibrated floor sheet is unavailable.');
-    const { image, lines } = await primaryAiImage(storage, plan, job.pin.checksum, Boolean(job.pin.ruleVersions?.length));
+    const { image, lines } = await primaryAiImage(storage, plan, job.pin.checksum, Boolean(job.pin.ruleVersions?.length || job.pin.referenceScope?.total));
     const inputs = await loadAiReferences(storage, sheets, references, image.length);
     if (sheets.length && !inputs.size && earlier) {
       throw new AiProviderError('None of the reference sheets in this batch could be rendered.');
     }
-    const earlierFixtures = earlier?.fixtures.map(({ type, room, point }) => ({ type, room, point }));
+    const earlierFixtures = combineAiBatches(job.batches, offset)?.fixtures.map(({ type, room, point }) => ({ type, room, point }));
     const rules = job.pin.ruleVersions?.map(({ instruction }) => instruction);
     const [baseline] = rules?.length && job.pin.baseRevision
       ? await db.select({ objects: floorRevisions.objects }).from(floorRevisions)
         .where(and(eq(floorRevisions.floorId, floor.id), eq(floorRevisions.number, job.pin.baseRevision))) : [];
     const response = await runtime.provider.detect({ image, references: [...inputs.values()], earlierFixtures,
       sheetContext: { floor: floor.name, title: plan.title, sourceName: plan.sourceName, range: plan.floorRange },
-      rules, baseline: rules?.length ? baseline?.objects ?? [] : undefined, prompt: measuredPrompt((job.pin.agent==='plan-analyst'?'Plan Analyst evidence review only. Identify visible fixture evidence and unresolved questions; do not claim approval or installation readiness. ':'')+job.prompt, rules, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale), signal: AbortSignal.timeout(120_000) });
+      rules, baseline: rules?.length ? baseline?.objects ?? [] : undefined, prompt: measuredPrompt((job.pin.agent==='plan-analyst'?'Plan Analyst evidence review only. Identify visible fixture evidence and unresolved questions; do not claim approval or installation readiness. ':'')+job.prompt + batchContext(job.pin, job.batches), rules, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale), signal: AbortSignal.timeout(120_000) });
     const output = parseDetection(response.output);
     if (rules?.some(rule => /\b(center|centre|midpoint)\b/i.test(rule))) refineCenters(output.fixtures, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale);
+    if (inputs.size) refineDrainLocations(output.fixtures, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale);
     for (const fixture of output.fixtures) {
       fixture.referenceEvidence = fixture.referenceEvidence?.filter(({ reference }) => inputs.has(reference)) ?? [];
     }

@@ -1,0 +1,140 @@
+import {useEffect,useRef,useState} from 'react';
+import {useLoad,useWrite} from './api.ts';
+import {Icon,ProjectShell,type Props} from './dashboard.tsx';
+import {LoadState,ProjectForm,floorSetup,type ProjectDetails} from './projects.tsx';
+import {Units,useRiserWorkspace} from './riser-workspace.tsx';
+import {HeatingSystemControl} from './heating-system.tsx';
+import {BuildingInventory} from './building-model.tsx';
+import {ScheduleView} from './riser-schedule.tsx';
+import {DrawingSetExport} from './drawing-set-export.tsx';
+import {PlanSets} from './plans.tsx';
+import {reviewLabels} from '../../../src/domain/review.ts';
+import './project-detail.css';
+
+function capacity(){return innerWidth<=760?3:innerHeight>=970?5:innerHeight>=850?4:2}
+const tabs=['Overview','Plan Sets','Floors','Riser Schedule','Export'];
+export function ProjectHome({id,plans,...props}:Props & {id:string;plans:boolean}){
+  const base='/projects/'+encodeURIComponent(id);
+  const urls=[base,base+'/plans',base+'?tab=floors',base+'?tab=risers',base+'?tab=export'];
+  const current=plans?1:Math.max(0,urls.indexOf(base+location.search));
+  const menu=useRef<HTMLDialogElement>(null);
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [edit,setEdit]=useState(false);
+  const [page,turn]=useState(0);
+  const [size,resize]=useState(capacity);
+  const [epoch,refresh]=useState(0);
+  useEffect(()=>{
+    function update(){resize(capacity());if(innerWidth>760)menu.current?.close()}
+    window.addEventListener('resize',update);
+    return ()=>window.removeEventListener('resize',update);
+  },[]);
+  const state=useLoad<ProjectDetails>(base);
+  const write=useWrite();
+  const {project,members=[],floors=[]}=state.data??{};
+  const start=Math.max(0,Math.min(page,Math.ceil(floors.length/size)-1))*size;
+  const visible=floors.slice(start,start+size);
+  const sources=new Map(floors.filter(f=>f.linkedSheet).map(f=>[f.linkedSheet,f.source]));
+  const sheet=sources.size===1?[...sources.values()][0]:null;
+  const formats=new Set([...sources.values()].map(s=>s?.fileName?.split('.').pop()?.toUpperCase()));
+  const format=formats.size===1?[...formats][0]:null;
+  const context=project&&<>
+    <section><label>Current project</label>
+      <a className={current===0?'active':''} href={base}><Icon k="building"/>{project.name}</a>
+      <a className={plans?'active':''} href={urls[1]}><Icon k="layers"/>Plan Sets</a>
+      <a className={current===4?'active':''} href={urls[4]}><Icon k="arrow"/>Export</a>
+    </section>
+    {!!floors.length&&<section><label>Floors</label>
+      {visible.map(f=><a key={f.id} href={base+'/floors/'+f.id+'/draft'}><Icon k="layers"/>{f.name}</a>)}
+      {floors.length>size&&<button onClick={()=>turn(start+size>=floors.length?0:start/size+1)}>More floors <Icon k="arrow"/></button>}
+    </section>}
+  </>;
+  return <><ProjectShell {...props} menu={menu} variant=" project-detail" crumb={project?.name??''} context={context}>
+    <main id="main-content">
+      {props.error&&<p role="alert">{props.error}</p>}
+      {!project?<LoadState {...state}/>:<>
+        <div className="titleLine"><div><h1>{project.name}</h1><p className="sub">{project.code}{(format==='DWG'||format==='PDF')&&' · '+format+' only'}</p></div>
+          <div className="tools">
+            {props.actor.role==='admin'&&<button onClick={()=>setEdit(true)}><Icon k="settings"/>Edit project</button>}
+            <button onClick={()=>location.assign('/api'+base+'/project-file')}><Icon k="folder"/>Save project file</button>
+          </div>
+        </div>
+        <nav className="tabbar" aria-label="Project sections">{tabs.map((t,i)=><a key={t} href={urls[i]} aria-current={current===i?'page':undefined}>{t}</a>)}</nav>
+        <div id="view">
+          {current===0&&<section className="panel summary">
+            <div className="field"><small><Icon k="building"/>Address</small><b>{project.address||'Not provided'}</b></div>
+            <div className="field"><small><Icon k="grid"/>Members</small><b>{members.map(m=>m.name).join(', ')||'Unassigned'}</b></div>
+            <div className="field"><small><Icon k="settings"/>Heating system</small><HeatingSystemControl projectId={id} compact summary onSaved={()=>refresh(n=>n+1)}/></div>
+            <div className="field"><small><Icon k="layers"/>Source sheet</small><b><a href={sheet?base+'/plans?set='+sheet.setId+'&page='+sheet.page:urls[1]}>{sheet?.sheetNumber||(sheet?'Page '+sheet.page:sources.size?sources.size+' linked':'Plan Sets')} <Icon k="arrow"/></a></b></div>
+          </section>}
+          {(current===0||current===2)&&<>
+            <section className={'panel floorbox'+(current===0?' expands':'')}>
+              <div className="sectionLine"><div className="entry"><h2>Floors</h2><span className="chip">{floors.length} total</span></div>
+                <div className="tools">{floors.length>size&&<>
+                  <button aria-label="Previous floors" disabled={!start} onClick={()=>turn(start/size-1)}>‹</button>
+                  <button aria-label="Next floors" disabled={start+size>=floors.length} onClick={()=>turn(start/size+1)}>›</button></>}
+                  <button className="primary" onClick={()=>dialog.current?.showModal()}><Icon k="plus"/>New floor</button>
+                </div>
+              </div>
+              {!floors.length?<p>No floors yet. Add a floor to begin.</p>:<>
+                <div className="linegrid th"><div>Floor</div><div>Setup</div><div>Latest revision</div><div>Status</div><div>Drawing</div></div>
+                {visible.map(f=>{
+                  const url=base+'/floors/'+f.id;
+                  const setup=floorSetup(f);
+                  return <div className="linegrid item" key={f.id} onClick={e=>{if(!(e.target as Element).closest('a'))location.assign(url+'/draft')}}>
+                    <div className="entry"><span className="tile"><Icon k="layers"/></span>{f.name}</div>
+                    <div><a className={'chip dot '+(setup==='Ready'?'success':'warning')} aria-label={'Set up '+f.name+' · '+setup} href={url+'/setup'}>{setup}</a></div>
+                    <div>{f.number?<a href={url+'/revisions?revision='+f.number}>Revision {f.number}</a>:'—'}</div>
+                    <div>{f.number?<span className="chip dot">{reviewLabels[f.reviewStatus]}</span>:'—'}</div>
+                    <div><a aria-label={'Open drawing for '+f.name} href={url+'/draft'}>Open drawing <Icon k="arrow"/></a></div>
+                  </div>
+                })}
+              </>}
+            </section>
+            <ProjectSettings key={epoch} id={id} overview={!current}/>
+          </>}
+          {plans&&<div className="plan-work"><PlanSets id={id} project={project}/></div>}
+          {current===3&&<section className="panel schedule"><h2>Riser schedule</h2><ScheduleView projectId={id}/></section>}
+          {current===4&&<DrawingSetExport projectId={id} floors={floors}/>}
+        </div>
+      </>}
+    </main>
+  </ProjectShell>
+  {edit&&state.data&&<ProjectForm initial={state.data} close={()=>setEdit(false)}/>}
+  <dialog ref={dialog} className="project-dialog" aria-label="New floor" onCancel={e=>{if(write.busy)e.preventDefault()}}>
+    <div className="dialog-header"><h2>New floor</h2></div>
+    <form onSubmit={event=>{
+      event.preventDefault();
+      const name=new FormData(event.currentTarget).get('name');
+      void write.run<{floorId:string}>(base+'/floors',{name},({floorId})=>location.assign(base+'/floors/'+floorId+'/setup'));
+    }}>
+      <div className="dialog-body"><label>Floor name<input name="name" maxLength={120} required autoFocus/></label>
+        {write.error&&<p role="alert">{write.error}</p>}</div>
+      <div className="actions dialog-actions"><button type="button" className="secondary" disabled={write.busy} onClick={()=>dialog.current?.close()}>Cancel</button>
+        <button disabled={write.busy}>Create floor</button></div>
+    </form>
+  </dialog></>;
+}
+
+function ProjectSettings({id,overview}:{id:string;overview:boolean}){
+  const [opened,open]=useState(-1);
+  const w=useRiserWorkspace(id);
+  const saved=w.state?.draft.layouts.some(l=>l.risers.length);
+  return <>
+    <section className="panel stack">
+      {['Project WSFU settings','Building model'].map((title,i)=><div key={title}>
+        <button className="expand" aria-expanded={opened===i} onClick={()=>open(opened===i?-1:i)}>
+          <span className="tile"><Icon k={i?'building':'settings'}/></span>{title}
+          <span className="tail">{i?'Floor coordination':'Fixture unit values'}</span><Icon k="down"/>
+        </button>
+        <div hidden={opened!==i} className="inside">
+          {i===1?opened===1&&<BuildingInventory projectId={id}/>:<>
+            {w.error&&<p role="alert">{w.error} <button onClick={w.reload}>Retry</button></p>}
+            {w.state?<Units embedded key={w.state.version} draft={w.state.draft} apply={w.apply} busy={w.busy}/>:!w.error&&'Loading…'}
+          </>}
+        </div>
+      </div>)}
+    </section>
+    {overview&&<section className="panel openrow"><button onClick={()=>location.assign('?tab=risers')}><Icon k="chart"/>Open riser schedule</button>
+      {w.state&&<p>Draft v{w.state.version} · {saved?'Saved risers':'No saved risers'}</p>}</section>}
+  </>;
+}

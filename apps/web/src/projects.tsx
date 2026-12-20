@@ -1,15 +1,8 @@
-import { reviewLabels } from '../../../src/domain/review.ts';
 import type { ReviewStatus } from '../../../src/domain/review.ts';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { FormEvent } from 'react';
 import { useLoad, useWrite } from './api.ts';
 import type { Account } from './api.ts';
-import { ProjectRiserSettings } from './riser-workspace.tsx';
-import { HeatingSystemControl } from './heating-system.tsx';
-import { RiserSchedule } from './riser-schedule.tsx';
-import { DrawingSetExport } from './drawing-set-export.tsx';
-import { BuildingModel } from './building-model.tsx';
-
 export const dateFormat = new Intl.DateTimeFormat('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
 type Project = { id: string; code: string; name: string; address: string | null };
 type Directory = Account & { invited: boolean };
@@ -79,67 +72,8 @@ export function ProjectForm({ close, initial }: { close: () => void; initial?: P
 export type ProjectDetails = {
   project: Project;
   members: { id: string; name: string }[];
-  floors: { id: string; name: string; linkedSheet: string | null; number: number | null; calibrated: boolean; detailsConfirmed: boolean; reviewStatus: ReviewStatus }[];
+  floors: { id: string; name: string; linkedSheet: string | null; source?: {sheetNumber:string|null;setId:string;page:number;fileName:string}|null; number: number | null; calibrated: boolean; detailsConfirmed: boolean; reviewStatus: ReviewStatus }[];
 };
-
-export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
-  const [edit, setEdit] = useState(false);
-  const [createFloor, setCreateFloor] = useState(false);
-  const write = useWrite();
-  const state = useLoad<ProjectDetails>(`/projects/${encodeURIComponent(id)}`);
-  if (!state.data) return <LoadState {...state} />;
-  const { project, members, floors } = state.data;
-  return <>
-    <header className="page-title"><div><h1>{project.name}</h1><p className="page-subtitle">{project.code}</p></div>
-      <div className="actions">
-        {actor.role === 'admin' && <button className="secondary" onClick={() => setEdit(true)}>Edit project</button>}
-        <a className="secondary" href={`/api/projects/${id}/project-file`}>Save project file</a>
-        <a className="primary-link" href={`/projects/${id}/plans`}>Plan Sets</a>
-      </div>
-    </header>
-    {edit && <ProjectForm initial={state.data} close={() => setEdit(false)} />}
-    <section className="panel project-summary">
-      <div><h2>Address</h2><p>{project.address || 'Not provided'}</p></div>
-      <div><h2>Members</h2><p>{members.map(({ name }) => name).join(', ') || 'Unassigned'}</p></div>
-    </section>
-    <HeatingSystemControl projectId={id} />
-    <ProjectRiserSettings projectId={id} />
-    <section className="panel data-panel">
-      <div className="floor-table-heading"><h2>Floors</h2><button className="secondary"
-        onClick={() => setCreateFloor(!createFloor)}>{createFloor ? 'Cancel' : 'New floor'}</button></div>
-      {createFloor && <form className="actions floor-create" onSubmit={(event) => {
-        event.preventDefault();
-        const name = new FormData(event.currentTarget).get('name');
-        void write.run<{ floorId: string }>(`/projects/${id}/floors`, { name }, ({ floorId }) =>
-          window.location.assign(`/projects/${id}/floors/${floorId}/setup`));
-      }}>
-        <label>Floor name<input name="name" maxLength={120} required /></label>
-        <button disabled={write.busy}>Create floor</button>
-        {write.error && <p className="error" role="alert">{write.error}</p>}
-      </form>}
-      {!floors.length ? <p className="empty-state">There are no floors yet. Add them after the architectural plan set is available.</p> :
-        <table className="responsive-table" role="table"><thead role="rowgroup"><tr role="row">
-          <th role="columnheader">Floor</th><th role="columnheader">Setup</th><th role="columnheader">Latest revision</th><th role="columnheader">Action</th>
-        </tr></thead>
-          <tbody role="rowgroup">{floors.map((floor) => <tr role="row" key={floor.id}>
-            <td role="cell" className="primary-cell">{floor.name}</td>
-            <td role="cell" data-label="Setup"><span className={`status-chip ${floor.calibrated && floor.detailsConfirmed ? 'status-success' : 'status-warning'}`}>
-              {floorSetup(floor)}</span></td>
-            <td role="cell" data-label="Latest revision">{floor.number ?
-              <><a href={`/projects/${id}/floors/${floor.id}/revisions?revision=${floor.number}`}>Revision {floor.number}</a>
-                <span className="floor-review-status">{reviewLabels[floor.reviewStatus]}</span></> : '—'}</td>
-            <td role="cell" data-label="Action"><div className="actions"><a href={`/projects/${id}/floors/${floor.id}/setup`}
-              aria-label={`Set up ${floor.name}`}>Set up</a>
-              <a href={`/projects/${id}/floors/${floor.id}/draft`} aria-label={`Open drawing for ${floor.name}`}>Open drawing</a>
-            </div></td>
-          </tr>)}</tbody>
-        </table>}
-    </section>
-    <BuildingModel projectId={id} />
-    <RiserSchedule projectId={id} />
-    <DrawingSetExport projectId={id} floors={floors} />
-  </>;
-}
 
 export function floorSetup(floor:ProjectDetails['floors'][number]){
   return !floor.linkedSheet?'Sheet missing':!floor.calibrated?'Needs calibration':!floor.detailsConfirmed?'Needs review':'Ready';

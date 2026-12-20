@@ -7,7 +7,7 @@ export function RiserSchedule({projectId,version}:{projectId:string;version?:num
  const [open,setOpen]=useState(false);
  return <section className="panel data-panel" aria-label="Riser schedule"><div className="floor-table-heading"><h2>Riser schedule</h2><button className="secondary" aria-expanded={open} onClick={()=>setOpen(!open)}>{open?'Hide schedule':'Open riser schedule'}</button></div>{open&&<ScheduleView projectId={projectId} version={version}/>}</section>;
 }
-function ScheduleView({projectId,version}:{projectId:string;version?:number}){
+export function ScheduleView({projectId,version}:{projectId:string;version?:number}){
  const path='/projects/'+projectId+'/riser-schedule';
  const state=useLoad<Schedule>(path+(version===undefined?'':'?version='+version));
  if(!state.data)return <p role={state.error?'alert':'status'}>{state.error?.message??'Loading riser schedule…'} {state.error&&<button onClick={state.reload}>Retry</button>}</p>;

@@ -4,7 +4,7 @@ import { useLoad, useWrite } from './api.ts';
 type Mode = 'central' | 'individual';
 type Setting = { mode: Mode | null; version: number };
 const labels = { central: 'Central', individual: 'Individual' } as const;
-export function HeatingSystemControl({projectId,compact=false}:{projectId:string;compact?:boolean}) {
+export function HeatingSystemControl({projectId,compact=false,summary=false,onSaved}:{projectId:string;compact?:boolean;summary?:boolean;onSaved?:()=>void}) {
   const path='/projects/'+projectId+'/heating-system';
   const state=useLoad<Setting>(path);
   const [selection,setSelection]=useState<Mode|''>('');
@@ -27,7 +27,7 @@ export function HeatingSystemControl({projectId,compact=false}:{projectId:string
     </div>
     <form className="actions" onSubmit={event=>{
       event.preventDefault();
-      if(selection && selection!==mode) void write.run<Setting>(path,{mode:selection,version},()=>{if(menu.current)menu.current.open=false;setSelection('');state.reload();});
+      if(selection && selection!==mode) void write.run<Setting>(path,{mode:selection,version},()=>{if(menu.current)menu.current.open=false;setSelection('');state.reload();onSaved?.();});
     }}>
       <label>Heating system<select aria-label="Heating system" value={selection||mode||''} disabled={write.busy}
         onChange={event=>setSelection(event.target.value==='central'?'central':event.target.value==='individual'?'individual':'')}>
@@ -36,7 +36,7 @@ export function HeatingSystemControl({projectId,compact=false}:{projectId:string
       </select></label>
       <button type="submit" disabled={!selection||selection===mode||write.busy}>{write.busy?'Saving…':'Save heating system'}</button>
     </form>
-    {write.error&&<div role="alert" className="error">{write.error} <button className="secondary" onClick={()=>{write.clearError();setSelection('');state.reload();}}>Reload heating setting</button></div>}
+    {write.error&&<div role="alert" className="error">{write.error} <button className="secondary" onClick={()=>{write.clearError();setSelection('');state.reload();onSaved?.();}}>Reload heating setting</button></div>}
   </section>;
-  return compact ? <details ref={menu} className="heating-system-compact"><summary>Heating system: {mode?labels[mode]:'Not selected'}</summary>{content}</details> : content;
+  return compact ? <details ref={menu} className="heating-system-compact"><summary aria-label="Heating system">{!summary&&"Heating system: "}{mode?labels[mode]:'Not selected'}</summary>{content}</details> : content;
 }

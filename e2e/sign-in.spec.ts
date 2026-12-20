@@ -68,9 +68,27 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
   await expect(page.getByRole('heading', { name: 'Assigned project' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Floors' })).toBeVisible();
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  const view=page.locator('#view');
+  await expect(view.locator('.expand[aria-expanded=false]')).toHaveCount(2);
+  await view.getByRole('button',{name:'Next floors'}).click();
+  await expect(view.getByRole('button',{name:'Previous floors'})).toBeEnabled();
+  await view.getByRole('button',{name:/Project WSFU/}).click();
+  await view.getByRole('button',{name:/Building model/}).click();
+  await expect(view.locator('.expand[aria-expanded=true]')).toHaveCount(1);
+  await view.getByRole('button',{name:'New floor'}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'Cancel'}).click();
+  await view.getByRole('button',{name:'Open riser schedule'}).click();
+  await expect(page.getByRole('heading',{name:'Riser schedule'})).toBeVisible();
+  const sections=page.getByRole('navigation',{name:'Project sections'});
+  for(const name of ['Plan Sets','Floors','Export','Overview']){
+    await sections.getByRole('link',{name,exact:true}).click();
+    await expect(sections.locator('[aria-current=page]')).toHaveText(name);
+    expect(await page.locator('body').evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  }
   await page.goto(`/projects/${privateProject}`);
   await expect(page.getByRole('alert')).toContainText('Project was not found');
   if (phone) await page.getByRole('button', { name: 'Open workspace menu' }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
 });
+

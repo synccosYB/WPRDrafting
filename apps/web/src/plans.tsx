@@ -91,9 +91,9 @@ function UploadPlanSet({ path, project, onUploaded }: {
   </section>;
 }
 
-export function PlanSets({ id }: { id: string }) {
+export function PlanSets({ id, project }: { id: string; project:{name:string;code:string} }) {
   const projectPath = `/projects/${encodeURIComponent(id)}`;
-  const destination = useLoad<{ project: { name: string; code: string } }>(projectPath);
+
   const path = `${projectPath}/plan-sets`;
   const index = useLoad<{ planSets: PlanSummary[] }>(path);
   const [organizations, setOrganizations] = useState<Record<string, SheetOrder>>({});
@@ -112,10 +112,10 @@ export function PlanSets({ id }: { id: string }) {
   }
 
   return <>
-    <a href={projectPath}>Project overview</a>
+
     <div className="page-title"><h1>Plan Sets</h1></div>
-    {destination.data ? <UploadPlanSet path={path} project={destination.data.project}
-      onUploaded={(nextId) => { select(nextId, 1); index.reload(); }} /> : <LoadState {...destination} />}
+    <UploadPlanSet path={path} project={project}
+      onUploaded={(nextId) => { select(nextId, 1); index.reload(); }} />
     {!index.data ? <LoadState {...index} /> : index.data.planSets.length ? <>
       <label className="plan-picker">Plan set
         <select aria-label="Plan set" value={activeId ?? ''} onChange={(event) => select(event.target.value, 1)}>

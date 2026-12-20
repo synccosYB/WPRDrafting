@@ -10,7 +10,7 @@ const floorStatus: Record<BuildingFloorStatus, string> = {
   'unregistered': 'Grid alignment needed',
   'registered': 'XY registered',
 };
-function BuildingInventory({ projectId }: { projectId: string }) {
+export function BuildingInventory({ projectId }: { projectId: string }) {
   const state = useLoad<CoordinatedBuilding>(`/projects/${encodeURIComponent(projectId)}/building-model`);
   if (state.error) return <div role="alert"><p>{state.error.message}</p><button className="secondary" onClick={state.reload}>Retry</button></div>;
   if (!state.data) return <p role="status">Loading building model…</p>;

@@ -403,7 +403,7 @@ function Viewer({base,src,current,linked,choose,large,expand,sheet,scale,pending
   const [retry,refresh]=useState(0);
   const canvas=useRef<HTMLDivElement>(null);
   const drag=useRef<{x:number;y:number}|null>(null);
-  const url=src+'&retry='+retry;
+  const url=retry?src+'&retry='+retry:src;
   function fit(){setZoom(1);move({x:0,y:0})}
   function change(f:number){setZoom(z=>Math.min(10,Math.max(.5,z*f)))}
   useEffect(()=>{
@@ -460,10 +460,13 @@ function FocusView({floor,src,fail,revision}:PreviewProps & {revision?:Revision|
     left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
   }
   if(left>right)return <div><small>No verified location for this floor. Showing the full sheet.</small><img alt="Full sheet" src={src} onError={fail}/></div>;
-  const width=Math.min(w,Math.max(w*.7,(right-left)*1.25));
-  const height=Math.min(h,Math.max(h*.42,(bottom-top)*1.25));
-  const x=Math.max(0,Math.min(w-width,(left+right-width)/2));
-  const y=Math.max(0,Math.min(h-height,(top+bottom-height)/2));
+  // A calibration point locates a floor, but does not establish its horizontal extent.
+  // Keep the entire sheet width and fit the vertical band containing the saved points.
+  const width=w;
+  const x=0;
+  const height=Math.min(h,Math.max(h/2,(bottom-top)*1.25));
+  const y=bottom<h*.45?0:top>h*.55?h-height:
+    Math.max(0,Math.min(h-height,(top+bottom-height)/2));
   return <svg role="img" aria-label={floor.name+' source preview'} viewBox={'0 0 '+width+' '+height}>
     <defs><clipPath id={clip}><rect width={width} height={height}/></clipPath></defs>
     <g clipPath={'url(#'+clip+')'}><image x={-x} y={-y} href={src} width={w} height={h} onError={fail}/></g>

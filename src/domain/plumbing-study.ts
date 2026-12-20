@@ -161,6 +161,16 @@ export function sharedNetwork(routes:Route[]){
   }
   const sections:Section[]=[],runs:Run[]=[];
   const conflicts:{a:Section;b:Section}[]=[];
+  // Reserve the full vertical shaft at each proposed service center on every level.
+  const shafts=new Map<string,Section>();
+  for(const [group,rows] of groups){
+    const first=rows[0]!,base=first.path.at(-1)!;
+    for(const system of [group.split('/')[2]!]){
+      const a={x:base.x+(system==='Hot'?150:system==='Cold'?-150:system==='Vent'?300:0),y:base.y};
+      const key=first.stack+'/'+system;
+      shafts.set(key,{a,b:a,za:-Number.MAX_VALUE,zb:Number.MAX_VALUE,ids:[first.stack],group:key,system,level:'shaft'});
+    }
+  }
   for(const [group,rows] of groups){
     const first=rows[0]!,system=group.split('/')[2]!,level=first.level;
     const base=first.path.at(-1)!;
@@ -168,18 +178,19 @@ export function sharedNetwork(routes:Route[]){
     const grade=system==='Waste'?first.drop/first.run:0;
     const baseZ=system==='Waste'?Math.min(...rows.map(r=>r.to)):system==='Vent'?first.vent:
       first.water+(system==='Hot'?(Math.abs(first.water+150-first.vent)<100?-150:150):0);
-    const candidates=[true,false].flatMap(horizontal=>[0,150,-150,300,-300].map(offset=>{
-      const root=horizontal?{x:end.x,y:end.y+offset}:{x:end.x+offset,y:end.y};
-      const length=(p:XY)=>Math.abs(root.x-p.x)+Math.abs(root.y-p.y)+Math.abs(offset);
+    const candidates=[true,false].flatMap(horizontal=>[0,150,-150,300,-300].flatMap(offset=>(offset?[0,150,-150,300,-300]:[0]).map(side=>{
+      const root=horizontal?{x:end.x+side,y:end.y+offset}:{x:end.x+offset,y:end.y+side};
+      const elbow=side===0?root:!horizontal?{x:end.x,y:root.y}:{x:root.x,y:end.y};
+      const length=(p:XY)=>Math.abs(root.x-p.x)+Math.abs(root.y-p.y)+Math.abs(offset)+Math.abs(side);
       const stackZ=system==='Waste'?Math.min(...rows.map(r=>r.from-length(r.path[0]!)*grade)):baseZ;
-      const elevation=(p:XY)=>stackZ+grade*(same(p,end)?0:length(p));
+      const elevation=(p:XY)=>stackZ+grade*(same(p,end)?0:same(p,elbow)?distance(elbow,end):length(p));
       const edges=new Map<string,Section>();
       const taps=rows.map(r=>horizontal?{x:r.path[0]!.x,y:root.y}:{x:root.x,y:r.path[0]!.y});
       const local:Run[]=rows.map((r,i)=>{
         const start=r.path[0]!,tap=taps[i]!;
         const shared=taps.filter(p=>distance(tap,p)+distance(p,root)<=distance(tap,root)+1e-7)
           .sort((a,b)=>distance(tap,a)-distance(tap,b));
-        const path=[start,tap,...shared,root,end].filter((p,i,a)=>!i||!same(p,a[i-1]!));
+        const path=[start,tap,...shared,root,elbow,end].filter((p,i,a)=>!i||!same(p,a[i-1]!));
         for(let j=1;j<path.length;j++){
           const a=path[j-1]!,b=path[j]!,key=JSON.stringify([a,b]);
           const edge=edges.get(key)??{a,b,za:elevation(a),zb:elevation(b),ids:[] as string[],group,system,level};
@@ -190,13 +201,17 @@ export function sharedNetwork(routes:Route[]){
       const parts=[...edges.values()],hits:{a:Section;b:Section}[]=[];
       for(let i=0;i<parts.length;i++){
         const a=parts[i]!;
+        for(const b of shafts.values()){
+          if(b.group===first.stack+'/'+system&&same(a.b,end))continue;
+          if(near(a,b))hits.push({a,b});
+        }
         for(const b of sections)if(near(a,b))hits.push({a,b});
         for(let j=0;j<i;j++)if(near(a,parts[j]!))hits.push({a,b:parts[j]!});
       }
       const short=parts.filter(e=>distance(e.a,e.b)<100);
       const score=hits.length*10000000+short.length*100000+parts.reduce((n,e)=>n+distance(e.a,e.b),0);
       return {parts,hits,local,score,short};
-    }));
+    })));
     const chosen=candidates.sort((a,b)=>a.score-b.score)[0]!;
     sections.push(...chosen.parts);runs.push(...chosen.local);conflicts.push(...chosen.hits);
     for(const r of chosen.local){
@@ -207,3 +222,4 @@ export function sharedNetwork(routes:Route[]){
     for(const r of runs)if(r.system===u.system&&u.ids.includes(r.id))r.issues.push(v.ids.join(', ')+' '+v.system);
   return {runs,sections,conflicts};
 }
+

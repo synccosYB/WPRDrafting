@@ -76,7 +76,15 @@ export type FixtureReview = {
   questions: { index: number; resolution: string }[];
   note: string;
 };
+export type FixtureReviewDraft = {
+  version: number;
+  choices: Record<number,string>;
+  resolutions: Record<number,string>;
+  note: string;
+};
+
 export type AiJobView = {
+  reviewDraft?: FixtureReviewDraft | null;
   registration?: Registration;
   id: string;
   prompt: string;

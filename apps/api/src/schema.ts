@@ -5,7 +5,7 @@ import type { GridEvidence } from '../../../src/domain/grid-alignment.ts';
 import type { CadSheet } from './plan-dwg.ts';
 import type { DrawingPackage } from '../../../src/domain/drawing.ts';
 import type { AcceptanceCheck } from '../../../src/domain/plan-acceptance.ts';
-import type { Detection, DraftingPin, FixtureReview } from '../../../src/domain/ai-drafting.ts';
+import type { Detection, DraftingPin, FixtureReview, FixtureReviewDraft } from '../../../src/domain/ai-drafting.ts';
 import type { Calibration } from "../../../src/domain/calibration.ts";
 import type { CalibrationCheck, FloorCalibrationInput, FloorDecisions, FloorSuggestions } from "../../../src/domain/floor-setup.ts";
 import { sql } from 'drizzle-orm';
@@ -323,6 +323,7 @@ export const aiJobs = pgTable('ai_jobs', {
   leaseUntil: timestamp('lease_until', { withTimezone: true }),
   fencingToken: uuid('fencing_token'),
   result: jsonb().$type<Detection>(),
+  reviewDraft: jsonb('review_draft').$type<FixtureReviewDraft>(),
   batches: jsonb().$type<AiBatch[]>().notNull().default([]),
   error: text(),
   chargeNanoUsd: bigint('charge_nano_usd', { mode: 'number' }),

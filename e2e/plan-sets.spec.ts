@@ -318,6 +318,14 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByLabel('Fixture 1 decision').selectOption({ label: 'Change to Floor drain' });
   await page.getByLabel('Review note').fill('Drafter checked the original plan.');
   await expect(apply).toBeDisabled();
+  await page.getByRole('button', { name: 'Save review draft' }).click();
+  await expect(page.getByText(/Review draft saved/)).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'AI drafting', exact: true }).click();
+  await expect(page.getByLabel('Fixture 1 decision')).toHaveValue('Floor drain');
+  await expect(page.getByLabel('Review note')).toHaveValue('Drafter checked the original plan.');
+  await expect(apply).toBeDisabled();
+  expect((await page.request.get(revisionUrl + '4')).status()).toBe(404);
   await page.getByLabel('Resolve question 1').fill('Room confirmed as Bath.');
   await page.getByLabel('Resolve question 2').fill('Plan tag confirms drain.');
   await apply.click();

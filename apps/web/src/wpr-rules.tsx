@@ -123,6 +123,7 @@ export function WprRules(props:Props) {
             </button>
           })}
           </div>
+          {rows.length===1&&rows[0]&&<RuleSummary rule={rows[0]} inspect={id=>show('detail',id)}/>}
         </div>
         <div id="pager"><small aria-live="polite">{rows.length?start+1:0}–{Math.min(rows.length,start+20)} of {rows.length} rules</small>
           <div className="row"><button aria-label="Previous page" disabled={!index} onClick={()=>turn(index-1)}>‹</button><b>{index+1} / {pages}</b><button aria-label="Next page" disabled={index+1>=pages} onClick={()=>turn(index+1)}>›</button></div>
@@ -173,8 +174,7 @@ export function WprRules(props:Props) {
           <label>Version<select aria-label="Version" value={version.id} onChange={e=>chooseVersion(e.target.value)}>
             {rule.versions.map(v=><option key={v.id} value={v.id}>v{v.version} · {status(v)} · {dateFormat.format(new Date(v.createdAt))}</option>)}
           </select></label>
-          <p style={{whiteSpace:'pre-wrap'}}>{version.instruction}</p>
-          <a href={'/projects/'+version.source.projectId+'/plans?set='+version.source.planSetId+'&page='+version.source.page} target="_blank" rel="noreferrer">Teaching sheet · {version.source.label} ↗</a>
+          <Instruction version={version}/>
           <div className="rule-summary"><b>Independent checks</b><Progress discipline={rule.discipline} version={version}/></div>
           <p className="rule-note">{active?'Version '+active.version+' is active.':'No version is active.'} Drafts require at least {minimumValidationCases} independent passing checks before activation. Any drawing check over 2 mm blocks sign-off.</p>
           <div className="actions"><button onClick={()=>setMode('cases')}>Validation cases</button><button className="primary" onClick={()=>{form.clearError();setNotice('');setSheet('');setMode('teach')}}>New version</button></div>
@@ -198,4 +198,26 @@ function Progress({discipline,version}:{discipline:string;version:Version}){
   return <span className="check-progress" title={run?.status??'No validation yet'}>
     <span className="track" aria-hidden="true">{Array.from({length:minimumValidationCases},(_,i)=><i key={i} className={i<n?'pass':''}/>)}</span>{n} / {total}
   </span>
+}
+
+function Instruction({version}:{version:NonNullable<Version>}){
+  return <>
+          <p style={{whiteSpace:'pre-wrap'}}>{version.instruction}</p>
+          <a href={'/projects/'+version.source.projectId+'/plans?set='+version.source.planSetId+'&page='+version.source.page} target="_blank" rel="noreferrer">Teaching sheet · {version.source.label} ↗</a>
+  </>
+}
+function RuleSummary({rule,inspect}:{rule:WprRuleView;inspect:(id:string)=>void}){
+  const latest=rule.versions[0];
+  if(!latest)return null;
+  const active=rule.versions.find(v=>v.active);
+  const run=latest.validation;
+  return <section className="single-rule" aria-label="Latest rule details">
+    <div><h2>Drafting instruction</h2><Instruction version={latest}/></div>
+    <div><h2>Validation</h2>
+      <p>{rule.discipline!=='Plumbing'?'Automated validation is available for plumbing only.':run?'Latest validation '+run.status+'.':'No validation recorded for this version.'} {active?'Version '+active.version+' is active.':'No version is active.'}</p>
+      <small>Any drawing check over 2 mm blocks sign-off.</small>
+    </div>
+    <div className="rule-history"><b>{rule.versions.length} {rule.versions.length===1?'version':'versions'} · {dateFormat.format(new Date(latest.createdAt))}</b>
+      <button onClick={()=>inspect(rule.id)}>View history <Icon k="arrow"/></button></div>
+  </section>
 }

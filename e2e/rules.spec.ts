@@ -30,7 +30,7 @@ test('browse, filter and inspect versioned WPR rules',async({page})=>{
     versions:[2,1].map(v=>({id:i+'-'+v,version:v,active:v===1,instruction:'Check fixture '+i+' revision '+v,createdAt:new Date().toISOString(),source:{label:'Source '+i,projectId:'p',planSetId:'s',page:i+1}}))}));
   await page.route('**/api/rules',route=>route.fulfill({json:{rules,available:false}}));
   await page.reload();
-  const rows=page.locator('#records button');
+  const rows=page.locator('#records button.rule-row');
   await expect(rows).toHaveCount(20);
   await page.getByLabel('Next page').click();
   await expect(rows).toHaveCount(3);
@@ -39,6 +39,7 @@ test('browse, filter and inspect versioned WPR rules',async({page})=>{
   await expect(rows).toHaveCount(12);
   await page.getByRole('searchbox').fill('fixture 20');
   await expect(rows).toHaveCount(1);
+  await expect(page.getByRole('region',{name:'Latest rule details'})).toContainText('Check fixture 20 revision 2');
   await rows.first().click();
   const dialog=page.getByRole('dialog');
   await expect(dialog).toContainText('2 mm');

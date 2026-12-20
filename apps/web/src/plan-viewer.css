@@ -108,3 +108,32 @@
     .plot{width:calc(100cqw - 14px);height:calc(100cqh - 14px)}
   }
 }
+.project-dashboard.project-detail.plans .ps {
+  .rail h2{margin:0}
+  .rail .row{align-items:center}
+  .rail .plain{min-height:26px;height:26px}
+  .rail .sheet>div{min-width:0}
+  .rail .sheet small{font-size:12px}
+  .rail .sheet{align-items:center}
+  .rail .bottom h2{font-size:14px}
+  .rail .bottom button{min-height:32px}
+  .viewer-toolbar button{min-height:32px}
+  .viewer-toolbar select{min-height:32px}
+  .viewer-toolbar .row{flex-shrink:0}
+  .viewer-toolbar .row:first-child{flex:1}
+  .viewer-toolbar select{width:128px;max-width:calc(100% - 43px)}
+  @media(max-width:940px){.vfoot .hint{display:none}.rail.opened>div{flex:1 0 auto}}
+  @media(min-width:941px) and (max-height:800px){
+    .rail>div{padding-block:5px}
+    .rail .views{gap:4px}
+    .rail .sheet{padding-block:5px}
+    .rail .sheet img{height:40px}
+    .rail .choices span{height:32px}
+    .rail .choices button{padding:4px}
+  }
+  @media(min-width:941px) and (max-width:1100px){
+    .rail dd{max-width:56%;font-size:12px}
+    .rail .bottom .row{gap:3px}
+    .rail .bottom .chip{padding:3px 5px}
+  }
+}

@@ -664,7 +664,10 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   expect(refCalibration.status()).toBe(200);
   await page.goto(`/projects/${id}?tab=plans`);
   await page.getByRole('combobox',{name:'Plan view'}).selectOption({label:'QA typical third floor'});
-  await expect(page.getByRole('img',{name:'QA typical third floor source preview'})).toBeVisible();
+  const focusedPlan=page.getByRole('img',{name:'QA typical third floor source preview'});
+  await expect(focusedPlan).toBeVisible();
+  const viewBox=await focusedPlan.getAttribute('viewBox');
+  expect(viewBox?.split(' ')[2]).toBe(await focusedPlan.locator('image').getAttribute('width'));
   await page.getByRole('combobox',{name:'Plan view'}).selectOption({label:'Full sheet'});
   await expect(page.getByRole('img',{name:/Source plan page/})).toBeVisible();
   await page.getByRole('button',{name:'Zoom in'}).click();

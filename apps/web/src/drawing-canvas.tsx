@@ -1,3 +1,4 @@
+import {createPortal} from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import { sheetToWorldRaw, worldToSheet } from '../../../src/domain/calibration.ts';
@@ -14,6 +15,8 @@ import type { Mark, Size, Tool, View } from './drawing-geometry.ts';
 
 type ShapeMark = { object: DrawingObject; kind: Mark };
 type CanvasProps = {
+  picked?:string;inspectFixture?:(id:string)=>void;
+  dock?:HTMLDivElement|null; target?:Point|null;
   proposals?: readonly DrawingObject[];
   floorLocked?:boolean;fitRequest?:number;riserOverlay?:Layout;riserDraft?:RiserDraft;inheritedRisers?:boolean;inheritedRiserIds?:readonly string[];
   sanitaryPreview?: readonly DrawingObject[]; riser?: Point | null;
@@ -154,7 +157,21 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
   if (props.sanitaryPreview?.length || props.riser) {
     ctx.save();
     ctx.setLineDash([6, 4]);
-    for (const object of props.sanitaryPreview ?? []) shape(ctx, object, view, { color: '#6b4f2a', width: 2 });
+    const preview=props.sanitaryPreview??[];
+    for(const item of preview){
+      if(item.id.startsWith('fixture-'))continue;
+      ctx.setLineDash(item.id.startsWith('shared-')?[]:[6,4]);
+      shape(ctx,item,view,{color:item.id.startsWith('appliance-')?markColor.changed:ink.Plumbing,width:2});
+    }
+    ctx.setLineDash([]);
+    for(const item of preview){
+      if(!item.id.startsWith('fixture-'))continue;
+      const id=item.id.slice(8),p=toScreen(item.points[0]!,view);
+      ctx.beginPath();ctx.arc(p.x,p.y,props.picked===id?12:8,0,Math.PI*2);
+      ctx.fillStyle=item.label==='DW'?markColor.changed:ink.Plumbing;ctx.fill();
+      ctx.strokeStyle=props.picked===id?'#16263a':'white';ctx.lineWidth=2;ctx.stroke();
+      ctx.font='bold 10px system-ui';ctx.textAlign='center';ctx.fillStyle='white';ctx.fillText(id.slice(-2),p.x,p.y+3);
+    }
     ctx.setLineDash([]);
     if (props.riser) {
       const point = toScreen(props.riser, view);
@@ -204,6 +221,12 @@ export function DrawingCanvas(props: CanvasProps) {
   [props.fitMarks, props.objects, props.marks]);
   const view = useMemo(() => camera ?? fitView(size, fitObjects, props.session.source, props.session.calibration),
     [camera, size, fitObjects, props.session.source, props.session.calibration]);
+  useEffect(()=>{
+    if(!props.target||props.floorLocked)return;
+    const {x,y}=props.target;
+    const scale=Math.min(size.width/3200,size.height/2200);
+    if(scale>0)setCamera({scale,x:size.width/2-x*scale,y:size.height/2+y*scale});
+  },[props.target]);
   const wheelView = useRef(view);
   const lockRef=useRef(props.floorLocked);lockRef.current=props.floorLocked;
   const fitRef=useRef(props.fitRequest);
@@ -355,6 +378,11 @@ export function DrawingCanvas(props: CanvasProps) {
       if (moved) props.move(moved);
     } else if (props.tool === 'select' && !drag.object) {
       props.select('');
+      const fixture=props.sanitaryPreview?.filter(o=>o.id.startsWith('fixture-')).map(o=>{
+        const p=toScreen(o.points[0]!,drag.camera);
+        return {id:o.id.slice(8),d:Math.hypot(p.x-point.x,p.y-point.y)};
+      }).sort((a,b)=>a.d-b.d)[0];
+      if(fixture&&fixture.d<=12)props.inspectFixture?.(fixture.id);
     } else if (event.button === 0 && props.tool !== 'pan' && props.tool !== 'select') {
       props.place(pick(point, drag.camera));
     }
@@ -366,7 +394,28 @@ export function DrawingCanvas(props: CanvasProps) {
       data-tool={props.tool} onPointerDown={start} onPointerMove={move} onPointerUp={(event) => finish(event)}
       onPointerCancel={(event) => finish(event, true)} onLostPointerCapture={(event) => finish(event, true)}
       onPointerLeave={() => props.setCursor(null)} />
+    {props.dock?createPortal(<>
+      {canCompare&&<div className="compare-tools">
+      {split !== null && <>
+        <span>Plan</span>
+        <input type="range" aria-label="Compare plan and drawing" aria-valuetext={`${split}% plan only, ${100-split}% with drawing`}
+          min={0} max={100} value={split} style={{width:'min(18vw,150px)',minWidth:36}}
+          onChange={event=>setComparison(Number(event.currentTarget.value))} />
+        <span>Drawing</span>
+      </>}
+      <button type="button" className="secondary" aria-pressed={split !== null}
+        onClick={()=>{ if (!activeDrag.current) setComparison(split === null ? 50 : null); }}>
+        {split === null ? 'Compare' : 'Done'}
+      </button>
+    </div>}
     <div className="drawing-zoom" role="group" aria-label="Canvas zoom">
+      <button className="secondary" type="button" aria-label="Zoom out" disabled={props.floorLocked}
+        onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 0.8))}>−</button>
+      <button className="secondary" type="button" aria-label="Fit drawing" disabled={props.floorLocked} onClick={() => setCamera(fitView(size, fitObjects, props.session.source, props.session.calibration))}>Fit</button>
+      <button className="secondary" type="button" aria-label="Zoom in" disabled={props.floorLocked}
+        onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 1.25))}>+</button>
+    </div>
+    </>,props.dock):<>    <div className="drawing-zoom" role="group" aria-label="Canvas zoom">
       <button className="secondary" type="button" aria-label="Zoom out" disabled={props.floorLocked}
         onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 0.8))}>−</button>
       <button className="secondary" type="button" aria-label="Zoom in" disabled={props.floorLocked}
@@ -387,6 +436,8 @@ export function DrawingCanvas(props: CanvasProps) {
         {split === null ? 'Compare' : 'Done'}
       </button>
     </div>}
+</>}
     {imageError && props.underlay.visible && <p className="drawing-underlay-error" role="status">The plan preview could not load. Drawing geometry is still available.</p>}
   </div>;
 }
+

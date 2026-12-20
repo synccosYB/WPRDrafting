@@ -37,9 +37,11 @@ function sameObject(a: DrawingObject, b: DrawingObject) {
     a.points.every((point, index) => point.x === b.points[index]?.x && point.y === b.points[index]?.y);
 }
 
-export function DrawingEditor({ projectId, floorId }: { projectId: string; floorId: string }) {
+export function DrawingEditor({ projectId, floorId, onFloorName }: { onFloorName:(name:string)=>void; projectId: string; floorId: string }) {
   const path = `/projects/${projectId}/floors/${floorId}`;
   const load = useLoad<DraftSession>(path + '/drawing');
+  const name=load.data?.floorName;
+  useEffect(()=>{if(name)onFloorName(name)},[name,onFloorName]);
   if (!load.data) return <LoadState {...load} />;
   return <Editor key={floorId} path={path} projectId={projectId} floorId={floorId} initial={load.data} reload={load.reload} />;
 }
@@ -59,8 +61,8 @@ function Editor({ path, projectId, floorId, initial, reload }: {
   const riserState=riserWorkspace.state;
   const gridFloor=riserState?.floors.find(f=>f.id===floorId);
   const riserLayout=gridFloor?.aligned && riserState?effectiveLayout(riserState.draft,floorId):undefined;
-  const floorList=riserState?.floors.filter(f=>f.aligned)??[];
-  const floorIndex=floorList.findIndex(f=>f.id===floorId);
+  const [dock,setDock]=useState<HTMLDivElement|null>(null);
+  const side=useRef<HTMLDivElement>(null);
   const [fitRequest,setFitRequest]=useState(0);
   const write = useWrite();
   const autosave = useWrite();
@@ -87,7 +89,16 @@ function Editor({ path, projectId, floorId, initial, reload }: {
   const [routingOpen, setRoutingOpen] = useState(false);
   const [pickingRiser, setPickingRiser] = useState(false);
   const [riser, setRiser] = useState<Point | null>(null);
-  const [studyOpen,setStudyOpen]=useState(false);
+  const [studyOpen,setStudyOpen]=useState(true);
+  const [measuring,measure]=useState(false);
+  const [first,startMeasure]=useState<Point|null>(null);
+  const [distance,readDistance]=useState<number|null>(null);
+  const [picked,setPicked]=useState('');
+  function inspectFixture(id:string){
+    setPicked(id);
+    requestAnimationFrame(()=>side.current?.querySelector('.fixture-data')?.scrollIntoView({block:'nearest'}));
+  }
+  const [target,locate]=useState<Point|null>(null);
   const [studyPreview,setStudyPreview]=useState<DrawingObject[]>([]);
   const [sanitaryPreview, setSanitaryPreview] = useState<DrawingObject[]>([]);
   const [aiPreview, setAiPreview] = useState<DrawingObject[]>([]);
@@ -193,7 +204,8 @@ function Editor({ path, projectId, floorId, initial, reload }: {
 
   function chooseTool(next: Tool) {
     setRiserOpen(false);
-    setTool(next);
+    setTool(next);measure(false);startMeasure(null);readDistance(null);
+    side.current?.scrollTo(0,0);
     setRiserPick(undefined);
     setPickingRiser(false);
     setAnchor(null);
@@ -345,45 +357,20 @@ function Editor({ path, projectId, floorId, initial, reload }: {
   }
 
   const canvasProps = {
-    session, objects: visible, marks, underlay, proposals: aiOpen ? aiPreview : undefined, lines: [], snap: layers.snap,
+    dock,target,picked,inspectFixture,session, objects: visible, marks, underlay, proposals: aiOpen ? aiPreview : undefined, lines: [], snap: layers.snap,
     sanitaryPreview: studyOpen&&!layers.hidden.has('Plumbing') ? studyPreview : routingOpen ? sanitaryPreview : undefined, riser: routingOpen ? riser : undefined,
-    tool: pickingRiser || riserPick ? 'fixture' as const : tool, frozen: write.busy || riserWorkspace.busy,
+    tool: measuring || pickingRiser || riserPick ? 'fixture' as const : tool, frozen: write.busy || riserWorkspace.busy,
     floorLocked:floorLocked||Boolean(riserPick),fitRequest,riserOverlay: layers.hidden.has('Plumbing')?undefined:riserLayout,
     riserDraft:riserState?.draft, inheritedRiserIds:riserState?.draft.rangeLinks.filter(link=>link.targetFloorId===floorId).map(link=>link.riserId), inheritedRisers: Boolean(riserLayout&&riserLayout.floorId!==floorId),
-    selected, anchor, cursor, setCursor, select: setSelected, place: riserPick ? (point:Point)=>{setRiserPick(undefined);riserPick.apply(point);} : pickingRiser ? markRiser : place, move: replace,
+    selected, anchor:measuring?first:anchor, cursor, setCursor, select: setSelected, place: measuring&&!riserPick&&!pickingRiser?(p:Point)=>{
+      if(first){readDistance(Math.hypot(p.x-first.x,p.y-first.y));startMeasure(null);}
+      else{startMeasure(p);readDistance(null);}
+    }:riserPick ? (point:Point)=>{setRiserPick(undefined);riserPick.apply(point);} : pickingRiser ? markRiser : place, move: replace,
   };
   const scaleReady = session.calibration?.status === 'confirmed' && session.source;
   return <section className="drawing-page" onKeyDown={key} aria-label="Drafting workspace">
-    <header className="page-title drawing-heading">
-      <div><h1>{session.floorName}</h1><p className="page-subtitle">{session.projectName} · {base ? `Revision ${base.number}` : 'New drawing'}</p></div>
-      <nav className="actions" aria-label="Drawing navigation">
-        <a href={`/projects/${projectId}`} aria-label="Project overview">Project</a>
-        <a href={path + '/setup'}>Floor setup</a>
-        <a href={path + '/revisions'}>Revisions</a>
-        <a href={path + '/draft'} target="_blank" rel="noreferrer" aria-label="Open in new window">New window</a>
-      </nav>
-      {discipline === 'Plumbing' && <HeatingSystemControl projectId={projectId} compact />}
-    </header>
     {riserPick && <div className="drawing-feedback actions riser-point-picking" role="status"><span>{riserPick.message}</span><button className="secondary" onClick={()=>setRiserPick(undefined)}>Cancel placement</button></div>}
-    <div className="drawing-toolbar">
-      <div className="drawing-tools" role="group" aria-label="Drawing tools">
-        <div className="drawing-tool-buttons">
-          {tools.map(([value, title]) => <button type="button" key={value} className="secondary"
-            aria-pressed={tool === value} disabled={write.busy} onClick={() => chooseTool(value)}>{title}</button>)}
-        </div>
-        <select className="drawing-tool-picker" aria-label="Drawing tool" value={tool} disabled={write.busy}
-          onChange={(event) => {
-            const choice = tools.find(([value]) => value === event.target.value);
-            if (choice) chooseTool(choice[0]);
-          }}>
-          {tools.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
-        </select>
-        <button type="button" className="secondary" disabled={write.busy || (riserOpen?Boolean(riserPick)||riserWorkspace.busy||!riserState?.canUndo:!history.edits.length)} title={riserOpen?'Undo project riser edit':'Undo drawing edit'} onClick={undo}>Undo</button>
-        <button type="button" className="secondary" disabled={write.busy || (riserOpen?Boolean(riserPick)||riserWorkspace.busy||!riserState?.canRedo:!history.redo.length)} title={riserOpen?'Redo project riser edit':'Redo drawing edit'} onClick={redo}>Redo</button>
-      </div>
-      <button type="button" className="drawing-save" disabled={!count || write.busy || autosave.busy || riserWorkspace.busy || stale || Boolean(anchor) || Boolean(riserPick)}
-        onClick={save}>{write.busy ? 'Saving…' : `Save revision${count ? ` (${count})` : ''}`}</button>
-    </div>
+
     {stale && <div className="error drawing-feedback" role="alert">
       This autosaved package uses an older revision or floor setup. Discard it to work on the current drawing.{' '}
       <button className="secondary" type="button" disabled={autosave.busy} onClick={() => {
@@ -401,10 +388,31 @@ function Editor({ path, projectId, floorId, initial, reload }: {
     {feedback && <p className="error drawing-feedback" role="alert">{feedback}</p>}
     {savedMessage && <p className="sr-only" role="status">{savedMessage}</p>}
     <div className="drawing-layout" style={{ '--drawing-inspector-width': `${inspectorWidth}px` } as CSSProperties}>
-      <div className="drawing-workarea">
+      <div className="drawing-workarea">    <div className="viewer-toolbar drawing-toolbar">
+      <div className="drawing-tools" role="group" aria-label="Drawing tools">
+        <select className="drawing-tool-picker" aria-label="Drawing tool" value={measuring?"measure":tool} disabled={write.busy}
+          onChange={(event) => {
+            if(event.target.value==='measure'){chooseTool('select');measure(true);return;}
+            const choice = tools.find(([value]) => value === event.target.value);
+            if (choice) chooseTool(choice[0]);
+          }}>
+          {tools.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
+          <option value="measure" disabled={!scaleReady}>Measure</option>
+        </select>
+        <button type="button" className="secondary" disabled={write.busy || (riserOpen?Boolean(riserPick)||riserWorkspace.busy||!riserState?.canUndo:!history.edits.length)} title={riserOpen?'Undo project riser edit':'Undo drawing edit'} onClick={undo} aria-label="Undo">↶</button>
+        <button type="button" className="secondary" disabled={write.busy || (riserOpen?Boolean(riserPick)||riserWorkspace.busy||!riserState?.canRedo:!history.redo.length)} title={riserOpen?'Redo project riser edit':'Redo drawing edit'} onClick={redo} aria-label="Redo">↷</button>
+      </div>
+      <div ref={setDock} className="editor-dock">
+        <button type="button" onClick={()=>{
+          const btn=side.current?.querySelector<HTMLButtonElement>('.layer-switch');
+          btn?.click();btn?.closest('.drawing-inspector')?.scrollIntoView({block:'start'});
+        }}>Layers</button>
+      </div>
+    </div>
         {scaleReady ? <PlanLineCanvas {...canvasProps} path={`${path}/calibration-lines?mappingVersion=${session.mapping.version}`} /> : <DrawingCanvas {...canvasProps} />}
         <div className="drawing-status">
           <span>{cursor ? `X ${cursor.x.toFixed(2)} · Y ${cursor.y.toFixed(2)} mm` : 'World coordinates in mm'}</span>
+          {measuring&&<b>{distance!==null?'Measured '+distance.toFixed(2)+' mm · reference only':first?'Pick end point':'Pick start point'}</b>}
           <span>{session.pendingCalibration ? 'Calibration pending save' : scaleReady ? 'Calibrated' : <a href={path + '/setup'}>Unconfirmed calibration</a>}</span>
           {Boolean(fingerprint) && <span role="status">{autosave.busy ? 'Autosaving drawing…' :
             !unsynced ? persisted === reopenedFingerprint ? 'Autosaved drawing reopened' : 'Draft autosaved' : 'Draft edits pending autosave'}</span>}
@@ -412,6 +420,9 @@ function Editor({ path, projectId, floorId, initial, reload }: {
           {riserPending&&<span>Riser draft pending revision</span>}
           <span>{count} pending {count === 1 ? 'change' : 'changes'}</span>
         </div>
+      </div>
+      <div className="drawing-side" ref={side}>
+        <div className="inspect-title"><h2>Inspector</h2><span className="chip warning">{base?'R'+base.number+' · ':''}Draft</span></div>
         {!pickingRiser && tool !== 'select' && tool !== 'pan' && <div className="drawing-placement">
           <label>Drawing discipline<select value={discipline}
             onChange={(event) => setDiscipline(disciplines.find((item) => item === event.target.value) ?? 'Plumbing')}>
@@ -431,25 +442,32 @@ function Editor({ path, projectId, floorId, initial, reload }: {
             </form>
           </details>
         </div>}
-      </div>
-      <div className="drawing-side">
-        <button type="button" className="secondary drawing-ai-toggle" aria-expanded={riserOpen} onClick={()=>{setRiserOpen(!riserOpen);setRiserPick(undefined);if(!riserOpen)riserWorkspace.reload();}}>Risers &amp; fixtures</button>
+        {scaleReady && base?.transform?.status === 'confirmed' && base.mappingVersion === session.mapping.version &&
+          !session.pendingCalibration && <>
+          <button type="button" className="secondary drawing-ai-toggle" aria-expanded={routingOpen}
+            onClick={() => {
+              setRiserPick(undefined);
+              measure(false);setStudyOpen(false);setRoutingOpen(!routingOpen);
+              setPickingRiser(false);
+              if (routingOpen) setRiser(null);
+            }}>Sanitary routing</button>
+          <button type="button" className="secondary drawing-ai-toggle" aria-expanded={studyOpen}
+            onClick={()=>{setStudyOpen(!studyOpen);setRoutingOpen(false);setPickingRiser(false);}}>Proposed plumbing</button>
+          {studyOpen&&<PlumbingProposal picked={picked} setPicked={inspectFixture} locate={locate} projectId={projectId} floor={session.floorName} preview={setStudyPreview}/>}
+        </>}
+      <button type="button" className="drawing-save" disabled={!count || write.busy || autosave.busy || riserWorkspace.busy || stale || Boolean(anchor) || Boolean(riserPick)}
+        onClick={save}>{write.busy ? 'Saving…' : `Save revision${count ? ` (${count})` : ''}`}</button>
+        <small>{session.projectName} · {base ? "Revision "+base.number : "New drawing"}</small>
+        <div className="editor-links"><a href={path+'/revisions'}>Revisions</a><a href={path+'/draft'} target="_blank" rel="noreferrer">New window</a></div>
+        <HeatingSystemControl projectId={projectId} readOnly/>
+
+        <button type="button" className="secondary drawing-ai-toggle" aria-expanded={riserOpen} onClick={()=>{measure(false);setRiserOpen(!riserOpen);setRiserPick(undefined);if(!riserOpen)riserWorkspace.reload();}}>Risers &amp; fixtures</button>
         {riserOpen && (riserState ? <RiserWorkspace key={riserWorkspace.historyEpoch} state={riserState} floorId={floorId} objects={base?.objects??emptyObjects} apply={riserWorkspace.apply} busy={riserWorkspace.busy} error={riserWorkspace.error} reload={riserWorkspace.reload} locked={floorLocked} setLocked={setFloorLocked} close={()=>{setRiserOpen(false);setRiserPick(undefined);}} pick={(message,apply)=>{setTool('select');setAnchor(null);setPickingRiser(false);setRiserPick({message,apply});}} /> : <p>{riserWorkspace.error||'Loading risers…'}</p>)}
         <button type="button" className="secondary drawing-ai-toggle" aria-expanded={aiOpen} onClick={() => setAiOpen(!aiOpen)}>AI drafting</button>
         {aiOpen && <AiDrafting path={path} session={session} busy={write.busy} staged={aiActive ? aiStage?.jobId ?? null : null}
           onStage={stageFixtures} setPreview={setAiPreview} />}
         {scaleReady && base?.transform?.status === 'confirmed' && base.mappingVersion === session.mapping.version &&
           !session.pendingCalibration && <>
-          <button type="button" className="secondary drawing-ai-toggle" aria-expanded={routingOpen}
-            onClick={() => {
-              setRiserPick(undefined);
-              setStudyOpen(false);setRoutingOpen(!routingOpen);
-              setPickingRiser(false);
-              if (routingOpen) setRiser(null);
-            }}>Sanitary routing</button>
-          <button type="button" className="secondary drawing-ai-toggle" aria-expanded={studyOpen}
-            onClick={()=>{setStudyOpen(!studyOpen);setRoutingOpen(false);setPickingRiser(false);}}>Proposed plumbing</button>
-          {studyOpen&&<PlumbingProposal projectId={projectId} floor={session.floorName} preview={setStudyPreview}/>}
           {routingOpen && <SanitaryRouting key={base.number} current={objects} saved={base.objects} source={scaleReady}
             calibration={base.transform} riser={riser} picking={pickingRiser} disabled={write.busy}
             onPick={() => { setAnchor(null); setTool('select'); setPickingRiser(!pickingRiser); }}
@@ -457,14 +475,11 @@ function Editor({ path, projectId, floorId, initial, reload }: {
         </>}
         <DrawingInspector calibration={session.calibration} objects={objects} selected={active} choose={setSelected} replace={replace} remove={remove}
           layers={layers} setLayers={setLayers} underlay={underlay} setUnderlay={setUnderlay} disabled={write.busy} />
+        {gridFloor?.aligned&&<details><summary>Floor actions</summary><button disabled={floorLocked} onClick={()=>setFitRequest(n=>n+1)}>Fit plan to screen</button>
+        <button disabled={riserWorkspace.busy} onClick={()=>{if(window.confirm('Clear this floor’s riser working draft only? Saved drawing revisions remain unchanged.'))riserWorkspace.apply({type:'reset',floorId});}}>Start over</button></details>}
         <label className="drawing-inspector-width inline">Panel width<input type="range" min="320" max="600" step="20"
           value={inspectorWidth} onChange={(event) => setInspectorWidth(event.target.valueAsNumber)} /></label>
       </div>
     </div>
-    {floorIndex>=0&&<nav className="mobile-riser-nav" aria-label="Mobile floor and drafting controls">
-      <div className="actions">{floorIndex>0?<a aria-label="Previous floor" href={'/projects/'+projectId+'/floors/'+floorList[floorIndex-1]!.id+'/draft'}>←</a>:<span>←</span>}<strong>{gridFloor?.name} · {floorIndex+1} of {floorList.length}</strong>{floorIndex<floorList.length-1?<a aria-label="Next floor" href={'/projects/'+projectId+'/floors/'+floorList[floorIndex+1]!.id+'/draft'}>→</a>:<span>→</span>}</div>
-      <div className="actions"><button className="secondary" onClick={()=>{setRiserOpen(true);riserWorkspace.reload();}}>Riser</button><button className="secondary" onClick={()=>{setRiserOpen(true);riserWorkspace.reload();}}>Fixtures</button><button className="secondary" onClick={()=>chooseTool('pipe')}>Line</button><button aria-label="Mobile undo" className="secondary" disabled={write.busy||(riserOpen?Boolean(riserPick)||riserWorkspace.busy||!riserState?.canUndo:!history.edits.length)} onClick={undo}>Undo</button><button aria-label="Mobile redo" className="secondary" disabled={write.busy||(riserOpen?Boolean(riserPick)||riserWorkspace.busy||!riserState?.canRedo:!history.redo.length)} onClick={redo}>Redo</button>
-      <details><summary>More</summary><div className="mobile-more"><a href={'/projects/'+projectId+'/plans'}>Add PDF / plan</a><button className="secondary" disabled={floorLocked} onClick={()=>setFitRequest(n=>n+1)}>Fit plan to screen</button><button className="secondary" onClick={()=>{if(window.confirm('Clear this floor’s riser working draft only? Saved drawing revisions remain unchanged.'))riserWorkspace.apply({type:'reset',floorId});}}>Start over</button></div></details></div>
-    </nav>}
   </section>;
 }

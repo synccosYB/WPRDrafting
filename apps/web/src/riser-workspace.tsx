@@ -24,10 +24,10 @@ export function useRiserWorkspace(projectId:string) {
 function unitEditorRows(draft:RiserDraft) {
   return draft.units.map(row=>({...row}));
 }
-export function Units({draft,apply,busy}:{draft:RiserDraft;apply:(operation:RiserOperation)=>void;busy:boolean}) {
+export function Units({draft,apply,busy,embedded}:{embedded?:boolean;draft:RiserDraft;apply:(operation:RiserOperation)=>void;busy:boolean}) {
   const [rows,setRows]=useState<FixtureUnit[]>(()=>unitEditorRows(draft));
   function change(i:number,patch:Partial<FixtureUnit>){setRows(old=>old.map((row,j)=>j===i?{...row,...patch}:row));}
-  return <details><summary>Project WSFU settings</summary><p className="subtle">Enter approved cold and hot fixture-unit values. No plumbing code is assumed. HWR is not included in load totals pending confirmation.</p>
+  const editor=<><p className="subtle">Enter approved cold and hot fixture-unit values. No plumbing code is assumed. HWR is not included in load totals pending confirmation.</p>
     <form className="form-stack" onSubmit={event=>{event.preventDefault();apply({type:'units',units:rows});}}>
       {rows.map((row,i)=><div className="riser-unit-row" key={i}>
         <label>Fixture type<input required value={row.type} onChange={event=>change(i,{type:event.target.value})}/></label>
@@ -36,7 +36,8 @@ export function Units({draft,apply,busy}:{draft:RiserDraft;apply:(operation:Rise
         <button type="button" className="secondary" onClick={()=>setRows(old=>old.filter((_,j)=>i!==j))}>Remove</button>
       </div>)}
       <div className="actions"><button type="button" className="secondary" onClick={()=>setRows(old=>[...old,{type:'',cold:NaN,hot:NaN}])}>Add fixture type</button><button disabled={busy}>Save WSFU table</button></div>
-    </form></details>;
+    </form></>;
+  return embedded?editor:<details><summary>Project WSFU settings</summary>{editor}</details>;
 }
 
 export function RiserWorkspace({state,floorId,objects,apply,pick,busy,locked,setLocked,error,reload,close}:{

@@ -9,9 +9,9 @@ import './dashboard.css';
 type Floor=ProjectDetails['floors'][number]&{lastSaved:string|null};
 type Project=ProjectDetails['project']&{floors:Floor[];saved:number};
 type Row=ProjectDetails['project']&{floor:Floor|null};
-type Props={actor:Account;signOut:()=>void;signingOut:boolean;error?:string|null};
+export type Props={actor:Account;signOut:()=>void;signingOut:boolean;error?:string|null};
 const paths={grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',chart:'M4 20V10M11 20V4M18 20v-7M2 20h20',check:'M6 5H4v16h16V5h-3M8 3h8v4H8zM8 14l3 3 5-6',settings:'M3 6h5m4 0h9M3 17h10m4 0h4M8 3h4v6H8zM13 14h4v6h-4z',exit:'M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5',menu:'M3 5h18M3 12h18M3 19h18',down:'m6 9 6 6 6-6',calendar:'M3 5h18v16H3zM7 3v4m10-4v4M3 10h18',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',folder:'M2 6h8l2 2h10v12H2zM2 10h20',plus:'M12 4v16M4 12h16',x:'M5 5l14 14M19 5 5 19',layers:'m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5',building:'M4 21V3h11v18M15 9h5v12M2 21h20M8 7h3M8 11h3M8 15h3',arrow:'M5 12h14m-5-5 5 5-5 5',right:'m9 6 6 6-6 6',up:'m6 15 6-6 6 6',sort:'M8 5v14m-4-4 4 4 4-4M16 19V5m-4 4 4-4 4 4',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',alert:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v6m0 4v-.4'};
-function Icon({k}:{k:keyof typeof paths}){
+export function Icon({k}:{k:keyof typeof paths}){
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={paths[k]}/></svg>;
 }
 function group(rows:Row[]){
@@ -77,32 +77,11 @@ export function Dashboard({actor,signOut,signingOut,error}:Props){
     ['check',all.filter(f=>floorSetup(f)==='Needs review').length,'Floors to review'],
     ['alert',all.filter(f=>floorSetup(f)==='Needs calibration').length,'To calibrate']
   ] as const;
-  const side=<>
-    <a href="/projects" className="logo" aria-label="WPR Drafting Projects"><Wordmark/></a>
-    <nav aria-label="Workspace"><label>Workspace</label>
-    <a href="/projects" className="active" aria-current="page"><Icon k="grid"/>Projects</a>
-    {actor.canReviewDrawings&&<a href="/reviews"><Icon k="check"/>Reviews</a>}
-    <a href="/ai-usage"><Icon k="chart"/>AI Usage</a>
-    {actor.role==='admin'&&<a href="/settings"><Icon k="settings"/>Settings</a>}</nav>
+  return <><ProjectShell actor={actor} signOut={signOut} signingOut={signingOut} menu={menu} variant={mobile?' selectedMobile':''} crumb={p?.name.split(' ·')[0]??''} context={<>
     {!!recent.length&&<section><label>Recently saved</label>{recent.map(a=><button key={a.id} onClick={()=>{clear();order('date');direction(-1);choose(a.id)}}><Icon k="clock"/>{a.name.split(' ·')[0]?.replace(/^QA — /,'')}</button>)}</section>}
     {p&&<section><label>{p.code}</label>{shown.map(f=><a key={f.id} href={floorUrl(f)}><Icon k="layers"/>{f.name}</a>)}
     {floors.length>size&&<button onClick={()=>turn((start/size+1)%Math.ceil(floors.length/size))}>More floors <Icon k="arrow"/></button>}</section>}
-    <section className="sideFoot"><button disabled={signingOut} onClick={signOut}><Icon k="exit"/>Sign out</button></section>
-  </>;
-  return <><div className={'project-dashboard'+(mobile?' selectedMobile':'')}>
-    <a className="skip" href="#main-content">Skip to content</a>
-    <aside>{side}</aside>
-    <dialog ref={menu} aria-label="Workspace menu" className="drawer" onClick={e=>{if(e.target===e.currentTarget)menu.current?.close()}}>
-      <div className="mobile-sidebar"><button aria-label="Close menu" className="close" onClick={()=>menu.current?.close()}><Icon k="x"/></button>{side}</div>
-    </dialog>
-    <div id="shell"><header><div className="row bar">
-      <button className="mobile plain" aria-label="Open workspace menu" onClick={()=>menu.current?.showModal()}><Icon k="menu"/></button>
-      <b>Projects</b><small id="crumb">{p&&' / '+p.name.split(' ·')[0]}</small><div className="grow"/>
-      <span className="chip">{actor.isSuperAdmin?'SyncCOS Super Admin':actor.role==='admin'?'Administrator':'Drafter'}</span>
-      <button className="profile" aria-label={actor.name+' account'} onClick={()=>menu.current?.showModal()}>
-        <span className="avatar">{actor.name.split(' ').slice(0,2).map(t=>t[0]).join('').toUpperCase()}</span><span className="who">{actor.name}</span><Icon k="down"/>
-      </button>
-    </div></header>
+  </>}>
     <main ref={main} id="main-content"><div className="row spread caption"><h1>Projects</h1><small><Icon k="calendar"/>{new Date().toLocaleDateString('en-US',{dateStyle:'long'})}</small></div>
     {error&&<p role="alert">{error}</p>}
     {!request.data?<LoadState {...request}/>:<>
@@ -140,6 +119,36 @@ export function Dashboard({actor,signOut,signingOut,error}:Props){
       </tr>)}</tbody></table>:<p>No floors yet.</p>}
     </section>}
     </>}
-    </main><AppFooter/></div>
-  </div>{create&&<ProjectForm close={()=>creating(false)}/>}</>;
+    </main></ProjectShell>{create&&<ProjectForm close={()=>creating(false)}/>}</>;
+}
+
+export function ProjectShell({actor,signOut,signingOut,menu,variant,crumb,context,children}:Props & {
+  menu:React.RefObject<HTMLDialogElement|null>; variant:string; crumb:string; context:React.ReactNode; children:React.ReactNode
+}){
+  const side=<>
+    <a href="/projects" className="logo" aria-label="WPR Drafting Projects"><Wordmark/></a>
+    <nav aria-label="Workspace"><label>Workspace</label>
+    <a href="/projects" className="active" aria-current="page"><Icon k="grid"/>Projects</a>
+    {actor.canReviewDrawings&&<a href="/reviews"><Icon k="check"/>Reviews</a>}
+    <a href="/ai-usage"><Icon k="chart"/>AI Usage</a>
+    {actor.role==='admin'&&<a href="/settings"><Icon k="settings"/>Settings</a>}</nav>
+    {context}
+    <section className="sideFoot"><button disabled={signingOut} onClick={signOut}><Icon k="exit"/>Sign out</button></section>
+  </>;
+  return <div className={'project-dashboard'+variant}>
+    <a className="skip" href="#main-content">Skip to content</a>
+    <aside>{side}</aside>
+    <dialog ref={menu} aria-label="Workspace menu" className="drawer" onClick={e=>{if(e.target===e.currentTarget)menu.current?.close()}}>
+      <div className="mobile-sidebar"><button aria-label="Close menu" className="close" onClick={()=>menu.current?.close()}><Icon k="x"/></button>{side}</div>
+    </dialog>
+    <div id="shell"><header><div className="row bar">
+      <button className="mobile plain" aria-label="Open workspace menu" onClick={()=>menu.current?.showModal()}><Icon k="menu"/></button>
+      {variant.includes("project-detail")?<a href="/projects">Projects</a>:<b>Projects</b>}<small id="crumb">{crumb&&' / '+crumb}</small><div className="grow"/>
+      <span className="chip">{actor.isSuperAdmin?'SyncCOS Super Admin':actor.role==='admin'?'Administrator':'Drafter'}</span>
+      <button className="profile" aria-label={actor.name+' account'} onClick={()=>menu.current?.showModal()}>
+        <span className="avatar">{actor.name.split(' ').slice(0,2).map(t=>t[0]).join('').toUpperCase()}</span><span className="who">{actor.name}</span><Icon k="down"/>
+      </button>
+    </div></header>
+    {children}<AppFooter/></div>
+  </div>;
 }

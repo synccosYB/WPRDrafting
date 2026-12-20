@@ -1,0 +1,58 @@
+body:has(.project-dashboard.editing){overflow:hidden}
+.project-dashboard.project-detail.plans.setup.editing{
+ .drawing-page,.drawing-workarea{display:flex;flex-direction:column;min-height:0;flex:1}
+ .drawing-layout{flex:1;min-height:0;grid-template-rows:minmax(0,1fr);gap:var(--gap);margin:0;grid-template-columns:minmax(0,1fr) min(var(--drawing-inspector-width),39%)}
+ .drawing-workarea,.drawing-side{background:var(--surface);border:1px solid var(--line);border-radius:var(--panel-radius);overflow:hidden}
+ .drawing-stage{flex:1;height:auto;min-height:0;border-inline:none;border-radius:0}
+ .drawing-stage canvas{position:absolute;inset:0}
+ .drawing-status{padding:7px 10px;gap:3px 10px;margin:0;font-size:11px}
+ .drawing-toolbar,.drawing-tools,.editor-dock,.compare-tools,.drawing-zoom{display:flex;align-items:center;flex-wrap:nowrap;gap:4px;min-width:0}
+ .drawing-toolbar{padding:9px;justify-content:space-between;margin:0;border:none;position:relative;flex:none}
+ .drawing-tools{flex:none}
+ .editor-dock{display:contents}
+ .drawing-zoom{position:static;max-width:none}
+ .compare-tools{order:0;margin-left:auto}
+ .editor-dock>button{margin-right:auto}
+ .drawing-toolbar :is(select,button){padding:0 7px;display:inline-flex;height:34px;min-height:0;min-width:27px;font-size:12px;width:auto}
+ .drawing-tools button{font-size:17px}
+ .drawing-toolbar button[aria-pressed=true]{background:var(--ice);color:var(--blue)}
+ .drawing-toolbar input[type=range]{position:absolute;top:100%;left:0;z-index:2;width:100%!important;height:25px;background:transparent;accent-color:var(--blue);padding:0}
+ .compare-tools span,.layer-switch{display:none}
+ .drawing-side{overflow:auto;overscroll-behavior:contain;padding:14px;display:flex;flex-direction:column;gap:10px;font-size:13px;overflow-wrap:anywhere;scroll-padding:12px}
+ .drawing-side>*{flex:none;min-width:0}
+ .drawing-side :is(select,textarea,input:not([type=checkbox],[type=radio])){max-width:100%;font-size:13px}
+ .drawing-side :is(button,select){height:auto;min-height:34px;white-space:normal;padding:5px 9px;max-width:100%}
+ .drawing-side button{margin:0}
+ .drawing-side input:is([type=checkbox],[type=radio]){height:17px;width:17px;padding:0}
+ .drawing-side [style*="overflow: auto"]{overflow:visible!important;max-height:none!important}
+ .drawing-side .form-stack{gap:8px;min-width:0}
+ .inspect-title,.editor-links,.pending-item{display:flex;align-items:center;justify-content:space-between;gap:6px}
+ .inspect-title h2{font-size:15px}
+ .pending-item,.inspect-title b{color:var(--gold)}
+ .pending-item{background:var(--cream);border:0}
+ .heat-link,.fixture-data,.inspect-title{border-bottom:1px solid var(--line);padding-bottom:10px}
+ .drawing-save,.titleLine .tools .primary{background:var(--blue);color:var(--surface)}
+ .drawing-side summary{cursor:pointer;font-weight:600}
+ .drawing-placement{display:grid}
+ .drawing-inspector-body{overflow:visible}
+ .drawing-feedback{padding:4px;font-size:12px}
+ @media(max-width:1150px){
+ .drawing-toolbar :is(select,button){padding:0 4px;min-width:23px}
+ .drawing-tool-picker{max-width:76px}
+ }
+ @media(max-width:1000px){
+ .drawing-layout{grid-template-columns:100%;grid-template-rows:minmax(0,1fr) 32dvh}
+ .drawing-side{padding:10px 12px;gap:7px}
+ .titleLine .chip,.drawing-inspector-width{display:none}
+ }
+ @media(max-width:650px){
+ .drawing-toolbar{padding:6px 4px}
+ .drawing-toolbar,.drawing-tools,.drawing-zoom{gap:2px}
+ .drawing-toolbar :is(select,button){min-width:21px;font-size:11px;padding:0 3px}
+ .drawing-tools button{font-size:15px}
+ .drawing-tool-picker{max-width:60px}
+ .titleLine .tools .draw{justify-content:center;display:flex;grid-column:auto;width:100%}
+ .drawing-status{font-size:10px;padding:5px}
+ .drawing-layout{grid-template-rows:minmax(0,1fr) 30dvh}
+ }
+}

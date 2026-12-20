@@ -15,11 +15,11 @@ export function DrawingInspector({ calibration, objects, selected, choose, repla
 }) {
   const [tab, setTab] = useState<'objects' | 'layers'>('objects');
   const [expanded, setExpanded] = useState(true);
-  return <aside className="drawing-inspector" data-collapsed={!expanded} aria-label="Drawing properties">
+  return <div role="complementary" className="drawing-inspector" data-collapsed={!expanded} aria-label="Drawing properties">
     <div className="drawing-inspector-tabs" role="group" aria-label="Inspector views">
       <button type="button" className="secondary" aria-pressed={expanded && tab === 'objects'}
         onClick={() => { setTab('objects'); setExpanded(true); }}>Objects</button>
-      <button type="button" className="secondary" aria-pressed={expanded && tab === 'layers'}
+      <button type="button" className="secondary layer-switch" aria-pressed={expanded && tab === 'layers'}
         onClick={() => { setTab('layers'); setExpanded(true); }}>Layers</button>
       <button type="button" className="secondary inspector-toggle" aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>{expanded ? 'Collapse' : 'Expand'}</button>
@@ -61,7 +61,7 @@ export function DrawingInspector({ calibration, objects, selected, choose, repla
           onChange={(event) => setLayers({ ...layers, snap: event.target.checked })} />Snap to plan lines and pipe ends</label>
       </>}
     </div>}
-  </aside>;
+  </div>;
 }
 
 function OpacityControl({ value, change }: { value: number; change: (value: number) => void }) {
@@ -132,3 +132,4 @@ function SheetPosition({ point, calibration }: { point: Point; calibration: Cali
   const { x, y } = worldToSheet(point, calibration);
   return <small>PDF points from top left · X {x.toFixed(4)} · Y {y.toFixed(4)} · {calibration.scale.toFixed(5)} mm/pt · rotation {calibration.rotation} rad · Y sign {calibration.handedness}</small>;
 }
+

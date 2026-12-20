@@ -4,7 +4,7 @@ import { useLoad, useWrite } from './api.ts';
 type Mode = 'central' | 'individual';
 type Setting = { mode: Mode | null; version: number };
 const labels = { central: 'Central', individual: 'Individual' } as const;
-export function HeatingSystemControl({projectId,compact=false,summary=false,onSaved}:{projectId:string;compact?:boolean;summary?:boolean;onSaved?:()=>void}) {
+export function HeatingSystemControl({projectId,readOnly=false,compact=false,summary=false,onSaved}:{projectId:string;readOnly?:boolean;compact?:boolean;summary?:boolean;onSaved?:()=>void}) {
   const path='/projects/'+projectId+'/heating-system';
   const state=useLoad<Setting>(path);
   const [selection,setSelection]=useState<Mode|''>('');
@@ -20,6 +20,7 @@ export function HeatingSystemControl({projectId,compact=false,summary=false,onSa
   if(state.error) return <div className="actions"><span>Heating setting unavailable.</span><button className="secondary" onClick={state.reload}>Retry heating setting</button></div>;
   if(!state.data) return <p className="subtle">Loading heating system…</p>;
   const {mode,version}=state.data;
+  if(readOnly)return <a className="heat-link" href={'/projects/'+projectId}><span>Heating system: {mode?labels[mode]:'Not selected'}</span> · Overview ↗</a>;
   const content=<section aria-label="Project heating system" className="actions heating-system-content">
     <div className="actions">
       {!compact && <strong>Heating system: {mode?labels[mode]:'Not selected'}</strong>}

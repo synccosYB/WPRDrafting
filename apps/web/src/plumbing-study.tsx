@@ -4,14 +4,14 @@ import {useLoad,useWrite} from './api.ts';
 import {kitchenNetwork,coordinateBranches,proposePlumbing,type PlumbingStudy} from '../../../src/domain/plumbing-study.ts';
 import type {DrawingObject} from '../../../src/domain/revisions.ts';
 
-type Props={projectId:string;floor:string;preview:(items:DrawingObject[])=>void};
+type Props={locate:(p:{x:number;y:number})=>void;projectId:string;floor:string;preview:(items:DrawingObject[])=>void};
 export function PlumbingProposal(props:Props){
   const url='/projects/'+props.projectId+'/plumbing-study';
   const state=useLoad<{source:string;study:PlumbingStudy|null}>(url);
   if(!state.data)return <p>{state.error?.message??'Loading proposed plumbing…'}</p>;
   return <Study {...props} {...state.data} url={url}/>;
 }
-function Study({projectId,floor,preview,source,study,url}:Props&{source:string;study:PlumbingStudy|null;url:string}){
+function Study({locate,projectId,floor,preview,source,study,url}:Props&{source:string;study:PlumbingStudy|null;url:string}){
   const key=floor.trim().replace(/\s+/g,'_');
   const [last,save]=useState(study);
   const [controls,edit]=useState(study?.controls??'');
@@ -31,6 +31,15 @@ function Study({projectId,floor,preview,source,study,url}:Props&{source:string;s
   },[detection,rows,result,network]);
   const links=network?.links.filter(l=>l.level===key)??[];
   const review=rows.filter(r=>r.type==="DW"||!detection?.checks||detection.checks[r.id]?.review!==false||runs.some(a=>a.id===r.id&&a.issues.length));
+  const [picked,setPicked]=useState('');
+  const fixture=rows.find(r=>r.id===picked);
+  const pair=links.find(l=>l.id===picked||l.sink===picked);
+  const other=pair?.id===picked?pair.sink:pair?.id;
+  function inspect(id:string){
+    setPicked(id);
+    const r=rows.find(r=>r.id===id);
+    if(r){if(!r.systems.includes(system))setSystem('Waste');locate({...r.path[0]!});}
+  }
   const [baseline,compare]=useState(false);
   useEffect(()=>{
     const items:DrawingObject[]=[];
@@ -56,6 +65,27 @@ function Study({projectId,floor,preview,source,study,url}:Props&{source:string;s
     return ()=>preview([]);
   },[rows,preview,system,runs,detection,baseline,key,network]);
   return <section className="form-stack" aria-label="Proposed plumbing">
+    {rows.length>0&&<>      <label>Preview system<select value={system} onChange={e=>setSystem(e.target.value)}>{['Waste','Cold','Hot','Vent'].map(x=><option key={x}>{x}</option>)}</select></label>
+    {detection&&<>
+    <select aria-label="Find a fixture" value={picked} onChange={e=>inspect(e.target.value)}>
+      <option value="">All fixtures · {rows.length}</option>
+      {rows.map(r=><option key={r.id} value={r.id}>{r.id} · {r.type} · {r.stack}</option>)}
+    </select>
+    <div className="inspect-title"><h2>Fixture review</h2><b>{review.length} open</b></div>
+    {network&&<p>{rows.length-review.length} of {rows.length} symbols checked within 2 mm.</p>}
+    {review.map(r=><button className="pending-item" key={r.id} onClick={()=>inspect(r.id)}>{r.id}<span>→ {links.find(l=>l.id===r.id)?.sink??r.type}</span></button>)}
+    {fixture&&<div className="fixture-data"><strong>{fixture.id} · {fixture.type} · {fixture.stack}</strong>
+      <p>CAD {fixture.handle} · X {fixture.path[0]!.x.toFixed(2)} · Y {fixture.path[0]!.y.toFixed(2)} mm</p>
+      {runs.filter(a=>a.id===picked&&a.system===system).map(a=>{
+        const length=a.path.reduce((n,p,i,pts)=>i?n+Math.hypot(p.x-pts[i-1]!.x,p.y-pts[i-1]!.y):0,0);
+        return <p key={a.system}>{system} · {length.toFixed(1)} mm · Z {a.z.toFixed(1)} → {(a.z-a.grade*length).toFixed(1)} mm</p>
+      })}
+      {other&&<button onClick={()=>inspect(other)}>View {other} ↗</button>}
+      <p>{fixture.type==='DW'?'Proposed only. Verify both outlets within 2 mm, heights and fittings.':detection.checks?.[picked]?.method}</p>
+    </div>}
+    </>}
+    </>}
+    <details open={!detection}><summary>Proposal details and proof</summary>
     <strong>Plumbing proposal · For review only</strong>
     {last&&!stale&&controls===last.controls&&<HtmlDownload proposal={{projectId,study:last}}/>}
     <p>Shared across floors. Assumed endpoints and corridor routes. Check every outlet within 2 mm, shafts, structure, sizes, trap vents, slopes, levels, hot water and tie-ins. No design approval or construction use.</p>
@@ -97,7 +127,7 @@ function Study({projectId,floor,preview,source,study,url}:Props&{source:string;s
       <button type="button" disabled={write.busy||(!stale&&controls===last?.controls)||!result.floors.has(key)}
         onClick={()=>void write.run<PlumbingStudy>(url,{controls,source,version:last?.version??0},save)}>Save project proposal</button>
       {last&&!stale&&last.controls===controls&&<p role="status">Proposal v{last.version} saved · {rows.length} connections on this floor</p>}
-      <label>Preview system<select value={system} onChange={e=>setSystem(e.target.value)}>{['Waste','Cold','Hot','Vent'].map(x=><option key={x}>{x}</option>)}</select></label>
+
       <p>Provisional floor Z {result.floors.get(key)??'unknown'} mm · waste fall {result.fall}% · supply +{result.water} · vent +{result.air} mm. {detection?'Check all junctions and offsets before issue.':'Common paths represent corridors. Separate pipes and check offsets before issue.'}</p>
       <details><summary>Shared riser coordinates</summary>{Array.from(result.stacks,([id,p])=><p key={id}>{id} · X {p.x} Y {p.y}</p>)}</details>
       <div style={{maxHeight:240,overflow:'auto'}}>{rows.filter(r=>r.systems.includes(system)).map(row=>{
@@ -108,6 +138,8 @@ function Study({projectId,floor,preview,source,study,url}:Props&{source:string;s
         const r=w?{...row,run,from:w.z,to:w.z-w.grade*run}:row;
         return <p key={r.id}>{r.id} {r.type} → {r.stack} · {r.handle} · waste run {r.run.toFixed(1)} mm · {system==='Waste'?<span>invert {r.from.toFixed(1)} → {r.to.toFixed(1)} mm</span>:<span>Z {system==='Vent'?r.vent:r.water+(system==='Hot'&&detection?(Math.abs(r.water+150-r.vent)<100?-150:150):0)} mm</span>}</p>})}</div>
     </>}
+    </details>
     {write.error&&<p role="alert">{write.error}</p>}
   </section>;
 }
+

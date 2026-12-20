@@ -1,3 +1,4 @@
+import {createPortal} from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import { sheetToWorldRaw, worldToSheet } from '../../../src/domain/calibration.ts';
@@ -14,6 +15,7 @@ import type { Mark, Size, Tool, View } from './drawing-geometry.ts';
 
 type ShapeMark = { object: DrawingObject; kind: Mark };
 type CanvasProps = {
+  dock?:HTMLDivElement|null; target?:Point|null;
   proposals?: readonly DrawingObject[];
   floorLocked?:boolean;fitRequest?:number;riserOverlay?:Layout;riserDraft?:RiserDraft;inheritedRisers?:boolean;inheritedRiserIds?:readonly string[];
   sanitaryPreview?: readonly DrawingObject[]; riser?: Point | null;
@@ -204,6 +206,12 @@ export function DrawingCanvas(props: CanvasProps) {
   [props.fitMarks, props.objects, props.marks]);
   const view = useMemo(() => camera ?? fitView(size, fitObjects, props.session.source, props.session.calibration),
     [camera, size, fitObjects, props.session.source, props.session.calibration]);
+  useEffect(()=>{
+    if(!props.target||props.floorLocked)return;
+    const {x,y}=props.target;
+    const scale=Math.min(size.width/3200,size.height/2200);
+    if(scale>0)setCamera({scale,x:size.width/2-x*scale,y:size.height/2+y*scale});
+  },[props.target]);
   const wheelView = useRef(view);
   const lockRef=useRef(props.floorLocked);lockRef.current=props.floorLocked;
   const fitRef=useRef(props.fitRequest);
@@ -366,7 +374,28 @@ export function DrawingCanvas(props: CanvasProps) {
       data-tool={props.tool} onPointerDown={start} onPointerMove={move} onPointerUp={(event) => finish(event)}
       onPointerCancel={(event) => finish(event, true)} onLostPointerCapture={(event) => finish(event, true)}
       onPointerLeave={() => props.setCursor(null)} />
+    {props.dock?createPortal(<>
+      {canCompare&&<div className="compare-tools">
+      {split !== null && <>
+        <span>Plan</span>
+        <input type="range" aria-label="Compare plan and drawing" aria-valuetext={`${split}% plan only, ${100-split}% with drawing`}
+          min={0} max={100} value={split} style={{width:'min(18vw,150px)',minWidth:36}}
+          onChange={event=>setComparison(Number(event.currentTarget.value))} />
+        <span>Drawing</span>
+      </>}
+      <button type="button" className="secondary" aria-pressed={split !== null}
+        onClick={()=>{ if (!activeDrag.current) setComparison(split === null ? 50 : null); }}>
+        {split === null ? 'Compare' : 'Done'}
+      </button>
+    </div>}
     <div className="drawing-zoom" role="group" aria-label="Canvas zoom">
+      <button className="secondary" type="button" aria-label="Zoom out" disabled={props.floorLocked}
+        onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 0.8))}>−</button>
+      <button className="secondary" type="button" aria-label="Fit drawing" disabled={props.floorLocked} onClick={() => setCamera(fitView(size, fitObjects, props.session.source, props.session.calibration))}>Fit</button>
+      <button className="secondary" type="button" aria-label="Zoom in" disabled={props.floorLocked}
+        onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 1.25))}>+</button>
+    </div>
+    </>,props.dock):<>    <div className="drawing-zoom" role="group" aria-label="Canvas zoom">
       <button className="secondary" type="button" aria-label="Zoom out" disabled={props.floorLocked}
         onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 0.8))}>−</button>
       <button className="secondary" type="button" aria-label="Zoom in" disabled={props.floorLocked}
@@ -387,6 +416,8 @@ export function DrawingCanvas(props: CanvasProps) {
         {split === null ? 'Compare' : 'Done'}
       </button>
     </div>}
+</>}
     {imageError && props.underlay.visible && <p className="drawing-underlay-error" role="status">The plan preview could not load. Drawing geometry is still available.</p>}
   </div>;
 }
+

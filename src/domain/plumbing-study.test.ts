@@ -44,3 +44,18 @@ test('common runs have a single invert and separate stacks still conflict',()=>{
  const duplicate=sharedNetwork(proposePlumbing(data+'\nStack T 1000 500\nWC D F11 dd 0 0 T').routes);
  assert.ok(duplicate.conflicts.length>0);
 });
+
+import {kitchenNetwork} from './plumbing-study.ts';
+test('DW links require a unique local verified sink and replace direct riser runs',()=>{
+ const src=data+'\nDW D F12 cd 350 0 S';
+ const checks={B:{method:'Basin',review:false,error:2},D:{method:'Lettering only',review:true,error:null}};
+ const solve=(input:string)=>kitchenNetwork(proposePlumbing(input).routes,checks);
+ const n=solve(src);
+ assert.equal(n.links[0]?.sink,'B');
+ assert.equal(n.links[0]?.span,350);
+ assert.ok(!n.runs.some(r=>r.id==='D'));
+ assert.equal(solve(src.replace('DW D F12','DW D F11')).links[0]?.sink,null);
+ assert.equal(solve(src+'\nSink E F12 cd 350 250 S').links[0]?.sink,null);
+ checks.B.error=2.001;
+ assert.equal(solve(src).links[0]?.sink,null);
+});

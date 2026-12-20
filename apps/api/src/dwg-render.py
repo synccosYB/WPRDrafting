@@ -195,6 +195,48 @@ def render(drawing, output_path, source_hash):
     return result
 
 
+def secondary_anchor(parts, kind, center, name):
+    """Independent linework or concentric geometry, never the detected entity itself."""
+    c=Vec2(center)
+    segments=[(Vec2(k.dxf.start),Vec2(k.dxf.end)) for k in parts if k.dxftype()=='LINE']
+    points=[]
+    method=''
+    if kind=='Tub':
+        method='Inner ring'
+        points=[Vec2(k.dxf.center) for k in parts if k.dxftype()=='ELLIPSE' and abs(k.dxf.major_axis.magnitude-.425)<.002]
+    elif kind=='Lav':
+        method='Basin edge midpoint'
+        points=[a.lerp(b) for a,b in segments if abs(a.distance(b)-30)<.01]
+    elif kind=='Shower':
+        method='Pan diagonal intersection'
+        lines=[(a,b) for a,b in segments if abs(a.x-b.x)>5 and abs(a.y-b.y)>5]
+        for a,b in lines:
+            u=b-a
+            for p,q in lines:
+                v=q-p
+                if abs(u.det(v))>1:
+                    points.append(a+u*((p-a).det(v)/u.det(v)))
+    elif kind=='WC':
+        method='Side rail endpoints'
+        ends=[a for segment in segments for a,b in [segment,segment[::-1]]
+              if a.distance(c)<9 and 13<a.distance(b)<16]
+        points=[a.lerp(b) for a in ends for b in ends if 14.4<a.distance(b)<14.6]
+    elif kind=='Washer':
+        method='Opposing appliance edges'
+        edges=[(a.lerp(b),a.distance(b)) for a,b in segments if 23.9<a.distance(b)<26.1]
+        points=[a.lerp(b) for a,l in edges for b,m in edges if abs(l-m)<.01 and abs(a.distance(b)-l)<.01]
+    elif kind=='Sink':
+        return None,'Multiple fitting centers. Confirm drain point.'
+    elif kind=='DW':
+        return None,'Lettering only. Confirm appliance outlet.'
+    near=[p for p in points if p.distance(c)<2]
+    if not near or any(p.distance(near[0])*25.4>2 for p in near):
+        return None,'No unique secondary anchor.'
+    if kind=='Washer' and 'DRYER' in name:
+        method='Dryer footprint. Confirm washer box.'
+    return near[0],method
+
+
 def plumbing_scan(drawing):
     # Recognize the architectural symbol family from its geometry in model inches.
     if drawing.header.get("$INSUNITS") != 1:
@@ -227,7 +269,9 @@ def plumbing_scan(drawing):
                 def add(kind,p,reason):
                     xy=project(p)
                     if xy:
-                        hits.append(dict(layout=layout.name,handle=block.dxf.handle,kind=kind,point=xy,reason=reason))
+                        other,method=secondary_anchor(parts,kind,p,name)
+                        hits.append(dict(layout=layout.name,handle=block.dxf.handle,kind=kind,point=xy,reason=reason,
+                                         check=project(other) if other is not None else None,method=method))
                 if 'WASHING MACHINE' in name:
                     ext=bbox.extents(parts)
                     if ext.has_data:

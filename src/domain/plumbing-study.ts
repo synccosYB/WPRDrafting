@@ -1,5 +1,5 @@
 // Concept geometry only. All coordinates are in the shared calibrated grid, in mm.
-export type PlumbingStudy = {version:number; source:string; controls:string; detection?:{sha:string;original:string;placed:number;flags:Record<string,string>;unmatched:string[]}};
+export type PlumbingStudy = {version:number; source:string; controls:string; detection?:{checks?:Record<string,{method:string;error:number|null;review:boolean}>;sha:string;original:string;placed:number;flags:Record<string,string>;unmatched:string[]}};
 export function proposePlumbing(text:string) {
   const floors=new Map<string,number>(), stacks=new Map<string,{x:number;y:number}>();
   const ids=new Set<string>();
@@ -120,3 +120,106 @@ export function coordinateBranches(routes:Route[]){
   }
   return runs;
 }
+
+export function verifyStudy(previous:PlumbingStudy,hits:(Hit&{check:XY|null;method:string})[],sha:string):PlumbingStudy{
+  const d=previous.detection;
+  if(!d||d.sha!==sha)throw Error('Source changed.');
+  const checks:NonNullable<typeof d.checks>={};
+  for(const r of proposePlumbing(previous.controls).routes){
+    const matches=hits.filter(h=>h.level===r.level&&h.kind===r.type&&h.handle===r.handle);
+    const h=matches[0],point=r.path[0]!;
+    const ambiguous=matches.some(a=>!a.check||!h?.check||distance(a.check,h.check)>2);
+    const error=!h?.check||ambiguous?null:Math.max(...matches.map(a=>distance(a.check!,point)));
+    checks[r.id]={error,method:h?.method??'Missing source block',review:error===null||error>2||h?.method.startsWith('Dryer')===true};
+  }
+  return {...previous,version:previous.version+1,detection:{...d,checks}};
+}
+
+type Section={a:XY;b:XY;za:number;zb:number;ids:string[];group:string;system:string;level:string};
+const same=(a:XY,b:XY)=>a.x===b.x&&a.y===b.y;
+function near(a:Section,b:Section){
+  const gap=(p:number,q:number,r:number,s:number)=>Math.max(0,Math.min(p,q)-Math.max(r,s),Math.min(r,s)-Math.max(p,q));
+  if(Math.hypot(gap(a.a.x,a.b.x,b.a.x,b.b.x),gap(a.a.y,a.b.y,b.a.y,b.b.y))>=100||
+    gap(a.za,a.zb,b.za,b.zb)>=100)return false;
+  if(a.group===b.group){
+    for(const [p,z] of [[a.a,a.za],[a.b,a.zb]] as const)
+      for(const [q,w] of [[b.a,b.za],[b.b,b.zb]] as const)
+        if(same(p,q)&&Math.abs(z-w)<1e-6){
+          const x=same(p,a.a)?a.b:a.a,y=same(q,b.a)?b.b:b.a;
+          return (x.x-p.x)*(y.x-p.x)+(x.y-p.y)*(y.y-p.y)>0;
+        }
+  }
+  return true;
+}
+// Split common portions at each takeoff, then retain one edge per physical run.
+export function sharedNetwork(routes:Route[]){
+  const groups=new Map<string,Route[]>();
+  for(const r of routes)for(const system of r.systems){
+    const key=[r.level,r.stack,system].join('/');
+    const list=groups.get(key)??[];
+    list.push(r);groups.set(key,list);
+  }
+  const sections:Section[]=[],runs:Run[]=[];
+  const conflicts:{a:Section;b:Section}[]=[];
+  // Reserve the full vertical shaft at each proposed service center on every level.
+  const shafts=new Map<string,Section>();
+  for(const [group,rows] of groups){
+    const first=rows[0]!,base=first.path.at(-1)!;
+    for(const system of [group.split('/')[2]!]){
+      const a={x:base.x+(system==='Hot'?150:system==='Cold'?-150:system==='Vent'?300:0),y:base.y};
+      const key=first.stack+'/'+system;
+      shafts.set(key,{a,b:a,za:-Number.MAX_VALUE,zb:Number.MAX_VALUE,ids:[first.stack],group:key,system,level:'shaft'});
+    }
+  }
+  for(const [group,rows] of groups){
+    const first=rows[0]!,system=group.split('/')[2]!,level=first.level;
+    const base=first.path.at(-1)!;
+    const end={x:base.x+(system==='Hot'?150:system==='Cold'?-150:system==='Vent'?300:0),y:base.y};
+    const grade=system==='Waste'?first.drop/first.run:0;
+    const baseZ=system==='Waste'?Math.min(...rows.map(r=>r.to)):system==='Vent'?first.vent:
+      first.water+(system==='Hot'?(Math.abs(first.water+150-first.vent)<100?-150:150):0);
+    const candidates=[true,false].flatMap(horizontal=>[0,150,-150,300,-300].flatMap(offset=>(offset?[0,150,-150,300,-300]:[0]).map(side=>{
+      const root=horizontal?{x:end.x+side,y:end.y+offset}:{x:end.x+offset,y:end.y+side};
+      const elbow=side===0?root:!horizontal?{x:end.x,y:root.y}:{x:root.x,y:end.y};
+      const length=(p:XY)=>Math.abs(root.x-p.x)+Math.abs(root.y-p.y)+Math.abs(offset)+Math.abs(side);
+      const stackZ=system==='Waste'?Math.min(...rows.map(r=>r.from-length(r.path[0]!)*grade)):baseZ;
+      const elevation=(p:XY)=>stackZ+grade*(same(p,end)?0:same(p,elbow)?distance(elbow,end):length(p));
+      const edges=new Map<string,Section>();
+      const taps=rows.map(r=>horizontal?{x:r.path[0]!.x,y:root.y}:{x:root.x,y:r.path[0]!.y});
+      const local:Run[]=rows.map((r,i)=>{
+        const start=r.path[0]!,tap=taps[i]!;
+        const shared=taps.filter(p=>distance(tap,p)+distance(p,root)<=distance(tap,root)+1e-7)
+          .sort((a,b)=>distance(tap,a)-distance(tap,b));
+        const path=[start,tap,...shared,root,elbow,end].filter((p,i,a)=>!i||!same(p,a[i-1]!));
+        for(let j=1;j<path.length;j++){
+          const a=path[j-1]!,b=path[j]!,key=JSON.stringify([a,b]);
+          const edge=edges.get(key)??{a,b,za:elevation(a),zb:elevation(b),ids:[] as string[],group,system,level};
+          edge.ids.push(r.id);edges.set(key,edge);
+        }
+        return {id:r.id,system,path,z:elevation(start),grade,issues:[]};
+      });
+      const parts=[...edges.values()],hits:{a:Section;b:Section}[]=[];
+      for(let i=0;i<parts.length;i++){
+        const a=parts[i]!;
+        for(const b of shafts.values()){
+          if(b.group===first.stack+'/'+system&&same(a.b,end))continue;
+          if(near(a,b))hits.push({a,b});
+        }
+        for(const b of sections)if(near(a,b))hits.push({a,b});
+        for(let j=0;j<i;j++)if(near(a,parts[j]!))hits.push({a,b:parts[j]!});
+      }
+      const short=parts.filter(e=>distance(e.a,e.b)<100);
+      const score=hits.length*10000000+short.length*100000+parts.reduce((n,e)=>n+distance(e.a,e.b),0);
+      return {parts,hits,local,score,short};
+    })));
+    const chosen=candidates.sort((a,b)=>a.score-b.score)[0]!;
+    sections.push(...chosen.parts);runs.push(...chosen.local);conflicts.push(...chosen.hits);
+    for(const r of chosen.local){
+      if(r.path.length<2||chosen.short.some(e=>e.ids.includes(r.id)))r.issues.push('Check short fitting space');
+    }
+  }
+  for(const {a,b} of conflicts)for(const [u,v] of [[a,b],[b,a]] as const)
+    for(const r of runs)if(r.system===u.system&&u.ids.includes(r.id))r.issues.push(v.ids.join(', ')+' '+v.system);
+  return {runs,sections,conflicts};
+}
+

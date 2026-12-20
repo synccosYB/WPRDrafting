@@ -223,3 +223,20 @@ export function sharedNetwork(routes:Route[]){
   return {runs,sections,conflicts};
 }
 
+
+/** Appliance links are schematic. Never assign them the stack invert or a gravity grade. */
+export function kitchenNetwork(routes:Route[],checks:NonNullable<PlumbingStudy['detection']>['checks']){
+  const fixed=routes.filter(r=>r.type!=='DW');
+  const links=routes.filter(r=>r.type==='DW').map(dw=>{
+    const group=routes.filter(r=>r.level===dw.level&&r.handle===dw.handle);
+    const sinks=group.filter(r=>r.type==='Sink');
+    const sink=sinks[0],proof=sink&&checks?.[sink.id];
+    const valid=sink&&sinks.length===1&&group.filter(r=>r.type==='DW').length===1&&
+      /^[A-F0-9]+$/i.test(dw.handle)&&sink.stack===dw.stack&&proof?.review===false&&
+      proof.error!==null&&proof.error>=0&&proof.error<=2&&checks?.[dw.id]?.method.startsWith('Lettering')&&
+      distance(dw.path[0]!,sink.path[0]!)>0;
+    return {id:dw.id,level:dw.level,sink:valid?sink.id:null,
+      path:valid?[dw.path[0]!,sink.path[0]!]:[],span:valid?distance(dw.path[0]!,sink.path[0]!):null};
+  });
+  return {...sharedNetwork(fixed),links};
+}

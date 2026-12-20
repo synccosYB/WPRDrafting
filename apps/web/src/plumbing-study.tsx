@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useState} from 'react';
 import {useLoad,useWrite} from './api.ts';
-import {sharedNetwork,coordinateBranches,proposePlumbing,type PlumbingStudy} from '../../../src/domain/plumbing-study.ts';
+import {kitchenNetwork,coordinateBranches,proposePlumbing,type PlumbingStudy} from '../../../src/domain/plumbing-study.ts';
 import type {DrawingObject} from '../../../src/domain/revisions.ts';
 
 type Props={projectId:string;floor:string;preview:(items:DrawingObject[])=>void};
@@ -22,13 +22,14 @@ function Study({floor,preview,source,study,url}:Props&{source:string;study:Plumb
   },[controls]);
   const rows=useMemo(()=>typeof result==='string'||stale?[]:result.routes.filter(r=>r.level===key),[result,key,stale]);
   const detection=last?.controls===controls&&!stale?last.detection:undefined;
-  const network=useMemo(()=>detection?.checks&&typeof result!=="string"?sharedNetwork(result.routes):null,[detection,result]);
+  const network=useMemo(()=>detection?.checks&&typeof result!=="string"?kitchenNetwork(result.routes,detection.checks):null,[detection,result]);
   const runs=useMemo(()=>{
     if(!detection||typeof result==='string')return [];
     const local=new Set(rows.map(r=>r.id));
     return (network?.runs??coordinateBranches(result.routes)).filter(run=>local.has(run.id));
   },[detection,rows,result,network]);
-  const review=rows.filter(r=>!detection?.checks||detection.checks[r.id]?.review!==false||runs.some(a=>a.id===r.id&&a.issues.length));
+  const links=network?.links.filter(l=>l.level===key)??[];
+  const review=rows.filter(r=>r.type==="DW"||!detection?.checks||detection.checks[r.id]?.review!==false||runs.some(a=>a.id===r.id&&a.issues.length));
   const [baseline,compare]=useState(false);
   useEffect(()=>{
     const items:DrawingObject[]=[];
@@ -39,6 +40,8 @@ function Study({floor,preview,source,study,url}:Props&{source:string;study:Plumb
       if(detection){
         const run=runs.find(a=>a.id===r.id&&a.system===system)!;
         items.push({id:'fixture-'+r.id,discipline:'Plumbing',kind:'fixture',label:r.type,points:[r.path[0]!]});
+        const link=network?.links.find(l=>l.id===r.id);
+        if(link?.sink)items.push({id:'appliance-'+r.id,discipline:'Plumbing',kind:'pipe',label:'Proposed '+system,points:link.path});
         if(!network)items.push({id:'route-'+r.id,discipline:'Plumbing',kind:'pipe',label:system,points:run.path});
         if(baseline){
           const old=proposePlumbing(detection.original).routes.find(o=>o.id===r.id);
@@ -63,7 +66,10 @@ function Study({floor,preview,source,study,url}:Props&{source:string;study:Plumb
       {write.busy?'Verifying…':'Verify against DWG and coordinate pipes'}</button>}
     {detection&&<>
       {network?<><strong>{rows.length-review.length} of {rows.length} fixture symbols verified within 2 mm · {review.length} to review</strong>
-      <p>{runs.length} branches · {network.sections.filter(e=>e.level===key&&e.ids.length>1).length} shared pipe sections · {runs.filter(a=>a.issues.length).length} paths flagged. 100 mm centerline screen only. Verify actual outlet offsets, fittings and structural clearances before approval.</p>
+      <p>{runs.length} fixed branches · {network.sections.filter(e=>e.level===key&&e.ids.length>1).length} shared pipe sections · {runs.filter(a=>a.issues.length).length} fixed paths flagged. 100 mm centerline screen only. Verify actual outlet offsets, fittings and structural clearances before approval.</p>
+      {links.length>0&&<div><strong>Dishwasher proposals · {links.filter(l=>l.sink).length} paired · {links.length} need 2 mm outlet checks</strong>
+        {links.map(l=><p key={l.id}>{l.id} → {l.sink&&l.span!==null?l.sink+' · '+l.span.toFixed(1)+' mm plan span':'Review kitchen block and sink match'}</p>)}
+        <p>Proposed discharge to sink waste and supply from sink hot branch. Lines show symbol spans only, excluded from the fixed pipe screen. Confirm both endpoints, heights and fittings before release.</p></div>}
       {detection.dimensions&&<details><summary>Shared DWG · {detection.dimensions.filter(d=>d.explained).length} rounding differences explained · {detection.dimensions.filter(d=>!d.explained).length} require review</summary>
         <p>Numeric architectural labels over 2 mm from geometry across linked sheets. Use native lengths. Exclude these labels from 2 mm validation. Source annotations are unchanged.</p>
         <div style={{maxHeight:240,overflow:'auto'}}>{detection.dimensions.map(d=><p key={d.layout+'/'+d.handle}>{d.handle} · {d.label} · native {d.native.toFixed(4)} mm · difference {d.delta.toFixed(4)} mm · {d.explained?'DWG rounding to '+d.step+' in':'Confirm dimension'}</p>)}</div>
@@ -93,6 +99,8 @@ function Study({floor,preview,source,study,url}:Props&{source:string;study:Plumb
       <p>Provisional floor Z {result.floors.get(key)??'unknown'} mm · waste fall {result.fall}% · supply +{result.water} · vent +{result.air} mm. {detection?'Check all junctions and offsets before issue.':'Common paths represent corridors. Separate pipes and check offsets before issue.'}</p>
       <details><summary>Shared riser coordinates</summary>{Array.from(result.stacks,([id,p])=><p key={id}>{id} · X {p.x} Y {p.y}</p>)}</details>
       <div style={{maxHeight:240,overflow:'auto'}}>{rows.filter(r=>r.systems.includes(system)).map(row=>{
+        const link=network?.links.find(l=>l.id===row.id);
+        if(link)return <p key={row.id}>{row.id} DW · {system==='Waste'?'Discharge to':'Hot supply from'} {link.sink??'unassigned'} · {row.handle} · outlet unverified</p>;
         const w=network?.runs.find(a=>a.id===row.id&&a.system==='Waste');
         const run=w?.path.reduce((n,p,i,pts)=>i?n+Math.hypot(p.x-pts[i-1]!.x,p.y-pts[i-1]!.y):0,0)??row.run;
         const r=w?{...row,run,from:w.z,to:w.z-w.grade*run}:row;

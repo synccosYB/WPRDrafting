@@ -116,7 +116,7 @@ label.inline { min-height: 32px; }
 .desktop-sidebar { grid-row: 1 / -1; position: sticky; top: 0; height: 100dvh; }
 .sidebar-brand { display: grid; align-items: center; height: 88px; margin: 0 0 12px; overflow: hidden; }
 .wordmark { display: block; width: 100%; height: 100%; object-fit: cover; }
-.sidebar-brand .wordmark { filter: invert(1) grayscale(1); mix-blend-mode: screen; }
+.sidebar-brand .wordmark { object-fit: contain; }
 .sidebar-nav { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 4px; overflow-y: auto; }
 .sidebar-nav a {
   display: flex;
@@ -177,7 +177,7 @@ label.inline { min-height: 32px; }
 .auth-page { min-height: 100dvh; display: grid; grid-template-rows: 1fr auto; }
 .auth-layout { width: min(100% - 32px, 440px); margin: clamp(24px, 8vh, 80px) auto 24px; }
 .auth-brand { height: 96px; width: 248px; max-width: 100%; margin: 0 auto 12px; }
-.auth-brand .wordmark { mix-blend-mode: multiply; }
+.auth-brand .wordmark { filter: brightness(0); object-fit: contain; }
 .auth-panel { margin-bottom: 0; padding: 24px 32px; }
 .auth-panel .auth-title { font-size: 24px; margin-bottom: 20px; }
 .auth-panel .sign-in-title { font-size: 32px; }

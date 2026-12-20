@@ -41,7 +41,10 @@ def paper_bounds(layout):
     # A drawn outer frame is useful when a Revit export has empty plot settings.
     frames = []
     for insert in layout.query("INSERT"):
-        if not re.search(r"title[ _-]*block|sheet[ _-]*border", insert.dxf.name, re.I):
+        p = layout.dxf_layout.dxf
+        title_layer = (p.paper_width <= 0 or p.paper_height <= 0) and re.search(
+            r"(?:^|-)TTLB$", insert.dxf.layer, re.I)
+        if not title_layer and not re.search(r"title[ _-]*block|sheet[ _-]*border", insert.dxf.name, re.I):
             continue
         sides = []
         for entity in insert.virtual_entities():
@@ -175,8 +178,20 @@ def render(drawing, output_path, source_hash):
                 output.savefig(fig)
             finally:
                 plt.close(fig)
-            result.append({"layout": layout.name, "scale": ratio,
-                           "dimensions": cad_dimensions(drawing,main,bounds,paper_mm,model_mm)})
+            dimensions = []
+            seen = set()
+            for view in [main] + [v for v in viewports if v is not main]:
+                scale = view.dxf.view_height/view.dxf.height*model_mm/paper_mm
+                if not math.isclose(scale, ratio, rel_tol=1e-9):
+                    continue
+                for dim in cad_dimensions(drawing, view, bounds, paper_mm, model_mm):
+                    if dim["id"] in seen:
+                        continue
+                    seen.add(dim["id"])
+                    dimensions.append(dim)
+                    if len(dimensions) >= 2000:
+                        raise ValueError("This DWG layout contains too many linear dimensions.")
+            result.append({"layout": layout.name, "scale": ratio, "dimensions": dimensions})
     return result
 
 
@@ -189,3 +204,4 @@ if __name__ == "__main__":
     except ValueError as error:
         print(str(error), file=sys.stderr)
         sys.exit(2)
+

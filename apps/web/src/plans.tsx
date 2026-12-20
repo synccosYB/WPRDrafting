@@ -1,7 +1,7 @@
 import {worldToSheet} from '../../../src/domain/calibration.ts';
 import type {Revision} from '../../../src/domain/revisions.ts';
 import type {ProjectDetails} from './projects.tsx';
-import { useRef, useState } from 'react';
+import { useRef, useState, useEffect, useId } from 'react';
 import type { FormEvent } from 'react';
 import { groupedPlanSets, groupedSheets, planSetOrder } from '../../../src/domain/sheet-order.ts';
 import type { SheetOrder, SheetOrderInput } from '../../../src/domain/sheet-order.ts';
@@ -25,10 +25,14 @@ type CadSheet = { layout: string; scale: number; dimensions: CadDimension[] };
 type PlanIndex = Plan & { sheets: Sheet[]; cadSheets?: CadSheet[] | null; canRegenerate?: boolean; plotVersionId?: string | null };
 type QueuedFile = PlanUploadJob & { key: string; percent: number; result?: 'done' | 'retry' | 'invalid'; message: string };
 const purposes = Object.fromEntries(sheetPurposes);
-const imageWidths = [800, 1400, 2000] as const;
+import {floorSetup} from './projects.tsx';
+import {Icon} from './dashboard.tsx';
+import './plan-viewer.css';
+type RailProps={floors:ProjectDetails['floors'];drawer:boolean;refreshProject:()=>void;close:()=>void};
+type PreviewFloor=ProjectDetails['floors'][number];
 
 function UploadPlanSet({ path, project, onUploaded }: {
-  path: string; project: { name: string; code: string }; onUploaded: (id: string) => void;
+  path: string; project: { name: string; code: string }; onUploaded: (id: string, complete:boolean) => void;
 }) {
   const [jobs, setJobs] = useState<QueuedFile[]>([]);
   const [working, setWorking] = useState(false);
@@ -42,6 +46,7 @@ function UploadPlanSet({ path, project, onUploaded }: {
     const update = (key: string, patch: Partial<QueuedFile>) => setJobs((queue) =>
       queue.map((job) => job.key === key ? { ...job, ...patch } : job));
     let last: string | undefined;
+    let complete=true;
     try {
       for (const job of items) {
         update(job.key, { result: undefined });
@@ -50,6 +55,7 @@ function UploadPlanSet({ path, project, onUploaded }: {
           last = result.id;
           update(job.key, { result: 'done', message: 'Indexed', percent: 100 });
         } catch (error) {
+          complete=false;
           const invalid = error instanceof ApiError && error.status === 422;
           update(job.key, {
             requestId: job.requestId, resumeKey: job.resumeKey, result: invalid ? 'invalid' : 'retry',
@@ -61,7 +67,7 @@ function UploadPlanSet({ path, project, onUploaded }: {
       lock.current = false;
       setWorking(false);
     }
-    if (last) onUploaded(last);
+    if (last) onUploaded(last,complete);
   }
 
   function select(files: File[]) {
@@ -94,62 +100,80 @@ function UploadPlanSet({ path, project, onUploaded }: {
   </section>;
 }
 
-export function PlanSets({ id, project }: { id: string; project:{name:string;code:string} }) {
+export function PlanSets({ id, project,upload,...rail }: RailProps & { upload:React.RefObject<HTMLDialogElement|null>;id: string; project:{name:string;code:string} }) {
   const projectPath = `/projects/${encodeURIComponent(id)}`;
 
   const path = `${projectPath}/plan-sets`;
   const index = useLoad<{ planSets: PlanSummary[] }>(path);
   const [organizations, setOrganizations] = useState<Record<string, SheetOrder>>({});
   const params = new URLSearchParams(window.location.search);
-  const [setId, setSetId] = useState(params.get('set'));
-  const [page, setPage] = useState(Number(params.get('page')) || 1);
-  const activeId = setId ?? index.data?.planSets[0]?.id;
+  const linked=rail.floors.find(f=>f.source?.setId)?.source;
+  const [setId, setSetId] = useState(params.get('set')??linked?.setId);
+  const [page, setPage] = useState(Number(params.get('page')) || (!params.has('set')&&linked?.page)||1);
+  const activeId = index.data?.planSets.find(s=>s.id===setId)?.id ?? index.data?.planSets[0]?.id;
 
   function select(set: string, number: number) {
     setSetId(set);
     setPage(number);
-    const url = new URL(window.location.href);
+    const url = new URL(projectPath+'/plans',window.location.origin);
     url.searchParams.set('set', set);
     url.searchParams.set('page', String(number));
     window.history.replaceState(null, '', url);
   }
 
   return <>
-
-    <div className="page-title"><h1>Plan Sets</h1></div>
-    <UploadPlanSet path={path} project={project}
-      onUploaded={(nextId) => { select(nextId, 1); index.reload(); }} />
-    {!index.data ? <LoadState {...index} /> : index.data.planSets.length ? <>
+    <dialog className="planDialog" aria-label="Upload plans" ref={upload}>
+      <button className="dismiss" aria-label="Close upload" onClick={()=>upload.current?.close()}>×</button>
+      <UploadPlanSet path={path} project={project} onUploaded={(nextId,complete)=>{
+        select(nextId,1);index.reload();if(complete)upload.current?.close();
+      }}/>
+    </dialog>
+    {!index.data?<LoadState {...index}/>:activeId?
+      <SheetIndex {...rail} key={activeId} path={path+'/'+activeId} projectPath={projectPath}
+        selected={page} select={number=>select(activeId,number)} multiple={index.data.planSets.length>1}
+        onOrganizationChanged={organization=>setOrganizations(current=>({...current,[activeId]:organization}))}
+        picker={
       <label className="plan-picker">Plan set
         <select aria-label="Plan set" value={activeId ?? ''} onChange={(event) => select(event.target.value, 1)}>
-          {groupedPlanSets(index.data.planSets.map((plan) => ({ ...plan, organization: organizations[plan.id] ?? plan.organization })))
+          {groupedPlanSets(index.data!.planSets.map((plan) => ({ ...plan, organization: organizations[plan.id] ?? plan.organization })))
             .map(({ group, label, items }) => <optgroup key={group} label={label}>
               {items.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {plan.pageCount} pages</option>)}
             </optgroup>)}
         </select>
       </label>
-      {activeId && <SheetIndex key={activeId} path={`${path}/${activeId}`} projectPath={projectPath}
-        selected={page} select={(number) => select(activeId, number)}
-        onOrganizationChanged={(organization) => setOrganizations((current) => ({ ...current, [activeId]: organization }))} />}
-    </> : <p>No plan sets have been uploaded.</p>}
+        }/>:<section className="panel emptyPlans"><h2>No plan sets yet</h2><p>Upload PDFs or plotted DWGs to review and classify sheets.</p></section>}
   </>;
 }
 
 const imageUrl = (path: string, page: number, width: number, plot?: string | null) => `/api${path}/pages/${page}/image?width=${width}&plot=${plot ?? 'original'}`;
 
-function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged }: {
+function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged, picker, multiple, floors, drawer, close, refreshProject }: RailProps & {
+  picker:React.ReactNode; multiple:boolean;
   path: string; projectPath: string; selected: number; select: (page: number) => void;
   onOrganizationChanged: (organization: SheetOrder) => void;
 }) {
   const index = useLoad<PlanIndex>(`${path}/sheets`);
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState<Record<number, boolean>>({});
+  const review=useRef<HTMLDialogElement>(null);
+  const alignment=useRef<HTMLDialogElement>(null);
+  const [focus,choose]=useState('');
+  const [large,expand]=useState(false);
+  const [narrow,setNarrow]=useState(()=>innerWidth<=940);
+  useEffect(()=>{
+    const breakpoint=matchMedia('(max-width:940px)');
+    const update=()=>setNarrow(breakpoint.matches);
+    breakpoint.addEventListener('change',update);
+    return ()=>breakpoint.removeEventListener('change',update);
+  },[]);
+  useEffect(()=>{function esc(e:KeyboardEvent){if(e.key==='Escape'&&!document.querySelector('dialog[open]')){expand(false);close()}}
+    window.addEventListener('keydown',esc);return ()=>window.removeEventListener('keydown',esc)},[close]);
   const writeScope = useWrite();
   const regenerate = useWrite();
   if (!index.data) return <LoadState {...index} />;
   const { sheets } = index.data;
   const active = sheets.find(({ page }) => page === selected) ?? sheets[0];
-  const floorPath = active?.floorId ? `${projectPath}/floors/${encodeURIComponent(active.floorId)}` : undefined;
+
   const included = (sheet: Sheet) => pending[sheet.page] ?? !sheet.excludedFromDrafting;
   const editable = sheets.filter((sheet) => !sheet.floorId);
   const selectedEditable = editable.filter(included).length;
@@ -168,20 +192,27 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
     });
   }
 
-  return <>
-    {!!notice && <p role="status">{notice}</p>}
-    {index.data.canRegenerate && <div className="actions">
-      <button type="button" className="secondary" disabled={regenerate.busy || Boolean(index.data.plotVersionId)}
-        onClick={() => void regenerate.run<{ created: boolean }>(path + '/regenerate-plot', {}, (result) => {
-          setNotice(result.created ? 'CAD plot regenerated. Existing revisions are unchanged; save a new drafting revision to use the corrected plot.' : 'CAD plot is already up to date.');
-          index.reload();
-        })}>{regenerate.busy ? 'Regenerating CAD plot…' : index.data.plotVersionId ? 'CAD plot regenerated' : 'Regenerate CAD plot'}</button>
-      {regenerate.error && <p role="alert" className="error">{regenerate.error}</p>}
-    </div>}
-    {writeScope.error && <p className="error" role="alert">{writeScope.error}</p>}
-    <div className="sheet-workspace">
-      <nav className="panel sheet-sidebar" aria-label="Sheet index">
-        <h2>Sheets <span className="subtle">{sheets.length}</span></h2>
+  if(!active)return <p>No sheets were found.</p>;
+  const cad=index.data.cadSheets?.[active.page-1];
+  const plot=index.data.plotVersionId;
+  const linked=floors.filter(f=>f.linkedSheet===active.id&&f.source?.setId);
+  const current=linked.find(f=>f.id===focus);
+  const src=imageUrl(path,active.page,2000,plot);
+  const status=linked.some(f=>floorSetup(f)!=='Ready')?'Needs review':'Ready';
+  const thumbs=linked.length>0&&<div className="views"><h2>Sheet views</h2><div className="choices">
+    {linked.map(f=><button key={f.id} className={focus===f.id?'active':''} onClick={()=>{choose(f.id);close()}}>
+      <span aria-hidden="true">{!f.anchor&&f.number?<RevisionPreview base={projectPath} floor={f} src={src} fail={()=>{}}/>:<FocusView floor={f} src={src} fail={()=>{}}/>}</span>{f.name}
+    </button>)}
+  </div></div>;
+  return <div className="ps">
+    {drawer&&<button className="veil onlySmall" aria-label="Close sheet drawer" onClick={close}/>}
+    <section className={'panel rail'+(drawer?' opened':'')} aria-label="Sheet details">
+      <div>
+        <div className="row spread"><h2>Sheets</h2><small>{active.page} of {sheets.length}</small>
+          <button className="plain onlySmall" aria-label="Close sheets" onClick={close}>×</button></div>
+        {(multiple||sheets.length>1)&&picker}
+        <nav aria-label="Sheet index">
+        {sheets.length>1?<>
         <div className="sheet-scope-controls">
           <label className="inline"><input type="checkbox" checked={editable.length > 0 && selectedEditable === editable.length}
             ref={(input) => { if (input) input.indeterminate = selectedEditable > 0 && selectedEditable < editable.length; }}
@@ -205,7 +236,7 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
                 setPending((current) => ({ ...current, [sheet.page]: checked }));
               }} />
             <button className="sheet-row" aria-current={active?.page === sheet.page ? 'page' : undefined}
-              onClick={() => { select(sheet.page); setNotice(''); }}>
+              onClick={() => { choose(''); select(sheet.page); setNotice(''); }}>
               <img src={imageUrl(path, sheet.page, 200, index.data?.plotVersionId)} loading="lazy" alt="" />
               <span><strong>{sheet.sheetNumber || `Page ${sheet.page}`}</strong><small>{sheet.title || 'Title not found'}</small>
                 <small>{purposes[sheet.purpose]}</small></span>
@@ -214,26 +245,89 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
             </ol>
           </section>)}
         </div> : <p>No sheets were found.</p>}
-      </nav>
+
+        </>:<>
+          <div className="sheet"><img src={imageUrl(path,active.page,200,plot)} alt=""/>
+            <div><b>{active.sheetNumber||'Page '+active.page}</b><small>{active.title||'Title not found'}</small></div></div>
+          <label className="incl"><input type="checkbox" checked={included(active)} disabled={!!active.floorId||writeScope.busy}
+            title={active.floorId?'Unlink all floors in Floors before excluding this page.':undefined}
+            onChange={e=>setPending({[active.page]:e.target.checked})}/>Include for drafting</label>
+          {!!changes.length&&<button disabled={writeScope.busy} onClick={saveDraftingSheets}>Save drafting selection</button>}
+        </>}
+        </nav>
+        {writeScope.error&&<p role="alert">{writeScope.error}</p>}
+      </div>
+      <div><div className="row spread"><h2>Classification</h2><button className="plain" onClick={()=>review.current?.showModal()}>Edit</button></div>
+        <dl><div><dt>Purpose</dt><dd>{purposes[active.purpose]}</dd></div>
+        <div><dt>Floor range</dt><dd>{active.floorRange||'Not set'}</dd></div>
+        <div><dt>Source</dt><dd>{cad?'DWG · '+cad.layout:index.data.name.toLowerCase().endsWith('.dwg')?'DWG':'PDF'}</dd></div></dl></div>
+      <div><div className="row spread"><h2>Alignment</h2><button className="plain" onClick={()=>alignment.current?.showModal()}>Inspect <Icon k="arrow"/></button></div>
+        <dl><div><dt>Plot scale</dt><dd>{cad?'1:'+cad.scale:'See floor setup'}</dd></div>
+        <div><dt>Tolerance</dt><dd>2 mm</dd></div></dl></div>
+      {!narrow&&thumbs}
+      <div className="bottom"><div className="row spread"><h2>{active.linkedFloors.length} linked floor{active.linkedFloors.length===1?'':'s'}</h2>
+        {linked.length>0&&<span className={'chip dot '+(status==='Ready'?'success':'warning')}>{status}</span>}</div>
+        <button onClick={()=>location.assign(projectPath+'?tab=floors')}>View floors <Icon k="arrow"/></button></div>
+    </section>
+    <section className={'panel viewer'+(large?' full':'')}>
+      <h2 className="sr-only">Page {active.page}</h2>
+    {!!notice && <p role="status">{notice}</p>}
+
+      <Viewer key={active.id+focus} base={projectPath} src={src} current={current} linked={linked} choose={choose}
+        large={large} expand={expand} sheet={active} scale={cad?.scale} pending={!!changes.length}/>
+      {narrow&&thumbs&&<div className="onlySmall">{thumbs}</div>}
+    </section>
+    <dialog ref={alignment} className="planDialog" aria-label="Inspect alignment">
+      <button className="dismiss" aria-label="Close alignment" onClick={()=>alignment.current?.close()}>×</button>
+      <h2>Inspect alignment</h2>
+      <p>Sign-off requires at least three independent checkpoints per plan. Any deviation over 2 mm blocks approval.</p>
+      {linked.map(f=><p key={f.id}>{f.name} · {floorSetup(f)}</p>)}
+      {cad && <div className="cad-plan-details">
+        <p>DWG layout {cad.layout} · Main viewport 1:{cad.scale}</p>
+        {cad.dimensions.length > 0 && <details>
+          <summary>Native CAD dimensions ({cad.dimensions.length})</summary>
+          <table aria-label="Native CAD dimensions">
+            <thead><tr><th>Drawing label</th><th>CAD measurement (mm)</th></tr></thead>
+            <tbody>{cad.dimensions.map(({ id, label, lengthMm }) => <tr key={id}>
+              <td>{label || 'Unlabeled'} <small>({id})</small></td><td>{lengthMm.toFixed(2)}</td>
+            </tr>)}</tbody>
+          </table>
+        </details>}
+      </div>}
+
+    {index.data.canRegenerate && <div className="actions">
+      <button type="button" className="secondary" disabled={regenerate.busy || Boolean(index.data.plotVersionId)}
+        onClick={() => void regenerate.run<{ created: boolean }>(path + '/regenerate-plot', {}, (result) => {
+          setNotice(result.created ? 'CAD plot regenerated. Existing revisions are unchanged; save a new drafting revision to use the corrected plot.' : 'CAD plot is already up to date.');
+          index.reload();
+        })}>{regenerate.busy ? 'Regenerating CAD plot…' : index.data.plotVersionId ? 'CAD plot regenerated' : 'Regenerate CAD plot'}</button>
+      {regenerate.error && <p role="alert" className="error">{regenerate.error}</p>}
+    </div>}
+
+      <a href={projectPath+'?tab=floors'}>View floors →</a>
+    </dialog>
+    <dialog ref={review} className="planDialog" aria-label="Review sheet">
+      <button className="dismiss" aria-label="Close classification" onClick={()=>review.current?.close()}>×</button>
       {active && <SheetReview key={active.id} path={path} sheet={active} scopeBusy={writeScope.busy} includeForDrafting={included(active)}
-        floorPath={floorPath} projectPath={projectPath} cad={index.data.cadSheets?.[active.page - 1]} plotVersionId={index.data.plotVersionId}
+         plotVersionId={index.data.plotVersionId}
         onSaved={(floorCreated, updated) => {
           onOrganizationChanged(planSetOrder(sheets.map((sheet) => sheet.id === active.id ? { ...sheet, ...updated } : sheet)));
           if (floorCreated) setPending((current) => ({ ...current, [active.page]: true }));
           setNotice(floorCreated ? 'Sheet review saved and linked to a drafting floor.' : 'Sheet review saved.');
-          index.reload();
+          review.current?.close();index.reload();if(floorCreated)refreshProject();
         }} />}
-    </div>
-  </>;
+
+    </dialog>
+  </div>;
 }
 
-function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, projectPath, cad, plotVersionId, onSaved }: {
+function SheetReview({ path, sheet, scopeBusy, includeForDrafting, plotVersionId, onSaved }: {
   path: string; sheet: Sheet; scopeBusy: boolean; includeForDrafting: boolean;
-  floorPath?: string; projectPath: string; cad?: CadSheet; plotVersionId?: string | null; onSaved: (floorCreated: boolean, updated: SheetReviewFields) => void;
+  plotVersionId?: string | null; onSaved: (floorCreated: boolean, updated: SheetReviewFields) => void;
 }) {
   const [purpose, setPurpose] = useState<SheetPurpose>(sheet.purpose);
   const [createFloor, setCreateFloor] = useState(false);
-  const [zoom, setZoom] = useState(0);
+
   const [evidence, setEvidence] = useState<SheetEvidence>();
   const [previewError, setPreviewError] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -259,32 +353,13 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, pr
   }
   const [left, top, width, height] = evidence?.box ?? [];
 
-  return <div className="sheet-main">
-    <section className="panel">
-      <div className="page-title">
-        <h2>Page {sheet.page}</h2>
-        <div className="actions" aria-label="Preview zoom">
-          <button className="secondary" aria-label="Zoom out" disabled={zoom === 0} onClick={() => setZoom(zoom - 1)}>−</button>
-          <span>{zoom === 0 ? 'Fit' : zoom === 1 ? '150%' : '200%'}</span>
-          <button className="secondary" aria-label="Zoom in" disabled={zoom === 2} onClick={() => setZoom(zoom + 1)}>+</button>
-        </div>
-      </div>
-      {cad && <div className="cad-plan-details">
-        <p>DWG layout {cad.layout} · Main viewport 1:{cad.scale}</p>
-        {cad.dimensions.length > 0 && <details>
-          <summary>Native CAD dimensions ({cad.dimensions.length})</summary>
-          <table aria-label="Native CAD dimensions">
-            <thead><tr><th>Drawing label</th><th>CAD measurement (mm)</th></tr></thead>
-            <tbody>{cad.dimensions.map(({ id, label, lengthMm }) => <tr key={id}>
-              <td>{label || 'Unlabeled'} <small>({id})</small></td><td>{lengthMm.toFixed(2)}</td>
-            </tr>)}</tbody>
-          </table>
-        </details>}
-      </div>}
+  return <>
+    <h2>Review sheet</h2>
+    {evidence&&<div>
       {previewError && <p role="alert">The page preview could not load. <button className="secondary" onClick={() => { setPreviewError(false); setRetry(retry + 1); }}>Retry preview</button></p>}
       <div className="sheet-preview">
-        <div className="sheet-image" style={{ width: `${100 + zoom * 50}%` }}>
-          <img src={`${imageUrl(path, sheet.page, imageWidths[zoom] ?? 800, plotVersionId)}&retry=${retry}`} alt={`Drawing on page ${sheet.page}`}
+        <div className="sheet-image" >
+          <img src={`${imageUrl(path, sheet.page, 1400, plotVersionId)}&retry=${retry}`} alt={`Drawing on page ${sheet.page}`}
             onError={() => setPreviewError(true)} onLoad={() => setPreviewError(false)} />
           {evidence && !previewError && <span className="sheet-evidence-box" style={{
             left: `${(left ?? 0) * 100}%`, top: `${(top ?? 0) * 100}%`,
@@ -293,12 +368,7 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, pr
         </div>
       </div>
       {evidence && <p className="evidence-text" role="status">Page {evidence.page} · {evidence.text}</p>}
-    </section>
-    <section className="panel">
-      <div className="page-title">
-        <h2>Review sheet</h2>
-        {floorPath && sheet.linkedFloors.length === 1 && <a className="primary-link" href={floorPath + '/draft'}>Open drawing</a>}
-      </div>
+    </div>}
       <form className="form-stack" onSubmit={save}>
         <div className="sheet-fields">
           <div><label>Sheet number<input name="sheetNumber" defaultValue={sheet.sheetNumber ?? ''} maxLength={40} /></label>{source('sheetNumber')}</div>
@@ -310,15 +380,7 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, pr
           }}>{sheetPurposes.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>{source('purpose')}</div>
           <div><label>Floor or level range<input name="floorRange" defaultValue={sheet.floorRange ?? ''} maxLength={80} /></label>{source('floorRange')}</div>
         </div>
-        {floorPath && sheet.linkedFloors.length === 1 && <p>To exclude this page from drafting, unlink it in <a href={floorPath + '/setup'}>Floor setup</a>.</p>}
-        {sheet.linkedFloors.length > 1 && <div className="form-stack">
-          <strong>Linked drafting floors ({sheet.linkedFloors.length})</strong>
-          {sheet.linkedFloors.map((floor) => <div className="actions" key={floor.id}>
-            <a href={projectPath + '/floors/' + floor.id + '/draft'}>Open {floor.name}</a>
-            <a href={projectPath + '/floors/' + floor.id + '/setup'}>Setup {floor.name}</a>
-          </div>)}
-          <p>Each floor has its own calibration and drawing revisions. Unlink every floor before excluding this sheet.</p>
-        </div>}
+        {sheet.linkedFloors.length>0&&<p>Linked drafting floors ({sheet.linkedFloors.length})</p>}
         {mayCreateFloor && <>
           <label className="inline"><input type="checkbox" checked={createFloor} disabled={purpose !== 'floor_plan'}
             onChange={(event) => setCreateFloor(event.target.checked)} />{sheet.floorId ? 'Create another drafting floor from this sheet' : 'Create a drafting floor from this sheet'}</label>
@@ -327,48 +389,55 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, pr
         {write.error && <p className="error" role="alert">{write.error}</p>}
         <button disabled={write.busy || scopeBusy}>{write.busy ? 'Saving…' : 'Save sheet'}</button>
       </form>
-    </section>
-  </div>;
+  </>;
 }
 
-export function SourcePreview({base,floors}:{base:string;floors:ProjectDetails['floors']}){
-  const linked=floors.filter(f=>f.source?.fileName);
-  const [focus,setFocus]=useState('');
-  const floor=linked.find(f=>f.id===focus)??linked[0];
-  const source=floor?.source;
-  if(!source||!floor)return <a href={base+'/plans'}>Manage plan sets</a>;
-  return <section className="panel planPreview">
-    <div className="sectionLine">
-      <div><h2>{source.sheetNumber||'Page '+source.page}</h2><p className="sub">{source.fileName}</p></div>
-      <select aria-label="Plan view" value={focus} onChange={event=>setFocus(event.target.value)}>
-        <option value="">Full sheet</option>
-        {linked.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
-      </select>
-    </div>
-    <PreviewImage key={source.setId+':'+source.page} base={base} floor={floor} focused={!!focus}/>
-    <div className="split"><small>Source preview · {focus?floor?.name:'Full sheet'}</small>
-      <div className="tools"><a href={base+'/plans?set='+source.setId+'&page='+source.page}>Manage plan sets</a>
-        {focus&&<a href={base+'/floors/'+focus+'/draft'}>Open drawing</a>}
-        <button onClick={()=>location.assign('?tab=floors')}>View floors →</button></div>
-    </div>
-  </section>;
-}
-
-type PreviewFloor=ProjectDetails['floors'][number];
-function PreviewImage({base,floor,focused}:{base:string;floor:PreviewFloor;focused:boolean}){
-  const {setId,page}=floor.source!;
-  const path=base+'/plan-sets/'+setId;
-  const index=useLoad<PlanIndex>(path+'/sheets');
+function Viewer({base,src,current,linked,choose,large,expand,sheet,scale,pending}:{
+  base:string;src:string;current:PreviewFloor|undefined;linked:PreviewFloor[];choose:(id:string)=>void;
+  large:boolean;expand:(v:boolean)=>void;sheet:Sheet;scale:number|undefined;pending:boolean;
+}){
+  const [angle,rotate]=useState(0);
+  const [zoom,setZoom]=useState(1);
+  const [pos,move]=useState({x:0,y:0});
   const [failed,fail]=useState(false);
-  if(!index.data)return <LoadState {...index}/>;
-  const src=imageUrl(path,page,2000,index.data.plotVersionId);
-  return failed?<p role="alert">Preview unavailable. Open Manage plan sets to review this sheet.</p>:
-    <a className="paper" href={src} target="_blank" rel="noreferrer">
-      {focused&&floor.number?<RevisionPreview key={floor.id} base={base} floor={floor} src={src} fail={()=>fail(true)}/>:
-        focused?<FocusView floor={floor} src={src} fail={()=>fail(true)}/>:
-        <img alt={'Source plan page '+page} src={src} onError={()=>fail(true)}/>}
-    </a>;
+  const [retry,refresh]=useState(0);
+  const canvas=useRef<HTMLDivElement>(null);
+  const drag=useRef<{x:number;y:number}|null>(null);
+  const url=src+'&retry='+retry;
+  function fit(){setZoom(1);move({x:0,y:0})}
+  function change(f:number){setZoom(z=>Math.min(10,Math.max(.5,z*f)))}
+  useEffect(()=>{
+    const el=canvas.current;
+    function wheel(e:WheelEvent){e.preventDefault();change(e.deltaY<0?1.15:1/1.15)}
+    el?.addEventListener('wheel',wheel,{passive:false});
+    return ()=>el?.removeEventListener('wheel',wheel);
+  },[]);
+  return <>
+    <div className="viewer-toolbar">
+      <div className="row"><select aria-label="Plan view" value={current?.id??''} onChange={e=>choose(e.target.value)}>
+        <option value="">Full sheet</option>{linked.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
+      </select><button aria-label="Rotate view" onClick={()=>{rotate((angle+90)%360);fit()}}>↻</button></div>
+      <div className="row"><button aria-label="Zoom out" onClick={()=>change(.8)}>−</button>
+        <button onClick={fit}>Fit</button><button aria-label="Zoom in" onClick={()=>change(1.25)}><Icon k="plus"/></button>
+        <button aria-label={large?'Restore viewer':'Expand viewer'} onClick={()=>{expand(!large);fit()}}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
+        </button></div>
+    </div>
+    <div className="canvas" ref={canvas} onPointerDown={e=>{
+        e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX-pos.x,y:e.clientY-pos.y}
+      }} onPointerMove={e=>{if(drag.current)move({x:e.clientX-drag.current.x,y:e.clientY-drag.current.y})}}
+      onLostPointerCapture={()=>{drag.current=null}}>
+      {failed?<button onClick={()=>{refresh(retry+1);fail(false)}}>Retry preview</button>:
+        <div className={'plot'+(angle%180?' sideways':'')} style={{transform:'translate('+pos.x+'px,'+pos.y+'px) rotate('+angle+'deg) scale('+zoom+')'}}>
+          {current?current.number?<RevisionPreview base={base} floor={current} src={url} fail={()=>fail(true)}/>:
+            <FocusView floor={current} src={url} fail={()=>fail(true)}/>:<img src={url} draggable={false} alt={'Source plan page '+sheet.page} onError={()=>fail(true)}/>}
+        </div>}
+    </div>
+    <div className="vfoot"><span><b>{sheet.sheetNumber||'Page '+sheet.page}</b>{scale?' · 1:'+scale:''}</span>
+      <span className="hint">Drag to pan</span><span>{pending?'Unsaved':sheet.excludedFromDrafting?'Excluded':'Included'}</span><b>{Math.round(zoom*100)}%</b></div>
+  </>;
 }
+
 type PreviewProps={floor:PreviewFloor;src:string;fail:()=>void};
 function RevisionPreview({base,...props}:PreviewProps & {base:string}){
   const {floor}=props;
@@ -379,6 +448,7 @@ function RevisionPreview({base,...props}:PreviewProps & {base:string}){
 
 // Camera only. Never write preview coordinates back into the drawing or calibration.
 function FocusView({floor,src,fail,revision}:PreviewProps & {revision?:Revision|null}){
+  const clip=useId().replace(/:/g,'');
   const {width:w,height:h}=floor.source!;
   const t=revision?.transform;
   const points=t?.status==='confirmed'&&t.sourcePageId===floor.linkedSheet&&revision?.mappingVersion===floor.mappingVersion
@@ -395,7 +465,7 @@ function FocusView({floor,src,fail,revision}:PreviewProps & {revision?:Revision|
   const x=Math.max(0,Math.min(w-width,(left+right-width)/2));
   const y=Math.max(0,Math.min(h-height,(top+bottom-height)/2));
   return <svg role="img" aria-label={floor.name+' source preview'} viewBox={'0 0 '+width+' '+height}>
-    <defs><clipPath id="planWindow"><rect width={width} height={height}/></clipPath></defs>
-    <g clipPath="url(#planWindow)"><image x={-x} y={-y} href={src} width={w} height={h} onError={fail}/></g>
+    <defs><clipPath id={clip}><rect width={width} height={height}/></clipPath></defs>
+    <g clipPath={'url(#'+clip+')'}><image x={-x} y={-y} href={src} width={w} height={h} onError={fail}/></g>
   </svg>;
 }

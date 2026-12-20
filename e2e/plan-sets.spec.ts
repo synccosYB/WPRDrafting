@@ -70,10 +70,21 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('link', { name: /Plan review fixture/ }).click();
   await page.getByRole('navigation',{name:'Project sections'}).getByRole('link', { name: 'Plan Sets' }).click();
+  const openSheets=async()=>{
+    if(page.viewportSize()!.width<=940){
+      const sheetsButton=page.getByRole('button',{name:'Sheets',exact:true});
+      await sheetsButton.waitFor();
+      if(await sheetsButton.getAttribute('aria-expanded')!=='true')await sheetsButton.click();
+    }
+  };
+  const editSheet=()=>page.getByRole('button',{name:'Edit',exact:true}).click();
+  await page.getByRole('button',{name:'Upload plans'}).click();
   await expect(page.getByLabel('Choose PDFs')).toHaveAccessibleDescription(`Uploading to Plan review fixture (${id})`);
   await page.getByLabel('Choose PDFs').setInputFiles({
     name: 'Fixture architectural.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()),
   });
+  await expect(page.getByRole('dialog',{name:'Upload plans'})).toBeHidden({timeout:18000});
+  await openSheets();
   const sheetList = page.getByRole('navigation', { name: 'Sheet index' });
   await expect.poll(async () => {
     const retry = page.getByRole('button', { name: 'Try again', exact: true });
@@ -99,6 +110,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByRole('status').filter({ hasText: 'Drafting sheets saved.' })).toBeVisible();
   await expect(saveSelection).toBeDisabled();
   await page.reload();
+  await openSheets();
   await expect(sheetList.getByRole('listitem')).toHaveCount(50);
   await expect(secondSheet).not.toBeChecked();
   await expect(firstSheet).toBeChecked();
@@ -107,6 +119,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('status').filter({ hasText: 'Drafting sheets saved.' }).waitFor();
   await expect(sheetList.getByText('3 of 50 for drafting', { exact: true })).toBeVisible();
   await sheetList.getByRole('button', { name: /^A-101 / }).click();
+  await editSheet();
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('FIRST FLOOR PLAN');
   await page.getByRole('button', { name: 'Read from plan', exact: true }).first().click();
   await expect(page.getByText('Page 1 · SHEET NO: A-101', { exact: true })).toBeVisible();
@@ -120,15 +133,20 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByLabel('Floor name').fill('First floor');
   await page.getByRole('button', { name: 'Save sheet', exact: true }).click();
   await expect(page.getByText('Sheet review saved and linked to a drafting floor.')).toBeVisible();
-  await openLinkedDrawing.click();
+  const viewFloors=()=>page.getByRole('button',{name:'View floors',exact:true}).click();
+  await viewFloors();
+  await page.getByRole('link',{name:'Open drawing for First floor'}).click();
   await expect(page.getByRole('heading', { name: 'First floor', exact: true })).toBeVisible();
   await expect(page.getByRole('img', { name: 'Drawing canvas' })).toBeVisible();
   await expect(page).toHaveURL(/\/floors\/[^/]+\/draft$/);
   const linkedDrawingUrl = page.url();
   await page.goBack();
+  await page.goBack();
+  await openSheets();
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   await expect(firstSheet).toBeDisabled();
-  await linkedFloorSetup.click();
+  await viewFloors();
+  await page.getByRole('link',{name:/^Set up First floor/}).click();
   await expect(page).toHaveURL(linkedDrawingUrl.replace(/\/draft$/, '/setup'));
   await expect(page.getByRole('button', { name: 'Unlink sheet', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Continue to floor details' }).click();
@@ -609,20 +627,33 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
 
   // Reuse the original, now-unlinked source page for two independent typical floors.
   await page.goto(`/projects/${id}/plans`);
+  await openSheets();
   await sheetList.getByRole('button', { name: /^A-101 / }).click();
+  await editSheet();
   await page.getByLabel('Create a drafting floor from this sheet').check();
   await page.getByLabel('Floor name', { exact: true }).fill('QA typical third floor');
   await page.getByRole('button', { name: 'Save sheet', exact: true }).click();
+  await expect(page.getByRole('dialog',{name:'Review sheet'})).toBeHidden();
+  await editSheet();
   await expect(page.getByLabel('Create another drafting floor from this sheet')).toBeVisible();
   await page.getByLabel('Create another drafting floor from this sheet').check();
   await page.getByLabel('Floor name', { exact: true }).fill('QA typical fourth floor');
   await page.getByRole('button', { name: 'Save sheet', exact: true }).click();
-  await expect(page.getByText('Linked drafting floors (2)', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading',{name:'2 linked floors'})).toBeVisible();
   await expect(sheetList.getByRole('listitem')).toHaveCount(50);
-  await expect(page.getByRole('link', { name: 'Open QA typical third floor' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open QA typical fourth floor' })).toBeVisible();
-  const referenceSetup = await page.getByRole('link', {name:'Setup QA typical third floor'}).getAttribute('href');
-  const targetSetup = await page.getByRole('link', {name:'Setup QA typical fourth floor'}).getAttribute('href');
+  await viewFloors();
+  await expect(page.getByRole('heading',{name:'Floors',exact:true})).toBeVisible();
+  async function setupUrl(name:string){
+    const link=page.getByRole('link',{name:'Open drawing for '+name,exact:true});
+    if(!await link.isVisible()){
+      const next=page.getByRole('button',{name:'Next floors',exact:true});
+      await page.getByRole('button',{name:await next.isEnabled()?'Next floors':'Previous floors',exact:true}).click();
+    }
+    await expect(link).toBeVisible();
+    return page.getByRole('link',{name:'Set up '+name}).getAttribute('href');
+  }
+  const referenceSetup=await setupUrl('QA typical third floor');
+  const targetSetup=await setupUrl('QA typical fourth floor');
   expect(referenceSetup).toBeTruthy();
   expect(targetSetup).toBeTruthy();
   const refCalibration = await page.request.post('/api'+referenceSetup!.replace(/\/setup$/, '/calibration'), {
@@ -636,6 +667,12 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByRole('img',{name:'QA typical third floor source preview'})).toBeVisible();
   await page.getByRole('combobox',{name:'Plan view'}).selectOption({label:'Full sheet'});
   await expect(page.getByRole('img',{name:/Source plan page/})).toBeVisible();
+  await page.getByRole('button',{name:'Zoom in'}).click();
+  await expect(page.getByText('125%',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Rotate view'}).click();
+  await page.getByRole('button',{name:'Expand viewer'}).click();
+  await page.getByRole('button',{name:'Restore viewer'}).click();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(0);
   await page.goto(targetSetup!);
   const optionsResponse = page.waitForResponse(r=>r.url().endsWith('/grid-alignment')&&r.request().method()==='GET');
   await page.getByRole('button',{name:'3. Calibration'}).click();

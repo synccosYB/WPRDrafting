@@ -1,5 +1,5 @@
 export function Wordmark() {
-  return <img className="wordmark" src="/brand/wpr-drafting.png" alt="WPR Drafting" />;
+  return <img className="wordmark" src="/brand/wpr-clear.svg" alt="WPR Drafting" />;
 }
 
 export function AppFooter() {

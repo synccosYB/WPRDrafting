@@ -7,13 +7,11 @@ import type { Account } from './api.ts';
 import { ProjectRiserSettings } from './riser-workspace.tsx';
 import { HeatingSystemControl } from './heating-system.tsx';
 import { RiserSchedule } from './riser-schedule.tsx';
-import { ProjectArchiveOpen } from './project-archive.tsx';
 import { DrawingSetExport } from './drawing-set-export.tsx';
 import { BuildingModel } from './building-model.tsx';
 
 export const dateFormat = new Intl.DateTimeFormat('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
 type Project = { id: string; code: string; name: string; address: string | null };
-type ProjectRow = Project & { floorCount: number; lastSaved: string | null };
 type Directory = Account & { invited: boolean };
 
 export function LoadState({ error, reload }: { error?: Error; reload: () => void }) {
@@ -24,45 +22,7 @@ export function LoadState({ error, reload }: { error?: Error; reload: () => void
   return <p className="error load-error" role="alert">{error.message} <button className="secondary" onClick={reload}>Try again</button></p>;
 }
 
-type ProjectListProps = { actor: Account; query: string; page: number; setPage: (page: number) => void };
-
-export function ProjectList({ actor, query, page, setPage }: ProjectListProps) {
-  const [create, setCreate] = useState(false);
-  const items = useLoad<{ projects: ProjectRow[]; hasNext: boolean }>(`/projects?page=${page}&q=${encodeURIComponent(query)}`);
-
-  return <>
-    <div className="page-title"><h1>Projects</h1>
-      <div className="actions">{actor.role === 'admin' && <button onClick={() => setCreate(true)}>New project</button>}<ProjectArchiveOpen admin={actor.role==='admin'}/></div>
-    </div>
-    {create && <ProjectForm close={() => setCreate(false)} />}
-    <section className="panel data-panel" aria-label="Project list">
-      {!items.data ? <LoadState {...items} /> : items.data.projects.length === 0 ? (
-        <p className="empty-state">{query ? 'No projects match that search.' :
-          actor.role === 'admin' ? 'No projects yet. Use New project to add one.' : 'No projects are assigned to you yet.'}</p>
-      ) : <table className="responsive-table project-table" role="table">
-        <thead role="rowgroup"><tr role="row">
-          <th role="columnheader">Project</th><th role="columnheader">Address</th><th role="columnheader">Floors</th>
-          <th role="columnheader">Last saved drawing</th><th role="columnheader">Status</th>
-        </tr></thead>
-        <tbody role="rowgroup">{items.data.projects.map((project) => <tr role="row" key={project.id}>
-          <td role="cell" className="primary-cell"><a href={`/projects/${project.id}`} className="project-name" title={project.name}>{project.name}</a>
-            <span className="cell-secondary">{project.code}</span></td>
-          <td role="cell" data-label="Address">{project.address ?? '—'}</td>
-          <td role="cell" data-label="Floors">{project.floorCount}</td>
-          <td role="cell" data-label="Last saved drawing">{project.lastSaved ? dateFormat.format(new Date(project.lastSaved)) : '—'}</td>
-          <td role="cell" data-label="Status"><span className={`status-chip ${project.lastSaved ? 'status-info' : 'status-warning'}`}>{project.lastSaved ? 'Drafting' : 'Setting up'}</span></td>
-        </tr>)}</tbody>
-      </table>}
-      {(page > 1 || items.data?.hasNext) && <nav className="actions pagination" aria-label="Project pages">
-        <button className="secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
-        <span>Page {page}</span>
-        <button className="secondary" disabled={!items.data?.hasNext} onClick={() => setPage(page + 1)}>Next</button>
-      </nav>}
-    </section>
-  </>;
-}
-
-function ProjectForm({ close, initial }: { close: () => void; initial?: ProjectDetails }) {
+export function ProjectForm({ close, initial }: { close: () => void; initial?: ProjectDetails }) {
   const directory = useLoad<Directory[]>('/users');
   const write = useWrite();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -116,7 +76,7 @@ function ProjectForm({ close, initial }: { close: () => void; initial?: ProjectD
   </dialog>;
 }
 
-type ProjectDetails = {
+export type ProjectDetails = {
   project: Project;
   members: { id: string; name: string }[];
   floors: { id: string; name: string; linkedSheet: string | null; number: number | null; calibrated: boolean; detailsConfirmed: boolean; reviewStatus: ReviewStatus }[];
@@ -164,7 +124,7 @@ export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
           <tbody role="rowgroup">{floors.map((floor) => <tr role="row" key={floor.id}>
             <td role="cell" className="primary-cell">{floor.name}</td>
             <td role="cell" data-label="Setup"><span className={`status-chip ${floor.calibrated && floor.detailsConfirmed ? 'status-success' : 'status-warning'}`}>
-              {!floor.linkedSheet ? 'Sheet missing' : !floor.calibrated ? 'Needs calibration' : !floor.detailsConfirmed ? 'Needs review' : 'Ready'}</span></td>
+              {floorSetup(floor)}</span></td>
             <td role="cell" data-label="Latest revision">{floor.number ?
               <><a href={`/projects/${id}/floors/${floor.id}/revisions?revision=${floor.number}`}>Revision {floor.number}</a>
                 <span className="floor-review-status">{reviewLabels[floor.reviewStatus]}</span></> : '—'}</td>
@@ -179,4 +139,8 @@ export function ProjectHome({ id, actor }: { id: string; actor: Account }) {
     <RiserSchedule projectId={id} />
     <DrawingSetExport projectId={id} floors={floors} />
   </>;
+}
+
+export function floorSetup(floor:ProjectDetails['floors'][number]){
+  return !floor.linkedSheet?'Sheet missing':!floor.calibrated?'Needs calibration':!floor.detailsConfirmed?'Needs review':'Ready';
 }

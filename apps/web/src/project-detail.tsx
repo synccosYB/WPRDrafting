@@ -102,7 +102,7 @@ export function ProjectHome({id,plans,...props}:Props & {id:string;plans:boolean
     </main>
   </ProjectShell>
   {edit&&state.data&&<ProjectForm initial={state.data} close={()=>setEdit(false)}/>}
-  <dialog ref={dialog} className="project-dialog" aria-label="New floor" onCancel={e=>{if(write.busy)e.preventDefault()}}>
+  {(current===0||current===2)&&<dialog ref={dialog} className="project-dialog" aria-label="New floor" onCancel={e=>{if(write.busy)e.preventDefault()}}>
     <div className="dialog-header"><h2>New floor</h2></div>
     <form onSubmit={event=>{
       event.preventDefault();
@@ -114,7 +114,7 @@ export function ProjectHome({id,plans,...props}:Props & {id:string;plans:boolean
       <div className="actions dialog-actions"><button type="button" className="secondary" disabled={write.busy} onClick={()=>dialog.current?.close()}>Cancel</button>
         <button disabled={write.busy}>Create floor</button></div>
     </form>
-  </dialog></>;
+  </dialog>}</>;
 }
 
 function ProjectSettings({id,overview}:{id:string;overview:boolean}){

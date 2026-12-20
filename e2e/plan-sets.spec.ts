@@ -631,6 +631,11 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
       handedness:-1,rotationDegrees:90,check:{sheet:{x:80,y:40},expected:{x:700,y:900}}}},
   });
   expect(refCalibration.status()).toBe(200);
+  await page.goto(`/projects/${id}?tab=plans`);
+  await page.getByRole('combobox',{name:'Plan view'}).selectOption({label:'QA typical third floor'});
+  await expect(page.getByRole('img',{name:'QA typical third floor source preview'})).toBeVisible();
+  await page.getByRole('combobox',{name:'Plan view'}).selectOption({label:'Full sheet'});
+  await expect(page.getByRole('img',{name:/Source plan page/})).toBeVisible();
   await page.goto(targetSetup!);
   const optionsResponse = page.waitForResponse(r=>r.url().endsWith('/grid-alignment')&&r.request().method()==='GET');
   await page.getByRole('button',{name:'3. Calibration'}).click();

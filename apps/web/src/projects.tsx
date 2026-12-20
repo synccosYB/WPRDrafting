@@ -72,7 +72,7 @@ export function ProjectForm({ close, initial }: { close: () => void; initial?: P
 export type ProjectDetails = {
   project: Project;
   members: { id: string; name: string }[];
-  floors: { id: string; name: string; linkedSheet: string | null; source?: {sheetNumber:string|null;setId:string;page:number;fileName:string}|null; number: number | null; calibrated: boolean; detailsConfirmed: boolean; reviewStatus: ReviewStatus }[];
+  floors: { id: string; name: string; linkedSheet: string | null; mappingVersion?:number; anchor?:{x:number;y:number}|null; source?: {width:number;height:number;sheetNumber:string|null;setId:string;page:number;fileName:string}|null; number: number | null; calibrated: boolean; detailsConfirmed: boolean; reviewStatus: ReviewStatus }[];
 };
 
 export function floorSetup(floor:ProjectDetails['floors'][number]){

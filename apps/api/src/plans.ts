@@ -96,11 +96,18 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     if(!sha||levels.some(l=>l.row.file.dwgSha256!==sha))throw new RequestError(422,'This scan requires one shared DWG.');
     const bytes=await requireStorage().read(`plans/projects/${projectId}/cad/${sha}.dwg`);
     if(!bytes||digest(bytes)!==sha)throw new RequestError(409,'DWG checksum mismatch.');
-    const hits=await scanFixtures(bytes,sha);
+    const {hits,dimensions}=await scanFixtures(bytes,sha);
     const found=levels.flatMap(({level,row})=>hits.filter(h=>h.layout===row.file.cadSheets?.[row.page-1]?.layout)
       .map(h=>({...h,level,point:sheetToWorldRaw(h.point,row.cal.transform),check:h.check?sheetToWorldRaw(h.check,row.cal.transform):null})));
     const next=prior.study.detection?verifyStudy(prior.study,found,sha):locateFixtures(prior.study,found,sha);
     if(!next.detection?.placed)throw new RequestError(422,'No supported fixture symbols matched the calibrated proposal.');
+    if(next.detection.checks){
+      const sheets=levels.map(({row})=>row.file.cadSheets?.[row.page-1]);
+      next.detection.dimensions=dimensions.filter(d=>sheets.some(s=>s?.layout===d.layout)).map(d=>{
+        const original=sheets.find(s=>s?.layout===d.layout)?.dimensions.find(x=>x.id===d.handle);
+        return {...d,explained:d.explained&&original?.label===d.label&&original.lengthMm===d.native};
+      });
+    }
     return db.transaction(async tx=>{
       const [project]=await tx.select({id:projects.id}).from(projects).where(eq(projects.id,projectId)).for('update');
       const [current]=await tx.select().from(plumbingStudies).where(eq(plumbingStudies.projectId,projectId));

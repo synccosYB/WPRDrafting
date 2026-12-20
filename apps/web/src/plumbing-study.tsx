@@ -58,12 +58,16 @@ function Study({floor,preview,source,study,url}:Props&{source:string;study:Plumb
     {last&&!stale&&controls===last.controls&&!detection&&<button type="button" disabled={write.busy}
       onClick={()=>void write.run<PlumbingStudy>(url+'/detect',{source,version:last.version},next=>{edit(next.controls);save(next)})}>
       {write.busy?'Processing…':'Detect DWG fixtures and save coordinated proposal'}</button>}
-    {last&&detection&&!detection.checks&&<button type="button" disabled={write.busy}
+    {last&&detection&&!detection.dimensions&&<button type="button" disabled={write.busy}
       onClick={()=>void write.run<PlumbingStudy>(url+'/detect',{source,version:last.version},next=>{edit(next.controls);save(next)})}>
       {write.busy?'Verifying…':'Verify against DWG and coordinate pipes'}</button>}
     {detection&&<>
       {network?<><strong>{rows.length-review.length} of {rows.length} fixture symbols verified within 2 mm · {review.length} to review</strong>
       <p>{runs.length} branches · {network.sections.filter(e=>e.level===key&&e.ids.length>1).length} shared pipe sections · {runs.filter(a=>a.issues.length).length} paths flagged. 100 mm centerline screen only. Verify actual outlet offsets, fittings and structural clearances before approval.</p>
+      {detection.dimensions&&<details><summary>Shared DWG · {detection.dimensions.filter(d=>d.explained).length} rounding differences explained · {detection.dimensions.filter(d=>!d.explained).length} require review</summary>
+        <p>Numeric architectural labels over 2 mm from geometry across linked sheets. Use native lengths. Exclude these labels from 2 mm validation. Source annotations are unchanged.</p>
+        <div style={{maxHeight:240,overflow:'auto'}}>{detection.dimensions.map(d=><p key={d.layout+'/'+d.handle}>{d.handle} · {d.label} · native {d.native.toFixed(4)} mm · difference {d.delta.toFixed(4)} mm · {d.explained?'DWG rounding to '+d.step+' in':'Confirm dimension'}</p>)}</div>
+      </details>}
       <details><summary>DWG evidence · {detection.sha.slice(0,12)}</summary>
         {rows.map(r=><p key={r.id}>{r.id} · {r.handle} · {detection.checks?.[r.id]?.method} · {detection.checks?.[r.id]?.error?.toFixed(4)??'unresolved'} mm</p>)}
       </details></>:<><strong>{detection.placed} CAD placements across project · Review required</strong>

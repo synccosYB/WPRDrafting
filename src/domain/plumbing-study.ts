@@ -1,5 +1,5 @@
 // Concept geometry only. All coordinates are in the shared calibrated grid, in mm.
-export type PlumbingStudy = {version:number; source:string; controls:string; detection?:{checks?:Record<string,{method:string;error:number|null;review:boolean}>;sha:string;original:string;placed:number;flags:Record<string,string>;unmatched:string[]}};
+export type PlumbingStudy = {version:number; source:string; controls:string; detection?:{dimensions?:{layout:string;handle:string;label:string;native:number;delta:number;step:number;explained:boolean}[];checks?:Record<string,{method:string;error:number|null;review:boolean}>;sha:string;original:string;placed:number;flags:Record<string,string>;unmatched:string[]}};
 export function proposePlumbing(text:string) {
   const floors=new Map<string,number>(), stacks=new Map<string,{x:number;y:number}>();
   const ids=new Set<string>();

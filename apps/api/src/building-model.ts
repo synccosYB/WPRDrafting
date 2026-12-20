@@ -20,7 +20,7 @@ import { coordinationAiRuns, coordinationAiResults } from './schema.ts';
 import { projectVisibility } from './workspace.ts';
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
-async function snapshot(tx: Tx, id: string) {
+export async function snapshot(tx: Tx, id: string) {
   const [grid] = await tx.select().from(projectGrids).where(eq(projectGrids.projectId, id));
   const floorRows = await tx.select().from(floors).where(eq(floors.projectId, id));
   const revisions = await tx.selectDistinctOn([floorRevisions.floorId], { revision: floorRevisions })
@@ -58,7 +58,7 @@ const draft=z.object({
 });
 const writeSchema=z.object({requestId:uuid,baseVersion:z.number().int().nonnegative(),sourceSnapshotKey:z.string().min(1).max(500000),draft});
 
-const hashText=(s:string)=>createHash('sha256').update(s).digest('hex');
+export const hashText=(s:string)=>createHash('sha256').update(s).digest('hex');
 const proposalReviewSchema=z.object({requestId:uuid,baseVersion:z.number().int().nonnegative(),
   sourcePin:z.string().regex(/^[a-f0-9]{64}$/),proposalId:z.string().regex(/^[a-f0-9]{64}$/),
   decision:z.enum(['apply','dismiss']),reason:z.string().trim().min(1).max(1000)});

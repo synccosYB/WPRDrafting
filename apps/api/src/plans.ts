@@ -1,3 +1,8 @@
+import { scanFixtures } from './plan-dwg.ts';
+import { snapshot, hashText } from './building-model.ts';
+import { floorCalibrations, plumbingStudies } from './schema.ts';
+import { proposePlumbing, locateFixtures } from '../../../src/domain/plumbing-study.ts';
+import { sheetToWorldRaw } from '../../../src/domain/calibration.ts';
 import multipart from '@fastify/multipart';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -68,6 +73,43 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       .innerJoin(planFiles, eq(planSets.fileId, planFiles.id))
       .where(and(eq(planSets.id, setId), eq(planSets.projectId, projectId)));
   }
+
+  app.post('/api/projects/:projectId/plumbing-study/detect',async request=>{
+    const {projectId}=readInput(projectParams,request.params);
+    await requireProject(request,projectId);
+    const {version,source}=writeInput(requestSchema.extend({version:z.number().int().positive(),source:z.string().length(64)}),request);
+    const [prior]=await db.select().from(plumbingStudies).where(eq(plumbingStudies.projectId,projectId));
+    if(!prior||prior.study.source!==source||prior.study.version!==version)throw new RequestError(409,'Refresh the project proposal.');
+    const study=proposePlumbing(prior.study.controls);
+    const mapped=await db.select({name:floors.name,page:planSheets.page,file:planFiles,cal:floorCalibrations})
+      .from(floors).innerJoin(planSheets,eq(floors.sourcePageId,planSheets.id))
+      .innerJoin(planSets,eq(planSheets.planSetId,planSets.id))
+      .innerJoin(planFiles,eq(planSets.fileId,planFiles.id))
+      .innerJoin(floorCalibrations,and(eq(floorCalibrations.floorId,floors.id),eq(floorCalibrations.mappingVersion,floors.mappingVersion)))
+      .where(and(eq(floors.projectId,projectId),eq(planSets.projectId,projectId))).orderBy(desc(floorCalibrations.id));
+    const levels=[...study.floors.keys()].map(level=>{
+      const row=mapped.find(r=>r.name.trim().replace(/\s+/g,'_')===level);
+      if(!row?.file.dwgSha256||row.cal.transform.status!=='confirmed')throw new RequestError(422,'Confirm each DWG floor calibration first.');
+      return {level,row};
+    });
+    const sha=levels[0]?.row.file.dwgSha256;
+    if(!sha||levels.some(l=>l.row.file.dwgSha256!==sha))throw new RequestError(422,'This scan requires one shared DWG.');
+    const bytes=await requireStorage().read(`plans/projects/${projectId}/cad/${sha}.dwg`);
+    if(!bytes||digest(bytes)!==sha)throw new RequestError(409,'DWG checksum mismatch.');
+    const hits=await scanFixtures(bytes,sha);
+    const found=levels.flatMap(({level,row})=>hits.filter(h=>h.layout===row.file.cadSheets?.[row.page-1]?.layout)
+      .map(h=>({...h,level,point:sheetToWorldRaw(h.point,row.cal.transform)})));
+    const next=locateFixtures(prior.study,found,sha);
+    if(!next.detection?.placed)throw new RequestError(422,'No supported fixture symbols matched the calibrated proposal.');
+    return db.transaction(async tx=>{
+      const [project]=await tx.select({id:projects.id}).from(projects).where(eq(projects.id,projectId)).for('update');
+      const [current]=await tx.select().from(plumbingStudies).where(eq(plumbingStudies.projectId,projectId));
+      if(!project||current?.study.version!==version||hashText((await snapshot(tx,projectId)).snapshotKey)!==source)
+        throw new RequestError(409,'The proposal changed. Reopen it before detecting.');
+      await tx.update(plumbingStudies).set({study:next}).where(eq(plumbingStudies.projectId,projectId));
+      return next;
+    });
+  });
 
   app.get(route, async (request) => {
     const { projectId } = readInput(projectParams, request.params);

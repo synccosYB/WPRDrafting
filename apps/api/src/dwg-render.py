@@ -195,10 +195,93 @@ def render(drawing, output_path, source_hash):
     return result
 
 
+def plumbing_scan(drawing):
+    # Recognize the architectural symbol family from its geometry in model inches.
+    if drawing.header.get("$INSUNITS") != 1:
+        raise ValueError("This symbol profile requires inch-based model geometry.")
+    from ezdxf import bbox
+    hits = []
+    for layout in drawing.layouts:
+        if layout.name == 'Model' or not len(layout):
+            continue
+        bounds = paper_bounds(layout)
+        unit = 72 if layout.dxf_layout.dxf.plot_paper_units == 0 else 72 / 25.4
+        for view in layout.viewports():
+            v = view.dxf
+            if v.status <= 0 or not view.is_top_view or v.view_height <= 0 or v.height <= 0:
+                continue
+            if v.handle == layout.dxf_layout.dxf.get('viewport_handle','0') and Vec2(v.center).isclose(Vec2(v.view_center_point)):
+                continue
+            ratio = v.height / v.view_height
+            def project(p):
+                rel = (Vec2(p)-Vec2(v.view_center_point)).rotate(v.view_twist_angle)*ratio
+                if abs(rel.x)>v.width/2 or abs(rel.y)>v.height/2:
+                    return None
+                pos = Vec2(v.center)+rel
+                return dict(x=(pos.x-bounds[0])*unit,y=(bounds[3]-pos.y)*unit)
+            for block in drawing.modelspace().query("INSERT"):
+                if not block.dxf.layer.upper().startswith("P-SANR-FIXT") or not project(block.dxf.insert):
+                    continue
+                name = block.dxf.name.upper()
+                parts = list(block.virtual_entities())
+                def add(kind,p,reason):
+                    xy=project(p)
+                    if xy:
+                        hits.append(dict(layout=layout.name,handle=block.dxf.handle,kind=kind,point=xy,reason=reason))
+                if 'WASHING MACHINE' in name:
+                    ext=bbox.extents(parts)
+                    if ext.has_data:
+                        add('Washer',ext.center,'Laundry footprint. Verify washer box and dryer clearance.')
+                if 'BATH' in name:
+                    for e in parts:
+                        if e.dxftype()=='ELLIPSE' and abs(e.dxf.major_axis.magnitude-.693)<.002:
+                            add('Tub',e.dxf.center,'Tub symbol. Verify drain and overflow.')
+                        if e.dxftype()!='ARC':
+                            continue
+                        r=e.dxf.radius
+                        angle=(e.dxf.end_angle-e.dxf.start_angle)%360
+                        if abs(r-7.256)<.002 and abs(angle-180)<.1:
+                            add('WC',e.dxf.center,'Bowl arc center. Verify flange offset.')
+                        if abs(r-1.181)<.002 and 64<angle<65:
+                            add('Lav',e.dxf.center,'Basin symbol. Confirm trap and wall stub.')
+                        if 'SHOWER' in name and abs(r-1.5)<.002 and abs(angle-180)<.1:
+                            add('Shower',e.dxf.center,'Shower drain symbol. Check trap depth.')
+                if 'KITCHEN' in name:
+                    edges={}
+                    for e in parts:
+                        if e.dxftype()=='ELLIPSE' and abs(e.dxf.major_axis.magnitude-.591)<.002:
+                            add('Sink',e.dxf.center,'Sink fitting group. Check drain offset.')
+                        if e.dxftype()=='LINE':
+                            a,b=[Vec2(round(p.x,4),round(p.y,4)) for p in (e.dxf.start,e.dxf.end)]
+                            edges.setdefault(a,set()).add(b)
+                            edges.setdefault(b,set()).add(a)
+                    # The DW lettering is exploded into closed line contours.
+                    glyphs={14:[],19:[]}
+                    while edges:
+                        pts=set()
+                        todo=[next(iter(edges))]
+                        while todo:
+                            q=todo.pop()
+                            if q not in pts:
+                                pts.add(q)
+                                todo.extend(edges.pop(q))
+                        if len(pts) in glyphs:
+                            xs,ys=zip(*pts)
+                            dims=sorted([max(xs)-min(xs),max(ys)-min(ys)])
+                            expected=(5,6) if len(pts)==14 else (6,8.2)
+                            if all(abs(a-b)<.15 for a,b in zip(dims,expected)):
+                                glyphs[len(pts)].append(Vec2((max(xs)+min(xs))/2,(max(ys)+min(ys))/2))
+                    for a in glyphs[14]:
+                        for b in glyphs[19]:
+                            if abs(a.distance(b)-7.1)<.2:
+                                add('DW',(a+b)*.5,'DW label center. Verify indirect connection to kitchen sink.')
+    return hits
+
+
 if __name__ == "__main__":
     try:
         drawing = ezdxf.readfile(sys.argv[1])
-        result = render(drawing, sys.argv[2], sys.argv[4])
+        result = plumbing_scan(drawing) if sys.argv[-1]=='--fixtures' else render(drawing, sys.argv[2], sys.argv[4])
         with open(sys.argv[3], "w", encoding="utf-8") as metadata:
             json.dump(result,metadata,allow_nan=False)
     except ValueError as error:

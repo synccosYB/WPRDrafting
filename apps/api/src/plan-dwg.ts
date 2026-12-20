@@ -18,7 +18,12 @@ const dwgSheets = z.array(z.object({
 
 export type CadSheet = z.infer<typeof dwgSheets>[number];
 
-export async function convertDwg(bytes: Buffer, sha256: string) {
+const hits = z.array(z.object({layout:z.string(),kind:z.string(),handle:z.string(),point,reason:z.string()})).max(10000);
+export function convertDwg(bytes: Buffer, sha256: string) { return processCad(bytes,sha256,false); }
+export function scanFixtures(bytes: Buffer, sha256: string) { return processCad(bytes,sha256,true); }
+function processCad(bytes: Buffer, sha256: string, scan:true):Promise<z.infer<typeof hits>>;
+function processCad(bytes: Buffer, sha256: string, scan:false):Promise<{bytes:Buffer;sheets:CadSheet[]}>;
+async function processCad(bytes: Buffer, sha256: string, scan:boolean):Promise<z.infer<typeof hits>|{bytes:Buffer;sheets:CadSheet[]}> {
   const folder = await mkdtemp(join(tmpdir(), 'wpr-dwg-'));
   const input = join(folder, 'source.dwg');
   const dxf = join(folder, 'drawing.dxf');
@@ -33,7 +38,7 @@ export async function convertDwg(bytes: Buffer, sha256: string) {
     }).catch(() => { throw new RequestError(422, 'The DWG could not be decoded. Check the file and re-export the sheet.'); });
     const python = process.env.WPR_CAD_PYTHON ?? 'python3';
     const script = resolve('apps/api/src/dwg-render.py');
-    await run(python, ['-I', script, dxf, pdf, info, sha256], {
+    await run(python, ['-I', script, dxf, pdf, info, sha256,...(scan?['--fixtures']:[])], {
       timeout: 150_000, maxBuffer: 256 * 1024, cwd: folder,
       env: { PATH: process.env.PATH, MPLCONFIGDIR: folder },
     }).catch((error: { code?: number | string; stderr?: string; killed?: boolean }) => {
@@ -41,6 +46,10 @@ export async function convertDwg(bytes: Buffer, sha256: string) {
       if (error.killed) throw new RequestError(422, 'The DWG took too long to plot. Export fewer layouts and try again.');
       throw new RequestError(503, 'DWG plotting is unavailable on this server.');
     });
+    if(scan){
+      if((await stat(info)).size>10*1024*1024)throw new RequestError(422,'Too many fixture symbols.');
+      return hits.parse(JSON.parse(await readFile(info,'utf8')));
+    }
     if ((await stat(pdf)).size > 100 * 1024 * 1024 || (await stat(info)).size > 10 * 1024 * 1024) {
       throw new RequestError(422, 'The plotted drawing is too large. Export fewer layouts and try again.');
     }

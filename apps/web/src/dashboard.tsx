@@ -125,13 +125,14 @@ export function Dashboard({actor,signOut,signingOut,error}:Props){
 export function ProjectShell({actor,signOut,signingOut,menu,variant,crumb,context,children}:Props & {
   menu:React.RefObject<HTMLDialogElement|null>; variant:string; crumb:React.ReactNode; context:React.ReactNode; children:React.ReactNode
 }){
+  const settings=variant.includes('settings-users');
   const side=<>
     <a href="/projects" className="logo" aria-label="WPR Drafting Projects"><Wordmark/></a>
     <nav aria-label="Workspace"><label>Workspace</label>
-    <a href="/projects" className="active" aria-current="page"><Icon k="grid"/>Projects</a>
+    <a href="/projects" className={settings?undefined:'active'} aria-current={settings?undefined:'page'}><Icon k="grid"/>Projects</a>
     {actor.canReviewDrawings&&<a href="/reviews"><Icon k="check"/>Reviews</a>}
     <a href="/ai-usage"><Icon k="chart"/>AI Usage</a>
-    {actor.role==='admin'&&<a href="/settings"><Icon k="settings"/>Settings</a>}</nav>
+    {actor.role==='admin'&&<a href="/settings" className={settings?'active':undefined} aria-current={settings?'page':undefined}><Icon k="settings"/>Settings</a>}</nav>
     {context}
     <section className="sideFoot"><button disabled={signingOut} onClick={signOut}><Icon k="exit"/>Sign out</button></section>
   </>;
@@ -143,8 +144,8 @@ export function ProjectShell({actor,signOut,signingOut,menu,variant,crumb,contex
     </dialog>
     <div id="shell"><header><div className="row bar">
       <button className="mobile plain" aria-label="Open workspace menu" onClick={()=>menu.current?.showModal()}><Icon k="menu"/></button>
-      {variant.includes("project-detail")?<a href="/projects">Projects</a>:<b>Projects</b>}<small id="crumb">{crumb&&<> / {crumb}</>}</small><div className="grow"/>
-      <span className="chip">{actor.isSuperAdmin?'SyncCOS Super Admin':actor.role==='admin'?'Administrator':'Drafter'}</span>
+      {settings?<b>Settings</b>:variant.includes("project-detail")?<a href="/projects">Projects</a>:<b>Projects</b>}<small id="crumb">{crumb&&<> / {crumb}</>}</small><div className="grow"/>
+      <span className={actor.isSuperAdmin?'chip status-info':'chip'}>{actor.isSuperAdmin?'SyncCOS Super Admin':actor.role==='admin'?'Administrator':'Drafter'}</span>
       <button className="profile" aria-label={actor.name+' account'} onClick={()=>menu.current?.showModal()}>
         <span className="avatar">{actor.name.split(' ').slice(0,2).map(t=>t[0]).join('').toUpperCase()}</span><span className="who">{actor.name}</span><Icon k="down"/>
       </button>
@@ -152,3 +153,4 @@ export function ProjectShell({actor,signOut,signingOut,menu,variant,crumb,contex
     {children}<AppFooter/></div>
   </div>;
 }
+

@@ -1,0 +1,63 @@
+body:has(.settings-users){overflow:hidden}
+.project-dashboard.settings-users{
+#shell{height:100dvh;min-height:0}#shell main{display:flex;flex-direction:column;min-height:0;flex:1;gap:14px;padding:19px 24px 5px}
+.settings-tabs{display:flex;gap:24px;border-bottom:1px solid var(--line)}
+.settings-tabs a{background:none;border:0;padding:0 0 10px;height:34px;border-radius:0;color:var(--muted)}
+.settings-tabs a[aria-current]{color:var(--blue);border-bottom:3px solid var(--blue)}
+#directory{background:white;border:1px solid var(--line);border-radius:10px;display:flex;flex:1;min-height:0;flex-direction:column;overflow:hidden}
+#filters,#pager{display:flex;align-items:center;padding:14px 18px;gap:10px;flex:none}
+#filters h2{margin-right:auto;font-size:17px}#count{background:var(--subtle);padding:3px 7px;border-radius:10px}
+#lookup{display:flex;align-items:center;position:relative;margin:0}#lookup i{position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--muted)}#lookup input{padding-left:36px;width:clamp(210px,21vw,350px)}
+#filters select,#filters input,.user select{font-size:13px;height:35px}
+.user{display:grid;grid-template-columns:1.22fr 1.5fr 148px 104px 85px 102px;gap:12px;align-items:center;padding:0 18px;border-bottom:1px solid var(--line);font-size:13px;min-width:0}
+.user>:nth-child(n+4){justify-self:center}
+.headings{background:var(--page);font-weight:600;color:var(--muted);height:37px;flex:none;border-top:1px solid var(--line);font-size:12px}
+#people{display:grid;flex:1;min-height:0;grid-auto-rows:1fr;overflow:auto}
+#people .user:hover{background:#f7fafc}
+.identity{display:flex;align-items:center;gap:10px;min-width:0}.identity>b,.email{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.email{color:var(--muted)}
+.identity .avatar{width:33px;height:33px;flex:none;font-size:11px}.identity small{display:block;font-weight:500;font-size:11px}
+.flag{display:flex;align-items:center;justify-content:center;margin:0;cursor:pointer}.flag input{accent-color:var(--blue);height:17px;width:17px;margin:0}.flag span{display:none}
+.user .chip,.status-info{min-width:0;padding:4px 9px;font-size:11px;font-weight:600;border-radius:20px;background:var(--subtle);color:var(--muted)}.user .Active{background:var(--mint);color:var(--green)}.user .Invited{background:var(--cream);color:var(--gold)}.status-info{background:var(--ice);color:var(--blue)}
+.ops{display:flex;gap:5px}.ops button,#pager button{height:32px;padding:0 8px;font-size:12px}.ops button:last-child{font-size:15px}
+#pager{justify-content:space-between;padding-block:9px;font-size:12px}#pager button{width:32px;font-size:21px}
+.shortcuts button{display:flex;width:100%;justify-content:space-between}.shortcuts b{color:var(--pale);font-size:12px}
+#content .choices2{display:grid;gap:10px;margin-top:16px}#content .choices2 button{width:100%}#content li{margin:14px 0}#content li small{display:block}
+#people .empty2{align-self:center;justify-self:center;text-align:center}
+@media(max-width:1280px){.user{grid-template-columns:1.1fr 1.3fr 133px 85px 70px 99px;gap:7px;padding-inline:12px}.user select{padding-inline:5px}.identity .avatar{display:none}}
+@media(max-width:1100px){.user{grid-template-columns:minmax(0,1fr) 133px 86px 72px 99px}.user .email{grid-column:1;grid-row:1;align-self:center;transform:translateY(11px);font-size:11px}.identity{grid-column:1;grid-row:1;transform:translateY(-10px)}.identity small{display:inline}.headings span:nth-child(2){display:none}.user .flag{justify-self:center}#filters{padding:10px;gap:6px}#filters select{padding:0 6px}}
+@media(max-width:760px){#shell main{padding:12px 14px 3px;gap:10px}.settings-tabs{gap:20px}.settings-tabs a{font-size:12px}#filters{display:grid;grid-template-columns:1fr 1fr}#filters h2,.headings{display:none}#lookup{grid-column:1/-1}#lookup input{width:100%}#filters select{width:100%}
+#people .user{grid-template-columns:1fr auto;grid-template-rows:auto auto auto;gap:4px 6px;padding:10px 12px;align-content:center}#people .identity,#people .email{transform:none}#people .email{grid-row:2;grid-column:1/-1;font-size:12px}.user .chip{grid-column:2;grid-row:1;justify-self:end}.user select{grid-column:1;grid-row:3;width:128px;height:32px;font-size:12px}.user .flag{grid-row:3;grid-column:1;justify-self:start;margin-left:136px;gap:4px;font-size:11px}.flag span{display:inline}.ops{grid-column:2;grid-row:3;justify-self:end}.ops button:first-child{display:none}.ops button:last-child{width:36px}#pager{padding:7px 10px}#pager small{font-size:11px}#pager .row{gap:6px}#shell h1{font-size:19px}}
+@media(max-height:600px){#shell main{gap:5px;padding-block:5px}#directory{overflow:auto}#people{flex:none;overflow:visible}}
+@media(max-height:600px){#people{grid-auto-rows:minmax(100px,auto)!important}}
+
+.settings-tabs{justify-content:flex-start;flex-wrap:nowrap}
+.settings-tabs a{font-size:13px;font-weight:600;display:flex;align-items:center;white-space:nowrap}
+.shortcuts button{color:var(--pale);background:none;border:none;min-height:36px}
+.shortcuts button.active,.shortcuts button:hover{background:var(--selected);color:white}
+#people .user select{width:100%}
+#people .user select:disabled{opacity:.7}
+#directory .flag input{min-height:0;padding:0}
+#lookup{flex-direction:row}
+#people .user{margin:0}
+#directory .ops button,#pager button{min-height:0}
+#directory #lookup svg{display:block}
+#directory .identity small{font-size:10px}
+#directory .headings{align-content:center}
+#directory .email{display:block}
+#directory .flag{flex-direction:row}
+#directory .user .ops{justify-content:center}
+#shell main{max-width:1280px}
+#shell .bar .chip{font-size:11px}
+dialog.user-dialog{overflow-wrap:anywhere}
+.user-dialog .choices2{display:grid;gap:12px;margin-top:16px}
+.user-dialog .choices2 button{width:100%}
+.user-dialog li{margin-block:8px}
+.user-dialog ul{padding-left:18px}
+@media(max-width:760px){
+ #people .user select{width:128px}
+ .settings-tabs a{font-size:12px}
+ #shell .bar .chip{display:inline-flex;font-size:10px}
+ #crumb{display:none}
+}
+@media(max-width:360px){#shell .bar .chip{display:none}}
+}

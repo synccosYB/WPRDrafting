@@ -62,7 +62,7 @@ function shape(ctx: CanvasRenderingContext2D, object: DrawingObject, view: View,
 
 type Detail = { url:string; image:HTMLImageElement; left:number; top:number; spanX:number; spanY:number; density:number };
 
-function render(canvas: HTMLCanvasElement, size: Size, view: View, props: CanvasProps, image: HTMLImageElement | null, detail: Detail | null, draft: DrawingObject | null) {
+function render(canvas: HTMLCanvasElement, size: Size, view: View, props: CanvasProps, image: HTMLImageElement | null, detail: Detail | null, draft: DrawingObject | null, split: number | null) {
   const ctx = canvas.getContext('2d');
   if (!ctx || !size.width || !size.height) return;
   ctx.setTransform(canvas.width / size.width, 0, 0, canvas.height / size.height, 0, 0);
@@ -85,6 +85,12 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
       ctx.drawImage(detail.image,0,0,spanX*factor,spanY*factor,left,top,spanX,spanY);
     } else ctx.drawImage(image, 0, 0, source.widthPoints, source.heightPoints);
     ctx.restore();
+  }
+  if (split !== null) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(size.width * split / 100, 0, size.width * (100 - split) / 100, size.height);
+    ctx.clip();
   }
   for (const { object, kind } of props.marks) {
     if (object.id === draft?.id) continue;
@@ -174,6 +180,11 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
     ctx.font = '12px Inter Variable, system-ui, sans-serif';
     ctx.fillText(`${Math.hypot(props.cursor.x - props.anchor.x, props.cursor.y - props.anchor.y).toFixed(2)} mm`, b.x + 10, b.y - 10);
   }
+  if (split !== null) {
+    ctx.restore();
+    ctx.fillStyle = '#17628b';
+    ctx.fillRect(size.width * split / 100 - 1, 0, 2, size.height);
+  }
 }
 
 export function DrawingCanvas(props: CanvasProps) {
@@ -184,6 +195,9 @@ export function DrawingCanvas(props: CanvasProps) {
   const [dragPreview, setDragPreview] = useState<DrawingObject | null>(null);
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [imageError, setImageError] = useState(false);
+  const [comparison, setComparison] = useState<number | null>(null);
+  const canCompare = Boolean(image && !imageError && props.session.calibration && props.underlay.visible && props.underlay.opacity > 0);
+  const split = canCompare ? comparison : null;
   const sourceUrl = props.session.source?.imageUrl;
   const fitObjects = useMemo(() => props.fitMarks ?
     [...props.objects, ...props.marks.filter(({ kind }) => kind === 'removed').map(({ object }) => object)] : props.objects,
@@ -261,7 +275,7 @@ export function DrawingCanvas(props: CanvasProps) {
   },[detailUrl]);
 
   useEffect(() => {
-    if (canvas.current) render(canvas.current, size, view, props, image, detail?.url===detailUrl ? detail : null, dragPreview);
+    if (canvas.current) render(canvas.current, size, view, props, image, detail?.url===detailUrl ? detail : null, dragPreview, split);
   });
 
   function position(event: PointerEvent<HTMLCanvasElement>) {
@@ -290,7 +304,7 @@ export function DrawingCanvas(props: CanvasProps) {
     event.currentTarget.focus({ preventScroll: true });
     const point = position(event);
     setCamera(view);
-    const selecting = event.button !== 1 && props.tool === 'select';
+    const selecting = split === null && event.button !== 1 && props.tool === 'select';
     const world = toWorld(point, view);
     const selected = selecting ? props.objects.find(({ id }) => id === props.selected) : undefined;
     const index = selected?.points.findIndex((vertex) => Math.hypot(world.x - vertex.x, world.y - vertex.y) <= 7 / view.scale) ?? -1;
@@ -334,7 +348,7 @@ export function DrawingCanvas(props: CanvasProps) {
     if (!drag || drag.pointer !== event.pointerId) return;
     activeDrag.current = null;
     setDragPreview(null);
-    if (cancelled || props.frozen) return;
+    if (cancelled || props.frozen || split !== null) return;
     const point = position(event);
     if (drag.moved) {
       const moved = moveObject(drag, point);
@@ -359,6 +373,20 @@ export function DrawingCanvas(props: CanvasProps) {
         onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 1.25))}>+</button>
       <button className="secondary" type="button" disabled={props.floorLocked} onClick={() => setCamera(fitView(size, fitObjects, props.session.source, props.session.calibration))}>Fit drawing</button>
     </div>
+    {canCompare && <div style={{position:'absolute',left:'50%',bottom:8,transform:'translateX(-50%)',
+      background:'white',borderRadius:6,padding:4,maxWidth:'96%',display:'flex',gap:6,alignItems:'center',fontSize:12}}>
+      {split !== null && <>
+        <span>Plan</span>
+        <input type="range" aria-label="Compare plan and drawing" aria-valuetext={`${split}% plan only, ${100-split}% with drawing`}
+          min={0} max={100} value={split} style={{width:'min(18vw,150px)',minWidth:36}}
+          onChange={event=>setComparison(Number(event.currentTarget.value))} />
+        <span>Drawing</span>
+      </>}
+      <button type="button" className="secondary" aria-pressed={split !== null}
+        onClick={()=>{ if (!activeDrag.current) setComparison(split === null ? 50 : null); }}>
+        {split === null ? 'Compare' : 'Done'}
+      </button>
+    </div>}
     {imageError && props.underlay.visible && <p className="drawing-underlay-error" role="status">The plan preview could not load. Drawing geometry is still available.</p>}
   </div>;
 }

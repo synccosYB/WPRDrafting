@@ -9,7 +9,6 @@ import {ProjectHome} from './project-detail.tsx';
 import { ReviewQueue } from './review-queue.tsx';
 import { RevisionHistory } from './revision-history.tsx';
 import { DrawingEditor } from './drawing-editor.tsx';
-import { FloorSetup } from './floor-setup.tsx';
 
 import { AiUsage } from './ai-usage.tsx';
 import { SyncCosAgents } from './synccos-agents.tsx';
@@ -81,7 +80,7 @@ function Workspace({ path }: { path: string }) {
     actor, isSettings, isUsage, isReviews, signingOut: write.busy,
     signOut: () => { void write.run('/auth/sign-out', {}, () => window.location.assign('/sign-in')); },
   };
-  if(projectId&&!floorId)return <ProjectHome id={projectId} actor={actor} plans={isPlans} signOut={sidebar.signOut} signingOut={write.busy} error={write.error}/>;
+  if(projectId&&!isDraft&&!isRevisions)return <ProjectHome setupId={floorId} id={projectId} actor={actor} plans={isPlans} signOut={sidebar.signOut} signingOut={write.busy} error={write.error}/>;
   if(browsingProjects)return <Dashboard actor={actor} signOut={sidebar.signOut} signingOut={write.busy} error={write.error}/>;
   return <div className="workspace">
     <a className="skip" href="#main-content">Skip to content</a>
@@ -116,7 +115,7 @@ function Workspace({ path }: { path: string }) {
       {write.error && !navigationOpen && <p className="error" role="alert">{write.error}</p>}
       {isSettings ? actor.role === 'admin' ? (privateAgents||privateUsage ? (actor.isSuperAdmin ? privateAgents?<SyncCosAgents/>:<AiUsage admin internal superAdmin/>:<p role="alert">Only the SyncCOS Super Admin can access this page.</p>) : adminUsage ? <AiUsage admin superAdmin={actor.isSuperAdmin}/> : adminRules ? <WprRules superAdmin={actor.isSuperAdmin}/> : <Settings actor={actor} />) :
         <p className="error" role="alert">Only administrators can open settings.</p> :
-        isUsage ? <AiUsage /> : isReviews ? <ReviewQueue /> : projectId ? (floorId ? (isDraft ? <DrawingEditor projectId={projectId} floorId={floorId} /> : isRevisions ? <RevisionHistory projectId={projectId} floorId={floorId} /> : <FloorSetup projectId={projectId} floorId={floorId} />) : null) : null}
+        isUsage ? <AiUsage /> : isReviews ? <ReviewQueue /> : projectId ? (floorId ? (isDraft ? <DrawingEditor projectId={projectId} floorId={floorId} /> : isRevisions ? <RevisionHistory projectId={projectId} floorId={floorId} /> : null) : null) : null}
     </main>
     <AppFooter />
   </div>;

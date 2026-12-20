@@ -71,7 +71,11 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('link', { name: /Plan review fixture/ }).click();
   await page.getByRole('navigation',{name:'Project sections'}).getByRole('link', { name: 'Plan Sets' }).click();
   const openSheets=async()=>{
-    if(page.viewportSize()!.width<=940)await page.getByRole('button',{name:'Sheets',exact:true}).click();
+    if(page.viewportSize()!.width<=940){
+      const sheetsButton=page.getByRole('button',{name:'Sheets',exact:true});
+      await sheetsButton.waitFor();
+      if(await sheetsButton.getAttribute('aria-expanded')!=='true')await sheetsButton.click();
+    }
   };
   const editSheet=()=>page.getByRole('button',{name:'Edit',exact:true}).click();
   await page.getByRole('button',{name:'Upload plans'}).click();
@@ -638,10 +642,18 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByRole('heading',{name:'2 linked floors'})).toBeVisible();
   await expect(sheetList.getByRole('listitem')).toHaveCount(50);
   await viewFloors();
-  await expect(page.getByRole('link', { name: 'Open drawing for QA typical third floor' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open drawing for QA typical fourth floor' })).toBeVisible();
-  const referenceSetup = await page.getByRole('link', {name:/^Set up QA typical third floor/}).getAttribute('href');
-  const targetSetup = await page.getByRole('link', {name:/^Set up QA typical fourth floor/}).getAttribute('href');
+  await expect(page.getByRole('heading',{name:'Floors',exact:true})).toBeVisible();
+  async function setupUrl(name:string){
+    const link=page.getByRole('link',{name:'Open drawing for '+name,exact:true});
+    if(!await link.isVisible()){
+      const next=page.getByRole('button',{name:'Next floors',exact:true});
+      await page.getByRole('button',{name:await next.isEnabled()?'Next floors':'Previous floors',exact:true}).click();
+    }
+    await expect(link).toBeVisible();
+    return page.getByRole('link',{name:'Set up '+name}).getAttribute('href');
+  }
+  const referenceSetup=await setupUrl('QA typical third floor');
+  const targetSetup=await setupUrl('QA typical fourth floor');
   expect(referenceSetup).toBeTruthy();
   expect(targetSetup).toBeTruthy();
   const refCalibration = await page.request.post('/api'+referenceSetup!.replace(/\/setup$/, '/calibration'), {

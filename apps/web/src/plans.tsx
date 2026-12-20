@@ -32,7 +32,7 @@ type RailProps={floors:ProjectDetails['floors'];drawer:boolean;refreshProject:()
 type PreviewFloor=ProjectDetails['floors'][number];
 
 function UploadPlanSet({ path, project, onUploaded }: {
-  path: string; project: { name: string; code: string }; onUploaded: (id: string) => void;
+  path: string; project: { name: string; code: string }; onUploaded: (id: string, complete:boolean) => void;
 }) {
   const [jobs, setJobs] = useState<QueuedFile[]>([]);
   const [working, setWorking] = useState(false);
@@ -46,6 +46,7 @@ function UploadPlanSet({ path, project, onUploaded }: {
     const update = (key: string, patch: Partial<QueuedFile>) => setJobs((queue) =>
       queue.map((job) => job.key === key ? { ...job, ...patch } : job));
     let last: string | undefined;
+    let complete=true;
     try {
       for (const job of items) {
         update(job.key, { result: undefined });
@@ -54,6 +55,7 @@ function UploadPlanSet({ path, project, onUploaded }: {
           last = result.id;
           update(job.key, { result: 'done', message: 'Indexed', percent: 100 });
         } catch (error) {
+          complete=false;
           const invalid = error instanceof ApiError && error.status === 422;
           update(job.key, {
             requestId: job.requestId, resumeKey: job.resumeKey, result: invalid ? 'invalid' : 'retry',
@@ -65,7 +67,7 @@ function UploadPlanSet({ path, project, onUploaded }: {
       lock.current = false;
       setWorking(false);
     }
-    if (last) onUploaded(last);
+    if (last) onUploaded(last,complete);
   }
 
   function select(files: File[]) {
@@ -113,7 +115,7 @@ export function PlanSets({ id, project,upload,...rail }: RailProps & { upload:Re
   function select(set: string, number: number) {
     setSetId(set);
     setPage(number);
-    const url = new URL(window.location.href);
+    const url = new URL(projectPath+'/plans',window.location.origin);
     url.searchParams.set('set', set);
     url.searchParams.set('page', String(number));
     window.history.replaceState(null, '', url);
@@ -122,8 +124,8 @@ export function PlanSets({ id, project,upload,...rail }: RailProps & { upload:Re
   return <>
     <dialog className="planDialog" aria-label="Upload plans" ref={upload}>
       <button className="dismiss" aria-label="Close upload" onClick={()=>upload.current?.close()}>×</button>
-      <UploadPlanSet path={path} project={project} onUploaded={nextId=>{
-        select(nextId,1);index.reload();upload.current?.close();
+      <UploadPlanSet path={path} project={project} onUploaded={(nextId,complete)=>{
+        select(nextId,1);index.reload();if(complete)upload.current?.close();
       }}/>
     </dialog>
     {!index.data?<LoadState {...index}/>:activeId?
@@ -157,6 +159,13 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
   const alignment=useRef<HTMLDialogElement>(null);
   const [focus,choose]=useState('');
   const [large,expand]=useState(false);
+  const [narrow,setNarrow]=useState(()=>innerWidth<=940);
+  useEffect(()=>{
+    const breakpoint=matchMedia('(max-width:940px)');
+    const update=()=>setNarrow(breakpoint.matches);
+    breakpoint.addEventListener('change',update);
+    return ()=>breakpoint.removeEventListener('change',update);
+  },[]);
   useEffect(()=>{function esc(e:KeyboardEvent){if(e.key==='Escape'&&!document.querySelector('dialog[open]')){expand(false);close()}}
     window.addEventListener('keydown',esc);return ()=>window.removeEventListener('keydown',esc)},[close]);
   const writeScope = useWrite();
@@ -192,7 +201,7 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
   const status=linked.some(f=>floorSetup(f)!=='Ready')?'Needs review':'Ready';
   const thumbs=linked.length>0&&<div className="views"><h2>Sheet views</h2><div className="choices">
     {linked.map(f=><button key={f.id} className={focus===f.id?'active':''} onClick={()=>{choose(f.id);close()}}>
-      <span aria-hidden="true"><FocusView floor={f} src={src} fail={()=>{}}/></span>{f.name}
+      <span aria-hidden="true">{!f.anchor&&f.number?<RevisionPreview base={projectPath} floor={f} src={src} fail={()=>{}}/>:<FocusView floor={f} src={src} fail={()=>{}}/>}</span>{f.name}
     </button>)}
   </div></div>;
   return <div className="ps">
@@ -255,7 +264,7 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
       <div><div className="row spread"><h2>Alignment</h2><button className="plain" onClick={()=>alignment.current?.showModal()}>Inspect <Icon k="arrow"/></button></div>
         <dl><div><dt>Plot scale</dt><dd>{cad?'1:'+cad.scale:'See floor setup'}</dd></div>
         <div><dt>Tolerance</dt><dd>2 mm</dd></div></dl></div>
-      {thumbs}
+      {!narrow&&thumbs}
       <div className="bottom"><div className="row spread"><h2>{active.linkedFloors.length} linked floor{active.linkedFloors.length===1?'':'s'}</h2>
         {linked.length>0&&<span className={'chip dot '+(status==='Ready'?'success':'warning')}>{status}</span>}</div>
         <button onClick={()=>location.assign(projectPath+'?tab=floors')}>View floors <Icon k="arrow"/></button></div>
@@ -266,7 +275,7 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
 
       <Viewer key={active.id+focus} base={projectPath} src={src} current={current} linked={linked} choose={choose}
         large={large} expand={expand} sheet={active} scale={cad?.scale} pending={!!changes.length}/>
-      <div className="onlySmall">{thumbs}</div>
+      {narrow&&thumbs&&<div className="onlySmall">{thumbs}</div>}
     </section>
     <dialog ref={alignment} className="planDialog" aria-label="Inspect alignment">
       <button className="dismiss" aria-label="Close alignment" onClick={()=>alignment.current?.close()}>×</button>

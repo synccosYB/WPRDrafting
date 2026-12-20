@@ -52,7 +52,7 @@ function Study({floor,preview,source,study,url}:Props&{source:string;study:Plumb
     {detection&&<>
       <strong>{detection.placed} CAD placements across project · Review required</strong>
       <p>DWG {detection.sha.slice(0,12)} · {runs.length} branch paths on this floor. {runs.filter(r=>r.issues.length).length} need proximity review including shared joins. Provisional 100 mm horizontal and vertical screen. Check pipe sizes, walls and structure separately.</p>
-      <p>Proposed stack offsets X in mm: waste 0, cold -150, hot +150, vent +300. Hot runs 150 above cold. Verify shaft space and connection heights. No approved edits.</p>
+      <p>Proposed stack offsets X in mm: waste 0, cold -150, hot +150, vent +300. Hot runs 150 mm {typeof result!=='string'&&Math.abs(result.water+150-result.air)<100?'below':'above'} cold. Verify shaft space and connection heights. No approved edits.</p>
       <label><input type="checkbox" checked={baseline} onChange={e=>compare(e.target.checked)}/> Show shifts from manual picks</label>
       {detection.unmatched.length>0&&<p role="alert">Unassigned symbols: {detection.unmatched.join(', ')}</p>}
       <details><summary>Fixture and pipe review · {rows.length} locations</summary>
@@ -72,7 +72,7 @@ function Study({floor,preview,source,study,url}:Props&{source:string;study:Plumb
       <label>Preview system<select value={system} onChange={e=>setSystem(e.target.value)}>{['Waste','Cold','Hot','Vent'].map(x=><option key={x}>{x}</option>)}</select></label>
       <p>Provisional floor Z {result.floors.get(key)??'unknown'} mm · waste fall {result.fall}% · supply +{result.water} · vent +{result.air} mm. {detection?'Check all junctions and offsets before issue.':'Common paths represent corridors. Separate pipes and check offsets before issue.'}</p>
       <details><summary>Shared riser coordinates</summary>{Array.from(result.stacks,([id,p])=><p key={id}>{id} · X {p.x} Y {p.y}</p>)}</details>
-      <div style={{maxHeight:240,overflow:'auto'}}>{rows.filter(r=>r.systems.includes(system)).map(r=><p key={r.id}>{r.id} {r.type} → {r.stack} · {r.handle} · waste run {r.run.toFixed(1)} mm · {system==='Waste'?<span>invert {r.from.toFixed(1)} → {r.to.toFixed(1)} mm</span>:<span>Z {system==='Vent'?r.vent:r.water+(system==='Hot'&&detection?150:0)} mm</span>}</p>)}</div>
+      <div style={{maxHeight:240,overflow:'auto'}}>{rows.filter(r=>r.systems.includes(system)).map(r=><p key={r.id}>{r.id} {r.type} → {r.stack} · {r.handle} · waste run {r.run.toFixed(1)} mm · {system==='Waste'?<span>invert {r.from.toFixed(1)} → {r.to.toFixed(1)} mm</span>:<span>Z {system==='Vent'?r.vent:r.water+(system==='Hot'&&detection?(Math.abs(r.water+150-r.vent)<100?-150:150):0)} mm</span>}</p>)}</div>
     </>}
     {write.error&&<p role="alert">{write.error}</p>}
   </section>;

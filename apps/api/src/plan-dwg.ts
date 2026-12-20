@@ -23,7 +23,7 @@ export function convertDwg(bytes: Buffer, sha256: string) { return processCad(by
 export function scanFixtures(bytes: Buffer, sha256: string) { return processCad(bytes,sha256,true); }
 function processCad(bytes: Buffer, sha256: string, scan:true):Promise<z.infer<typeof hits>>;
 function processCad(bytes: Buffer, sha256: string, scan:false):Promise<{bytes:Buffer;sheets:CadSheet[]}>;
-async function processCad(bytes: Buffer, sha256: string, scan:boolean) {
+async function processCad(bytes: Buffer, sha256: string, scan:boolean):Promise<z.infer<typeof hits>|{bytes:Buffer;sheets:CadSheet[]}> {
   const folder = await mkdtemp(join(tmpdir(), 'wpr-dwg-'));
   const input = join(folder, 'source.dwg');
   const dxf = join(folder, 'drawing.dxf');

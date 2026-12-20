@@ -1,0 +1,110 @@
+.project-dashboard.project-detail.plans {
+.onlySmall{display:none}
+& #shell{height:100dvh;min-height:0}
+& main,& #view{min-height:0}
+& .titleLine .tools{display:flex}
+& .titleLine{flex-direction:row;align-items:center}
+& .titleLine h1{font-size:22px}
+& .tabbar{flex:none}
+.ps{display:grid;grid-template-columns:clamp(270px,24vw,316px) minmax(0,1fr);flex:1;min-height:0;gap:var(--gap)}
+.ps .panel{padding:0!important;min-height:0;min-width:0;overflow:hidden;display:flex;flex-direction:column}
+.ps .rail{overflow:auto}
+.rail>div{padding:15px 18px;border-bottom:1px solid var(--line)}
+.rail>div:last-child{border:0}
+.ps h2{font-size:15px}
+.rail .sheet{background:#eff7fc;border:1px solid var(--blue);border-radius:7px;padding:10px;display:flex;align-items:center;gap:11px;margin-top:12px}
+.sheet img{width:62px;border:1px solid var(--line);border-radius:3px}
+.sheet b{color:var(--navy)}
+.sheet small,.rail small{display:block;line-height:1.5}
+.rail .spread{gap:8px}
+.rail .plain{height:26px;font-size:12px;padding:0}
+.rail dl{margin:8px 0 0}
+.rail dl>div{display:flex;justify-content:space-between;gap:12px;align-items:baseline;font-size:13px;padding:5px 0}
+.rail dt{color:var(--muted)}
+.rail dd{margin:0;text-align:right;font-weight:600;overflow-wrap:anywhere}
+.rail .incl{display:flex;align-items:center;gap:8px;font-weight:500;font-size:13px;margin-top:10px}
+.incl input{width:16px;height:16px;accent-color:var(--blue);margin:0}
+.rail .bottom{margin-top:auto;background:#f9fbfd;border-top:1px solid var(--line)!important}
+.rail .bottom button{width:100%;margin-top:9px}
+.rail .chip{min-width:0;font-size:11px}
+.ps .viewer-toolbar,.ps .vfoot{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;gap:6px;flex:none}
+.viewer-toolbar .row{gap:5px}
+.viewer-toolbar button,.viewer-toolbar select{height:32px;padding:0 9px;font-size:12px}
+.viewer-toolbar select{font-weight:600;color:var(--navy)}
+.viewer-toolbar button[aria-pressed=true]{background:var(--ice);border-color:var(--blue);color:var(--blue)}
+.ps .canvas{flex:1;min-height:0;overflow:hidden;position:relative;background-color:#eaf0f5;background-image:radial-gradient(#cedbe5 .8px,transparent .8px);background-size:14px 14px;border-block:1px solid var(--line);touch-action:none;cursor:grab}
+.canvas:active{cursor:grabbing}
+.ps .vfoot{font-size:12px;color:var(--muted);gap:6px}
+.vfoot b{color:var(--navy)}
+.ps .vfoot span{display:flex;gap:6px;align-items:center}
+.ps .full{position:fixed;inset:8px;z-index:20;box-shadow:0 0 0 12px var(--navy)}
+@media(min-width:941px) and (max-height:850px){.rail>div{padding:9px 15px}.rail .sheet{margin-top:7px;padding:7px}.rail dl>div{padding:3px 0}.rail .incl,.rail dl{margin-top:5px}.rail .bottom button{height:32px;margin-top:6px}.ps .viewer-toolbar,.ps .vfoot{padding:8px 10px}& .titleLine h1{font-size:20px}}
+@media(min-width:941px) and (max-width:1080px){.ps{grid-template-columns:250px minmax(0,1fr)}.viewer-toolbar button,.viewer-toolbar select{padding:0 5px}.rail>div{padding-inline:12px}.vfoot .hint{display:none!important}}
+@media(max-width:940px){.ps{grid-template-columns:100%}.ps .rail{display:none}& .onlySmall{display:inline-flex}& .titleLine .tools{gap:5px}& .titleLine h1{font-size:18px}& .titleLine .tools button{padding:0 9px}& .titleLine .tools button svg{width:15px}& .titleLine .tools .long,.vfoot .hint{display:none}& .vfoot .hint{display:none}& main{padding-block:14px 6px}& .titleLine{flex-wrap:nowrap}& .titleLine .tools{flex-wrap:nowrap}.viewer-toolbar button,.viewer-toolbar select{padding:0 6px}.ps .viewer-toolbar,.ps .vfoot{padding:9px}& .titleLine .sub{font-size:11px}}
+@media(max-width:540px){& .titleLine h1{font-size:16px}& .titleLine .tools button{height:34px;padding:0 7px;gap:4px}& .titleLine .tools button:first-child svg{display:none}& .titleLine .tools button:last-child svg{display:none}.ps .viewer-toolbar{flex-wrap:wrap}.ps .viewer-toolbar select{max-width:110px;font-size:11px}.viewer-toolbar .row{gap:3px}.viewer-toolbar button{min-width:26px;padding:0 5px}.viewer-toolbar button svg{width:15px}.ps .vfoot{font-size:11px}& .tabbar a{font-size:clamp(10px,2.9vw,11px)}& .canvas img{box-shadow:0 1px 5px #15365033}}
+.rail .views{display:flex;flex:1;flex-direction:column;justify-content:center;gap:8px;border-bottom:0}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.choices button{height:auto;min-width:0;display:flex;flex-direction:column;gap:3px;padding:6px;font-size:11px;color:var(--muted)}
+.choices img{width:100%;height:auto;max-height:55px;object-fit:contain}
+.choices button.active{border-color:var(--blue);color:var(--blue);background:var(--ice)}
+.rail .bottom{margin-top:0}
+@media(min-width:941px){.rail>div:not(.bottom,.views){flex:auto;display:flex;flex-direction:column;justify-content:center}.rail .views{flex:auto}.rail .sheet{overflow-wrap:anywhere}}
+@media(min-width:941px) and (max-height:735px){.rail .views{padding-block:6px}.views h2{display:none}.choices img{max-height:31px}}
+@media(max-width:940px){.ps .onlySmall:has(.views){display:block;padding:9px 12px;border-bottom:1px solid var(--line)}.ps .onlySmall .views h2,.ps .rail .views{display:none}.ps .viewer-toolbar{order:-1}.ps .canvas{order:0}.ps .onlySmall:has(.views){order:1}.ps .vfoot{order:2}}
+@media(max-height:600px){.ps .onlySmall:has(.views){display:none}}
+@media(min-width:941px) and (max-height:900px){.rail>div{padding-block:6px}.rail .views{gap:5px}.rail dl>div{padding-block:2px}}
+  .titleLine>div:first-child{min-width:0}
+  .titleLine h1,.sub,.sheet small,.sheet b,.vfoot b{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .sheet>div,.vfoot span,.ps nav,.ps label,.ps select,.ps dd,.ps button{min-width:0;max-width:100%}
+  .sheet small{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .sheet img{height:49px;object-fit:contain;background:white}
+  .sheet-list{max-height:180px}
+  .sheet-row{display:grid;height:auto;padding:6px;white-space:normal;text-align:left}
+  .sheet-row span,.sheet-row strong{min-width:0;overflow-wrap:anywhere}
+  .sheet-scope-controls button,.rail nav>button{max-width:100%;white-space:normal;height:auto;padding:7px;font-size:12px}
+  .rail label{font-size:12px}
+  .rail .plan-picker{display:grid;grid-template-columns:minmax(0,1fr);margin:8px 0}
+  .rail input[type=checkbox],.planDialog input[type=checkbox]{width:16px;height:16px;padding:0}
+  .rail dd{max-width:62%;overflow-wrap:anywhere}
+  .rail>div{flex-shrink:0!important}
+  .rail .plain{min-height:26px}
+  .rail .views,.viewer .views{min-width:0}
+  .choices{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .choices button{white-space:normal;overflow-wrap:anywhere}
+  .choices span{width:100%;height:clamp(30px,5vh,54px);overflow:hidden}
+  .choices svg,.choices img,.choices span div{width:100%;height:100%;object-fit:contain;background:white}
+  .choices span small{display:none}
+  .canvas{container-type:size;display:grid;place-items:center}
+  .plot{width:calc(100cqw - 26px);height:calc(100cqh - 26px);pointer-events:none;user-select:none;display:grid;place-items:center;grid-template:minmax(0,1fr)/minmax(0,1fr)}
+  .plot.sideways{width:calc(100cqh - 26px);height:calc(100cqw - 26px)}
+  .plot img,.plot svg,.plot>div{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 2px 4px #102b4022)}
+  .plot>div{display:grid;grid-template-rows:auto minmax(0,1fr)}
+  .viewer-toolbar select{max-width:45%;min-width:110px}
+  .viewer-toolbar .row{min-width:0}
+  .viewer-toolbar button{min-height:30px;flex:none}
+  .viewer-toolbar button[aria-label="Rotate view"]{font-size:18px}
+  .viewer>p{padding:6px 12px;font-size:12px}
+  .planDialog{width:min(560px,94vw);max-height:90dvh;overflow:auto;padding:24px;border:1px solid var(--line);border-radius:10px;color:var(--ink)}
+  .planDialog::backdrop{background:#102b4077}
+  .planDialog .dismiss{position:absolute;right:12px;top:12px;width:32px;height:32px;font-size:20px}
+  .planDialog h2{font-size:18px;margin-bottom:16px}
+  .planDialog p{margin-block:10px;overflow-wrap:anywhere}
+  .planDialog .plan-upload{border:0;padding:0!important}
+  .planDialog input,.planDialog select,.planDialog .form-stack>button{width:100%;max-width:100%}
+  .planDialog .form-stack>button{background:var(--blue);color:white}
+  .planDialog .sheet-preview{max-height:30vh}
+  .planDialog .sheet-fields>div,.planDialog .plan-drop>*{min-width:0}
+  .planDialog .inline{display:flex;flex-wrap:nowrap}
+  .planDialog .inline input{flex:none}
+  .planDialog button{white-space:normal}
+  .emptyPlans{margin:auto!important;text-align:center}
+  @media(max-width:940px){
+    .ps .rail.opened{display:flex;position:fixed;inset:12px auto 12px 12px;width:min(340px,calc(100vw - 24px));z-index:32}
+    .ps .veil{position:fixed;inset:0;width:100%;height:100%;border:0;background:#102b4077;z-index:31}
+    .viewer .onlySmall{max-height:26vh;overflow:auto}
+    .titleLine .tools{display:flex;flex:none}
+    .ps .viewer-toolbar select{min-width:92px}
+    .ps .viewer-toolbar button{min-width:26px}
+    .plot{width:calc(100cqw - 14px);height:calc(100cqh - 14px)}
+  }
+}

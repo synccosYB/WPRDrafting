@@ -17,7 +17,7 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export function useLoad<T>(path: string) {
+export function useLoad<T>(path: string, retainOnRefresh=false) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ key: string; data?: T; error?: Error }>();
   const key = `${path}:${attempt}`;
@@ -29,7 +29,7 @@ export function useLoad<T>(path: string) {
     );
     return () => controller.abort();
   }, [key, path]);
-  return { ...(result?.key === key ? result : {}), reload: () => setAttempt((value) => value + 1) };
+  return { ...(result?.key === key || (retainOnRefresh && result?.data && result.key.startsWith(path+":")) ? result : {}), reload: () => setAttempt((value) => value + 1) };
 }
 
 export function useWrite() {
@@ -63,3 +63,4 @@ export function useWrite() {
 }
 
 export type Account = { id: string; name: string; email: string; role: 'admin' | 'drafter'; active: boolean; canReviewDrawings: boolean; isSuperAdmin?: boolean };
+

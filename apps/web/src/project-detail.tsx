@@ -19,6 +19,7 @@ export function ProjectHome({id,plans,setupId,drawing,...props}:Props & {id:stri
   const base='/projects/'+encodeURIComponent(id);
   const urls=[base,base+'?tab=plans',base+'?tab=floors',base+'?tab=risers',base+'?tab=export'];
   const current=setupId?2:plans?1:Math.max(0,urls.indexOf(base+location.search));
+  const reviewDialog=useRef<HTMLDialogElement>(null);
   const upload=useRef<HTMLDialogElement>(null);
   const [drawer,setDrawer]=useState(false);
   const menu=useRef<HTMLDialogElement>(null);
@@ -69,7 +70,7 @@ export function ProjectHome({id,plans,setupId,drawing,...props}:Props & {id:stri
               {floors.map(f=><option key={f.id} value={f.id}>{floorName(f)}</option>)}
             </select>
             <span className={'chip dot '+(status==='Ready'?'success':'warning')}>{status}</span>
-            {drawing?<><a className="draw" href={setupPath(floor.id)}>Floor setup</a><a className="draw primary" href={base+'/floors/'+floor.id+'/revisions'}>Review</a></>:<a className="draw" href={base+'/floors/'+floor.id+'/draft'}><Icon k="layers"/>Open drawing</a>}
+            {drawing?<><a className="draw" href={setupPath(floor.id)}>Floor setup</a><button className="draw primary" onClick={()=>reviewDialog.current?.showModal()}>Review</button></>:<a className="draw" href={base+'/floors/'+floor.id+'/draft'}><Icon k="layers"/>Open drawing</a>}
           </div>
         </div>:<p role="alert">Floor was not found.</p>:<div className="titleLine"><div><h1>{project.name}</h1><p className="sub">{project.code}{(format==='DWG'||format==='PDF')&&' · '+format+' only'}</p></div>
           {current===1?<div className="tools">
@@ -88,6 +89,15 @@ export function ProjectHome({id,plans,setupId,drawing,...props}:Props & {id:stri
             <div className="field"><small><Icon k="settings"/>Heating system</small><HeatingSystemControl projectId={id} compact summary onSaved={()=>refresh(n=>n+1)}/></div>
             <div className="field"><small><Icon k="layers"/>Source sheet</small><b><a href={sheet?base+'/plans?set='+sheet.setId+'&page='+sheet.page:urls[1]}>{sheet?.sheetNumber||(sheet?'Page '+sheet.page:sources.size?sources.size+' linked':'Plan Sets')} <Icon k="arrow"/></a></b></div>
           </section>}
+          {floor&&drawing&&<dialog className="planDialog" ref={reviewDialog} aria-label="Drawing review">
+            <button className="dismiss" aria-label="Close" onClick={()=>reviewDialog.current?.close()}>×</button>
+            <h2>Drawing review</h2>
+            <p>{floorName(floor)} · {floor.source?.sheetNumber} · {status}</p>
+            <p>Check flagged fixtures, outlets and fittings in the inspector. Proposed connections are for review only.</p>
+            <p>Sign-off requires at least 3 independent checks. Any deviation over 2 mm blocks sign-off.</p>
+            <div className="actions"><a href={setupPath(floor.id)+'?step=3'}>Review calibration</a>
+              <a className="draw" href={base+'/floors/'+floor.id+'/revisions'}>Revisions and checks ↗</a></div>
+          </dialog>}
           {floor&&drawing&&<DrawingEditor onFloorName={setDrawingName} projectId={id} floorId={floor.id}/> }
           {floor&&!drawing&&<FloorSetup key={floor.id} base={base} floor={floor} reloadProject={state.reload}/>}
           {!setupId&&(current===0||current===2)&&<>

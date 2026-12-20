@@ -12,7 +12,9 @@ body:has(.project-dashboard.editing){overflow:hidden}
  .editor-dock{display:contents}
  .drawing-zoom{position:static;max-width:none}
  .compare-tools{order:0;margin-left:auto}
- .editor-dock>button{margin-right:auto}
+ .editor-dock>button{order:1;margin-right:auto}
+ .editor-dock:not(:has(.compare-tools))>button{margin-left:auto}
+ .drawing-zoom{order:2}
  .drawing-toolbar :is(select,button){padding:0 7px;display:inline-flex;height:34px;min-height:0;min-width:27px;font-size:12px;width:auto}
  .drawing-tools button{font-size:17px}
  .drawing-toolbar button[aria-pressed=true]{background:var(--ice);color:var(--blue)}

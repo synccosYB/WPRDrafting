@@ -226,7 +226,25 @@ def secondary_anchor(parts, kind, center, name):
         edges=[(a.lerp(b),a.distance(b)) for a,b in segments if 23.9<a.distance(b)<26.1]
         points=[a.lerp(b) for a,l in edges for b,m in edges if abs(l-m)<.01 and abs(a.distance(b)-l)<.01]
     elif kind=='Sink':
-        return None,'Multiple fitting centers. Confirm drain point.'
+        # This family has a second, displaced return curve. Require the
+        # 105 degree fitting arc and a distinct half ellipse on the basin axis.
+        arcs=[]
+        halves=[]
+        for k in parts:
+            if k.dxftype()!='ELLIPSE' or abs(k.dxf.major_axis.magnitude-.591)>.002:
+                continue
+            span=math.degrees((k.dxf.end_param-k.dxf.start_param)%(2*math.pi))
+            if abs(span-105)<.05:
+                arcs.append(Vec2(k.dxf.center))
+            if abs(span-180)<.05 and abs(k.dxf.ratio-.993599)<.00005:
+                halves.append(Vec2(k.start_point).lerp(Vec2(k.end_point)))
+        rails=[a.lerp(b) for a,b in segments if abs(a.distance(b)-19)<.01]
+        for h in halves:
+            if any(h.distance(a)*25.4<=2 for a in arcs) and any(
+                    abs(u.distance(w)-24)<.01 and abs((h-u).dot((w-u).normalize())-12)*25.4<=2
+                    and h.distance(u.lerp(w))<3 for u in rails for w in rails):
+                points.append(h)
+        method='Fitting arc, half ellipse and basin axis. Confirm drain separately.'
     elif kind=='DW':
         return None,'Lettering only. Confirm appliance outlet.'
     near=[p for p in points if p.distance(c)<2]
@@ -237,12 +255,37 @@ def secondary_anchor(parts, kind, center, name):
     return near[0],method
 
 
+def dimension_review(source,dim):
+    """Explain only automatic architectural labels. Never substitute printed lengths."""
+    import re
+    match=re.fullmatch(r"""(?:(\d+)'-)?(\d+)(?: (\d+)/([1-9]\d*))?" """.strip(),dim['label'])
+    if not match:
+        return None
+    ft,inch,n,d=match.groups()
+    shown=int(ft or 0)*12+int(inch)+int(n or 0)/int(d or 1)
+    native=dim['lengthMm']
+    delta=abs(native-shown*25.4)
+    if round(delta,6)<=2:
+        return None
+    style=source.override()
+    precision=style.get('dimdec',0)
+    step=2.0**(-precision) if 0<=precision<=8 else 0
+    exact=abs(source.get_measurement())*25.4
+    explained=(source.dxf.text.strip() in ('','<>') and style.get('dimlunit')==4
+               and style.get('dimlfac',1)==1 and step>0 and style.get('dimrnd',0) in (0,step)
+               and abs(exact-native)<.00001
+               and math.floor(exact/25.4/step+.5+1e-9)*step==shown)
+    return dict(handle=dim['id'],label=dim['label'],native=native,delta=round(delta,6),
+                step=step,explained=explained)
+
+
 def plumbing_scan(drawing):
     # Recognize the architectural symbol family from its geometry in model inches.
     if drawing.header.get("$INSUNITS") != 1:
         raise ValueError("This symbol profile requires inch-based model geometry.")
     from ezdxf import bbox
     hits = []
+    dimensions = {}
     for layout in drawing.layouts:
         if layout.name == 'Model' or not len(layout):
             continue
@@ -261,6 +304,14 @@ def plumbing_scan(drawing):
                     return None
                 pos = Vec2(v.center)+rel
                 return dict(x=(pos.x-bounds[0])*unit,y=(bounds[3]-pos.y)*unit)
+            for dim in cad_dimensions(drawing,view,bounds,unit*25.4/72,25.4):
+                key=(layout.name,dim['id'])
+                if key in dimensions:
+                    continue
+                source=drawing.entitydb[dim['id']]
+                item=dimension_review(source,dim)
+                if item:
+                    dimensions[key]=dict(layout=layout.name,**item)
             for block in drawing.modelspace().query("INSERT"):
                 if not block.dxf.layer.upper().startswith("P-SANR-FIXT") or not project(block.dxf.insert):
                     continue
@@ -319,7 +370,7 @@ def plumbing_scan(drawing):
                         for b in glyphs[19]:
                             if abs(a.distance(b)-7.1)<.2:
                                 add('DW',(a+b)*.5,'DW label center. Verify indirect connection to kitchen sink.')
-    return hits
+    return dict(hits=hits,dimensions=list(dimensions.values()))
 
 
 if __name__ == "__main__":

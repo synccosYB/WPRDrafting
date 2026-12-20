@@ -6,13 +6,20 @@ import { useLoad, useWrite } from './api.ts';
 import { dateFormat, LoadState } from './projects.tsx';
 
 export function ValidationCases({ cases, reload }: { cases: ValidationCaseView[]; reload: () => void }) {
+  const [creating,create]=useState(false);
   const projects = useLoad<{ projects: { id: string; name: string; code: string }[] }>('/rules/teaching-projects');
   const [projectId, setProject] = useState('');
   const [floorId, setFloor] = useState('');
   const [notice, setNotice] = useState('');
   const write = useWrite();
   return <section className="panel">
-    <h2>Held-out validation cases</h2>
+    {!creating&&<>
+      <p>Compare drafts with independent baseline and reference revisions.</p>
+      {cases.length===0&&<p>No validation cases yet.</p>}
+      {cases.map(c=><details key={c.id}><summary>{c.name}{!c.available?' · Used for teaching':''}</summary><p>{c.prompt}</p></details>)}
+      <div className="actions"><button className="primary" onClick={()=>create(true)}>New case</button></div>
+    </>}
+    {creating&&<>
     <p>Choose a saved baseline and a later correct reference on the same calibrated floor. Use a different floor and plan page for each case.</p>
     <form className="form-stack" onSubmit={(event) => {
       event.preventDefault();
@@ -21,7 +28,7 @@ export function ValidationCases({ cases, reload }: { cases: ValidationCaseView[]
       void write.run('/validation-cases', {
         floorId, name: form.get('name'), prompt: form.get('prompt'),
         baseline: Number(form.get('baseline')), reference: Number(form.get('reference')),
-      }, () => { element.reset(); setProject(''); setFloor(''); setNotice('Validation case saved.'); reload(); });
+      }, () => { element.reset(); setProject(''); setFloor(''); setNotice('Validation case saved.');create(false);reload(); });
     }}>
       <label>Case name<input name="name" required maxLength={160} /></label>
       {!projects.data ? <LoadState {...projects} /> : <label>Validation project
@@ -37,10 +44,8 @@ export function ValidationCases({ cases, reload }: { cases: ValidationCaseView[]
       <div className="actions"><button disabled={write.busy || !floorId}>Save validation case</button></div>
       {write.error && <p className="error" role="alert">{write.error}</p>}
       {notice && <p role="status">{notice}</p>}
-    </form>
-    {cases.length > 0 && <ul>{cases.map(({ id, name, available }) => <li key={id}>
-      {name}{available ? '' : ' · Used for teaching'}
-    </li>)}</ul>}
+    </form></>}
+    {!creating&&notice&&<p role="status">{notice}</p>}
   </section>;
 }
 
@@ -110,3 +115,4 @@ export function RuleValidationControls({ ruleId, discipline, version, cases, con
     {write.error && <p className="error" role="alert">{write.error}</p>}
   </div>;
 }
+

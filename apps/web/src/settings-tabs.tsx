@@ -4,7 +4,7 @@ export function SettingsTabs({ active,superAdmin=false }: { active: 'users' | 'r
     <a href="/settings/rules" aria-current={active === 'rules' ? 'page' : undefined}>WPR Rules</a>
     {active!=='users'&&<a href="/settings/ai-usage"  aria-current={active === 'usage' ? 'page' : undefined}>AI Usage</a>}
     {superAdmin&&<><a href="/settings/synccos-agents" aria-current={active==='agents'?'page':undefined}>SyncCOS Agents</a>
-      {active!=='users'&&<a href="/settings/synccos-agents/usage"  aria-current={active==='private-usage'?'page':undefined}>Internal AI Costs</a>}</>}
+      {active!=='rules'&&active!=='users'&&<a href="/settings/synccos-agents/usage"  aria-current={active==='private-usage'?'page':undefined}>Internal AI Costs</a>}</>}
   </nav>;
 }
 

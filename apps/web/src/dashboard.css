@@ -744,3 +744,20 @@ padding:13px 10px}
  .project-dashboard .toolbar select { padding-inline:2px; }
  .project-dashboard .bar .chip { min-width:0; }
 }
+
+@media(min-width:761px){
+ .project-dashboard .toolbar select{width:auto;max-width:150px}
+ .project-dashboard .toolbar .actions {display:flex;flex-wrap:nowrap;gap:10px}
+ .project-dashboard .toolbar .actions>button {margin:0}
+}
+@media(min-width:1001px) and (max-width:1160px){
+ .project-dashboard .toolbar select{max-width:113px}
+ .project-dashboard .toolbar .actions>button{font-size:12px;padding:0 5px}
+}
+
+@media(max-width:760px){
+ .project-dashboard .tbl tbody tr td[data-label]{display:flex;width:100%;text-align:left}
+ .project-dashboard .tbl tbody tr td[data-label="Last saved"]{grid-column:1/-1}
+ .project-dashboard .tbl tbody tr td[data-label="Status"]{justify-content:end}
+ .project-dashboard .mobile-sidebar .close{justify-content:center}
+}

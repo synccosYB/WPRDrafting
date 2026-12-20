@@ -673,7 +673,21 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('button',{name:'Zoom in'}).click();
   await expect(page.getByText('125%',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Rotate view'}).click();
+  async function assertFit(){
+    const frame=await page.locator('.viewer .canvas').boundingBox();
+    const plan=await page.locator('.viewer .plot').boundingBox();
+    expect(frame).toBeTruthy();
+    expect(plan).toBeTruthy();
+    expect(plan!.x).toBeGreaterThanOrEqual(frame!.x);
+    expect(plan!.y).toBeGreaterThanOrEqual(frame!.y);
+    expect(plan!.x+plan!.width).toBeLessThanOrEqual(frame!.x+frame!.width);
+    expect(plan!.y+plan!.height).toBeLessThanOrEqual(frame!.y+frame!.height);
+    expect(Math.abs(plan!.x+plan!.width/2-frame!.x-frame!.width/2)).toBeLessThan(1);
+    expect(Math.abs(plan!.y+plan!.height/2-frame!.y-frame!.height/2)).toBeLessThan(1);
+  }
+  await assertFit();
   await page.getByRole('button',{name:'Expand viewer'}).click();
+  await assertFit();
   await page.getByRole('button',{name:'Restore viewer'}).click();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(0);
   await page.goto(targetSetup!);

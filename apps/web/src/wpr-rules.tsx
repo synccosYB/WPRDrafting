@@ -170,7 +170,7 @@ export function WprRules(props:Props) {
           <small>Draft versions require validation before use in AI Drafting.</small>
         </>:mode==='detail'&&rule&&version?<>
           <div className="rule-summary"><Trade name={rule.discipline}/><Badge version={version}/></div>
-          <label>Version<select value={version.id} onChange={e=>chooseVersion(e.target.value)}>
+          <label>Version<select aria-label="Version" value={version.id} onChange={e=>chooseVersion(e.target.value)}>
             {rule.versions.map(v=><option key={v.id} value={v.id}>v{v.version} · {status(v)} · {dateFormat.format(new Date(v.createdAt))}</option>)}
           </select></label>
           <p style={{whiteSpace:'pre-wrap'}}>{version.instruction}</p>

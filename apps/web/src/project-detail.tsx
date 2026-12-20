@@ -1,3 +1,4 @@
+import {DrawingEditor} from './drawing-editor.tsx';
 import {useEffect,useRef,useState} from 'react';
 import {useLoad,useWrite} from './api.ts';
 import {Icon,ProjectShell,type Props} from './dashboard.tsx';
@@ -14,10 +15,11 @@ import './project-detail.css';
 
 function capacity(){return innerWidth<=760?3:innerHeight>=970?5:innerHeight>=850?4:2}
 const tabs=['Overview','Plan Sets','Floors','Riser Schedule','Export'];
-export function ProjectHome({id,plans,setupId,...props}:Props & {id:string;plans:boolean;setupId:string|undefined}){
+export function ProjectHome({id,plans,setupId,drawing,...props}:Props & {id:string;plans:boolean;drawing:boolean;setupId:string|undefined}){
   const base='/projects/'+encodeURIComponent(id);
   const urls=[base,base+'?tab=plans',base+'?tab=floors',base+'?tab=risers',base+'?tab=export'];
   const current=setupId?2:plans?1:Math.max(0,urls.indexOf(base+location.search));
+  const reviewDialog=useRef<HTMLDialogElement>(null);
   const upload=useRef<HTMLDialogElement>(null);
   const [drawer,setDrawer]=useState(false);
   const menu=useRef<HTMLDialogElement>(null);
@@ -34,6 +36,8 @@ export function ProjectHome({id,plans,setupId,...props}:Props & {id:string;plans
   const state=useLoad<ProjectDetails>(base,true);
   const write=useWrite();
   const {project,members=[],floors=[]}=state.data??{};
+  const [drawingName,setDrawingName]=useState('');
+  const floorName=(f:ProjectDetails['floors'][number])=>drawing&&f.id===setupId&&drawingName?drawingName:f.name;
   const floor=floors.find(f=>f.id===setupId);
   const setupPath=(floorId:string)=>base+'/floors/'+floorId+'/setup';
   const status=floor&&floorSetup(floor);
@@ -51,22 +55,22 @@ export function ProjectHome({id,plans,setupId,...props}:Props & {id:string;plans
       <a className={current===4?'active':''} href={urls[4]}><Icon k="arrow"/>Export</a>
     </section>
     {!!floors.length&&<section><label>Floors</label>
-      {visible.map(f=><a key={f.id} className={setupId===f.id?'active':''} href={setupId?setupPath(f.id):base+'/floors/'+f.id+'/draft'}><Icon k="layers"/>{f.name}</a>)}
+      {visible.map(f=><a key={f.id} className={setupId===f.id?'active':''} href={setupId&&!drawing?setupPath(f.id):base+'/floors/'+f.id+'/draft'}><Icon k="layers"/>{floorName(f)}</a>)}
       {floors.length>size&&<button onClick={()=>turn(start+size>=floors.length?0:start/size+1)}>More floors <Icon k="arrow"/></button>}
     </section>}
   </>;
-  return <><ProjectShell {...props} menu={menu} variant={setupId?' project-detail plans setup':current===1?' project-detail plans':' project-detail'} crumb={floor?<><a href={base}>{project?.name}</a> / {floor.name}</>:project?.name??''} context={context}>
+  return <><ProjectShell {...props} menu={menu} variant={drawing?' project-detail plans setup editing':setupId?' project-detail plans setup':current===1?' project-detail plans':' project-detail'} crumb={floor?<><a aria-label={drawing?'Project overview':undefined} href={base}>{project?.name}</a> / {floorName(floor)}{drawing?' / Drawing':''}</>:project?.name??''} context={context}>
     <main id="main-content">
       {props.error&&<p role="alert">{props.error}</p>}
       {!project?<LoadState {...state}/>:<>
         {setupId?floor?<div className="titleLine">
-          <div><h1>Floor setup</h1><p className="sub">{project.code}{floor.source?.sheetNumber&&' · '+floor.source.sheetNumber}</p></div>
+          <div><h1>{drawing?'Drawing editor':'Floor setup'}</h1><p className="sub">{project.code}{floor.source?.sheetNumber&&' · '+floor.source.sheetNumber}</p></div>
           <div className="tools">
-            <select aria-label="Current floor" value={floor.id} onChange={e=>{const target=e.target.value;e.target.value=floor.id;location.assign(setupPath(target)+location.search)}}>
-              {floors.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
+            <select aria-label="Current floor" value={floor.id} onChange={e=>{const target=e.target.value;e.target.value=floor.id;location.assign(drawing?base+"/floors/"+target+"/draft":setupPath(target)+location.search)}}>
+              {floors.map(f=><option key={f.id} value={f.id}>{floorName(f)}</option>)}
             </select>
             <span className={'chip dot '+(status==='Ready'?'success':'warning')}>{status}</span>
-            <a className="draw" href={base+'/floors/'+floor.id+'/draft'}><Icon k="layers"/>Open drawing</a>
+            {drawing?<><a className="draw" href={setupPath(floor.id)}>Floor setup</a><button className="draw primary" onClick={()=>reviewDialog.current?.showModal()}>Review</button></>:<a className="draw" href={base+'/floors/'+floor.id+'/draft'}><Icon k="layers"/>Open drawing</a>}
           </div>
         </div>:<p role="alert">Floor was not found.</p>:<div className="titleLine"><div><h1>{project.name}</h1><p className="sub">{project.code}{(format==='DWG'||format==='PDF')&&' · '+format+' only'}</p></div>
           {current===1?<div className="tools">
@@ -85,7 +89,17 @@ export function ProjectHome({id,plans,setupId,...props}:Props & {id:string;plans
             <div className="field"><small><Icon k="settings"/>Heating system</small><HeatingSystemControl projectId={id} compact summary onSaved={()=>refresh(n=>n+1)}/></div>
             <div className="field"><small><Icon k="layers"/>Source sheet</small><b><a href={sheet?base+'/plans?set='+sheet.setId+'&page='+sheet.page:urls[1]}>{sheet?.sheetNumber||(sheet?'Page '+sheet.page:sources.size?sources.size+' linked':'Plan Sets')} <Icon k="arrow"/></a></b></div>
           </section>}
-          {floor&&<FloorSetup key={floor.id} base={base} floor={floor} reloadProject={state.reload}/>}
+          {floor&&drawing&&<dialog className="planDialog" ref={reviewDialog} aria-label="Drawing review">
+            <button className="dismiss" aria-label="Close" onClick={()=>reviewDialog.current?.close()}>×</button>
+            <h2>Drawing review</h2>
+            <p>{floorName(floor)} · {floor.source?.sheetNumber} · {status}</p>
+            <p>Check flagged fixtures, outlets and fittings in the inspector. Proposed connections are for review only.</p>
+            <p>Sign-off requires at least 3 independent checks. Any deviation over 2 mm blocks sign-off.</p>
+            <div className="actions"><a href={setupPath(floor.id)+'?step=3'}>Review calibration</a>
+              <a className="draw" href={base+'/floors/'+floor.id+'/revisions'}>Revisions and checks ↗</a></div>
+          </dialog>}
+          {floor&&drawing&&<DrawingEditor onFloorName={setDrawingName} projectId={id} floorId={floor.id}/> }
+          {floor&&!drawing&&<FloorSetup key={floor.id} base={base} floor={floor} reloadProject={state.reload}/>}
           {!setupId&&(current===0||current===2)&&<>
             <section className={'panel floorbox'+(current===0?' expands':'')}>
               <div className="sectionLine"><div className="entry"><h2>Floors</h2><span className="chip">{floors.length} total</span></div>

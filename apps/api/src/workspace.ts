@@ -39,6 +39,32 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
   }
 
 
+  const floorColumns = {
+        id: floors.id, name: floors.name, linkedSheet: floors.sourcePageId,
+        number: sql<number | null>`(select max(r.number) from floor_revisions r where r.floor_id = floors.id)`,
+        reviewStatus: sql<ReviewStatus>`coalesce((select coalesce(d.decision,
+          case when s.id is null then 'draft' else 'submitted' end)
+          from floor_revisions r left join review_submissions s on s.floor_revision_id = r.id
+          left join review_decisions d on d.submission_id = s.id
+          where r.floor_id = floors.id order by r.number desc limit 1), 'draft')`,
+        detailsConfirmed: sql<boolean>`exists(select 1 from floor_detail_confirmations d
+          where d.floor_id = floors.id and d.mapping_version = floors.mapping_version)`,
+        calibrated: sql<boolean>`exists(select 1 from floor_calibrations c
+          where c.floor_id = floors.id and c.mapping_version = floors.mapping_version) or coalesce((select r.transform ->> 'status' = 'confirmed'
+          from floor_revisions r where r.floor_id = floors.id and r.mapping_version = floors.mapping_version
+          order by r.number desc limit 1), false)`,
+      };
+  app.get('/api/project-dashboard', async request=>{
+    const actor=await requireUser(db,request);
+    const rows=await db.select({
+      id:projects.id,code:projects.code,name:projects.name,address:projects.address,
+      floor:{...floorColumns,projectId:floors.projectId,
+        lastSaved:sql<string|null>`(select max(r.created_at) from floor_revisions r where r.floor_id = floors.id)`},
+    }).from(projects).leftJoin(floors,eq(floors.projectId,projects.id))
+      .where(projectVisibility(db,actor)).orderBy(asc(projects.code),asc(floors.name));
+    return rows;
+  });
+
   app.get('/api/projects', async (request) => {
     const actor = await requireUser(db, request);
     const { q, page } = readInput(search, request.query);
@@ -61,21 +87,7 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
       db.select({ id: users.id, name: users.name }).from(projectMembers)
         .innerJoin(users, eq(users.id, projectMembers.userId))
         .where(and(eq(projectMembers.projectId, id), eq(users.active, true))).orderBy(asc(users.name)),
-      db.select({
-        id: floors.id, name: floors.name, linkedSheet: floors.sourcePageId,
-        number: sql<number | null>`(select max(r.number) from floor_revisions r where r.floor_id = floors.id)`,
-        reviewStatus: sql<ReviewStatus>`coalesce((select coalesce(d.decision,
-          case when s.id is null then 'draft' else 'submitted' end)
-          from floor_revisions r left join review_submissions s on s.floor_revision_id = r.id
-          left join review_decisions d on d.submission_id = s.id
-          where r.floor_id = floors.id order by r.number desc limit 1), 'draft')`,
-        detailsConfirmed: sql<boolean>`exists(select 1 from floor_detail_confirmations d
-          where d.floor_id = floors.id and d.mapping_version = floors.mapping_version)`,
-        calibrated: sql<boolean>`exists(select 1 from floor_calibrations c
-          where c.floor_id = floors.id and c.mapping_version = floors.mapping_version) or coalesce((select r.transform ->> 'status' = 'confirmed'
-          from floor_revisions r where r.floor_id = floors.id and r.mapping_version = floors.mapping_version
-          order by r.number desc limit 1), false)`,
-      }).from(floors).where(eq(floors.projectId, id)).orderBy(asc(floors.name)),
+      db.select(floorColumns).from(floors).where(eq(floors.projectId, id)).orderBy(asc(floors.name)),
     ]);
     return { project, members, floors: projectFloors.sort(compareFloorNames) };
   });

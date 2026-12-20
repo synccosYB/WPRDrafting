@@ -101,3 +101,16 @@
     .inspector .wide svg{display:none}
   }
 }
+.project-dashboard.project-detail.plans.setup {
+  .ps .panel.inspector{overflow:auto}
+  .titleLine .tools{flex-wrap:nowrap}
+  .titleLine .tools .draw{white-space:nowrap}
+  #crumb{min-width:0}
+  #crumb a{display:inline-block;max-width:clamp(92px,22vw,360px);overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;white-space:nowrap}
+  @media(min-width:651px){.titleLine .tools select{width:auto;max-width:min(205px,22vw)}}
+  @media(max-width:650px){
+    #crumb{display:flex;gap:4px;align-items:center}
+    #crumb a{max-width:26vw}
+    .ps .viewer-toolbar .row{min-width:0}
+  }
+}

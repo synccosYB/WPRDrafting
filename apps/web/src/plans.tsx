@@ -392,9 +392,9 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, plotVersionId
   </>;
 }
 
-export function Viewer({base,src,current,linked,choose,large,expand,sheet,scale,pending}:{
+export function Viewer({base,src,current,linked,choose,large,expand,sheet,scale,pending,sourceLabel}:{
   base:string;src:string;current:PreviewFloor|undefined;linked:PreviewFloor[];choose:(id:string)=>void;
-  large:boolean;expand:(v:boolean)=>void;sheet:Pick<Sheet,'page'|'sheetNumber'|'excludedFromDrafting'>;scale:number|undefined;pending:boolean;
+  large:boolean;expand:(v:boolean)=>void;sheet:Pick<Sheet,'page'|'sheetNumber'|'excludedFromDrafting'>;scale:number|undefined;pending:boolean;sourceLabel?:string|undefined;
 }){
   const [angle,rotate]=useState(0);
   const [zoom,setZoom]=useState(1);
@@ -434,7 +434,7 @@ export function Viewer({base,src,current,linked,choose,large,expand,sheet,scale,
         </div>}
     </div>
     <div className="vfoot"><span><b>{sheet.sheetNumber||'Page '+sheet.page}</b>{scale?' · 1:'+scale:''}</span>
-      <span className="hint">Drag to pan</span><span>{pending?'Unsaved':sheet.excludedFromDrafting?'Excluded':'Included'}</span><b>{Math.round(zoom*100)}%</b></div>
+      <span className="hint">Drag to pan</span><span>{sourceLabel??(pending?'Unsaved':sheet.excludedFromDrafting?'Excluded':'Included')}</span><b>{Math.round(zoom*100)}%</b></div>
   </>;
 }
 

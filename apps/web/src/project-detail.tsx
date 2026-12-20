@@ -62,7 +62,7 @@ export function ProjectHome({id,plans,setupId,...props}:Props & {id:string;plans
         {setupId?floor?<div className="titleLine">
           <div><h1>Floor setup</h1><p className="sub">{project.code}{floor.source?.sheetNumber&&' · '+floor.source.sheetNumber}</p></div>
           <div className="tools">
-            <select aria-label="Current floor" value={floor.id} onChange={e=>location.assign(setupPath(e.target.value))}>
+            <select aria-label="Current floor" value={floor.id} onChange={e=>{const target=e.target.value;e.target.value=floor.id;location.assign(setupPath(target)+location.search)}}>
               {floors.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
             </select>
             <span className={'chip dot '+(status==='Ready'?'success':'warning')}>{status}</span>

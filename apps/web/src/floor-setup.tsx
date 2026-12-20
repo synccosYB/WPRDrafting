@@ -22,18 +22,18 @@ type Step = 'Sheet' | 'Floor details' | 'Calibration';
 const steps: Step[] = ['Sheet', 'Floor details', 'Calibration'];
 
 type Floor=ProjectDetails['floors'][number];
-type Meta={number:string;title:string;source:string;scale:string;plans:string;ratio:number|undefined};
+type Meta={purpose:string|undefined;number:string;title:string;source:string;scale:string;plans:string;ratio:number|undefined};
 type Props={base:string;floor:Floor;reloadProject:()=>void};
 export function FloorSetup(props:Props){
   const {base,floor}=props;
   const path=base+'/floors/'+floor.id;
   const state=useLoad<Setup>(path+'/setup');
-  const [step,setStep]=useState<Step>('Sheet');
+  const [step,setStep]=useState<Step>(()=>steps[Number(new URLSearchParams(location.search).get('step'))-1]??'Sheet');
   if(!state.data)return <LoadState {...state}/>;
   const data=state.data;
   const common={...props,setup:data,path,step:data.source?step:'Sheet' as Step,setStep,
     reload:()=>{props.reloadProject();state.reload()}};
-  return floor.source&&floor.linkedSheet===data.floor.sourcePageId?
+  return floor.source?.setId&&floor.linkedSheet&&floor.linkedSheet===data.floor.sourcePageId?
     <LinkedSetup {...common} setId={floor.source.setId}/>:<Workspace {...common}/>;
 }
 type WorkspaceProps=Props & {setup:Setup;path:string;step:Step;setStep:(s:Step)=>void;reload:()=>void};
@@ -42,7 +42,7 @@ function LinkedSetup({setId,...props}:WorkspaceProps & {setId:string}){
   return <Workspace {...props} index={index.data}/>;
 }
 function Workspace({setup,path,base,floor,step,setStep,reload,index}:WorkspaceProps & {index?:PlanIndex|undefined}){
-  const [focus,choose]=useState('');
+  const [focus,choose]=useState(step==='Sheet'||!floor.source?'':floor.id);
   const [large,expand]=useState(false);
   const [decisions,update]=useState<Partial<FloorDecisions>>(setup.details.decisions??{});
   const [tool,open]=useState<'Review calibration'|'Building grid alignment'|'Review setup'>();
@@ -57,12 +57,27 @@ function Workspace({setup,path,base,floor,step,setStep,reload,index}:WorkspacePr
   const sheet=index?.sheets.find(s=>s.id===setup.floor.sourcePageId);
   const page=sheet?.page??floor.source?.page??1;
   const cad=index?.cadSheets?.[page-1];
-  const number=sheet?.sheetNumber||floor.source?.sheetNumber||'Page '+page;
-  const scale=setup.details.decisions?.scale.value??setup.details.suggestions.scale?.value;
-  const meta={number,title:sheet?.title??'',source:cad?'DWG · '+cad.layout:floor.source?.fileName.split('.').pop()?.toUpperCase()||'—',
+  const number=!source?'No sheet':sheet?.sheetNumber||floor.source?.sheetNumber||'Page '+page;
+  const scale=setup.details.decisions?setup.details.decisions.scale.value:setup.details.suggestions.scale?.value;
+  const meta={number,title:sheet?.title??'',purpose:sheet?.purpose.replaceAll('_',' '),source:cad?'DWG · '+cad.layout:floor.source?.fileName?.split('.').pop()?.toUpperCase()||'—',
     scale:cad?'1:'+cad.scale:scale||'Unknown',ratio:cad?.scale,
-    plans:base+'/plans'+(floor.source?'?set='+floor.source.setId+'&page='+page:'')};
-  function go(s:Step){setStep(s);choose(s==='Sheet'||!floor.source?'':floor.id)}
+    plans:base+'/plans'+(floor.source?.setId?'?set='+floor.source.setId+'&page='+page:'')};
+  function go(s:Step){
+    setStep(s);
+    choose(s==='Sheet'||!floor.source?'':floor.id);
+    const url=new URL(location.href);
+    if(s==='Sheet')url.searchParams.delete('step');
+    else url.searchParams.set('step',String(steps.indexOf(s)+1));
+    history.replaceState(null,'',url);
+  }
+  const changed=floorFields.some(([k])=>decisions[k]?.value!==setup.details.decisions?.[k].value||
+    decisions[k]?.choice!==setup.details.decisions?.[k].choice);
+  useEffect(()=>{
+    if(!changed)return;
+    const guard=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=true};
+    window.addEventListener('beforeunload',guard);
+    return ()=>window.removeEventListener('beforeunload',guard);
+  },[changed]);
   const version=setup.floor.mappingVersion;
   const aligned=setup.calibration?.gridEvidence;
   return <>
@@ -70,6 +85,7 @@ function Workspace({setup,path,base,floor,step,setStep,reload,index}:WorkspacePr
       {steps.map((s,i)=><button key={s} aria-label={i+1+'. '+s} aria-current={step===s?'step':undefined}
         disabled={!source&&i>0} onClick={()=>go(s)}><span>{i+1}</span>{s}</button>)}
     </nav>
+    {changed&&step!=='Floor details'&&<button className="plain" onClick={()=>go('Floor details')}>Unsaved floor details · Return to review</button>}
     <div className="ps fsgrid">
       <section className="panel inspector">
         {step==='Sheet'?<SheetStep setup={setup} path={path} floor={floor} meta={meta}
@@ -95,7 +111,7 @@ function Workspace({setup,path,base,floor,step,setStep,reload,index}:WorkspacePr
       <section className={'panel viewer'+(large?' full':'')}>
         {source?<Viewer key={focus+version} src={source.imageUrl} base={base} current={focus&&floor.source?floor:undefined}
           linked={floor.source?[floor]:[]} choose={choose} large={large} expand={expand}
-          sheet={{page,sheetNumber:number,excludedFromDrafting:!!sheet?.excludedFromDrafting}} scale={meta.ratio} pending={false}/>:
+          sheet={{page,sheetNumber:number,excludedFromDrafting:!!sheet?.excludedFromDrafting}} scale={meta.ratio} pending={false} sourceLabel={meta.source.split(' · ')[0]}/>:
           <div className="noPlan"><Icon k="layers"/><h2>Link a reviewed sheet</h2><p>Select a sheet to start floor setup.</p><a href={base+'/plans'}>View Plan Sets →</a></div>}
       </section>
     </div>
@@ -139,8 +155,8 @@ function SheetStep({ setup, path, next, onSaved, floor,meta }: {
       <div className="row spread"><h2>Plan sheet</h2>{current&&<span className="chip success dot">Linked</span>}</div>
     <label className="sourcePick">Reviewed sheet<select value={selection} disabled={write.busy} onChange={(event) => setSelection(event.target.value)}>
       <option value="">Select a reviewed sheet</option>
-      {setup.sheets.map((sheet) => <option value={sheet.id} key={sheet.id}>{sheet.label}
-        {sheet.linkedFloors.some(({ id }) => id !== setup.floor.id) ? ` (linked to ${sheet.linkedFloors.filter(({ id }) => id !== setup.floor.id).map(({ name }) => name).join(', ')})` : ''}</option>)}
+      {setup.sheets.map((sheet) => <option value={sheet.id} key={sheet.id} title={sheet.label}>{sheet.id===current?meta.number+' · '+(meta.purpose||sheet.purpose).replaceAll('_',' ').replace(/^./,v=>v.toUpperCase()):sheet.label}
+        {sheet.id!==current&&sheet.linkedFloors.some(({ id }) => id !== setup.floor.id) ? ` (linked to ${sheet.linkedFloors.filter(({ id }) => id !== setup.floor.id).map(({ name }) => name).join(', ')})` : ''}</option>)}
     </select></label>
     {current&&selection===current&&setup.source&&<a className="planThumb" href={meta.plans}>
       <img src={setup.source.imageUrl} alt=""/><span><b>{meta.number}</b><small>{meta.title||picked?.label}</small></span>
@@ -199,7 +215,7 @@ function DetailsStep({setup,path,decisions,update,back,next}:{
     })}</div>
     {write.error&&<p role="alert" className="error">{write.error}</p>}
     <div className="factions"><button onClick={back}>Previous</button>
-      <button className="primary" aria-label="Confirm floor details" onClick={save} disabled={write.busy}>{write.busy?'Saving…':'Calibration'} <Icon k="arrow"/></button></div>
+      <button className="primary" aria-label="Confirm floor details" title="Save decisions and continue to calibration" onClick={save} disabled={write.busy}>{write.busy?'Saving…':'Calibration'} <Icon k="arrow"/></button></div>
     {field&&row&&<dialog className="planDialog" ref={dialog} aria-label={row[1]} onClose={()=>select(undefined)}>
       <button className="dismiss" aria-label="Close" onClick={()=>dialog.current?.close()}>×</button>
       <FieldEditor key={field} row={row} setup={setup} prior={decisions[field]} apply={d=>{update({...decisions,[field]:d});dialog.current?.close()}}/>
@@ -227,6 +243,7 @@ function FieldEditor({row,setup,prior,apply}:{row:typeof floorFields[number];set
       <option value="corrected">Correct or enter value</option><option value="unknown">Keep unknown</option>
     </select></label>
     {choice==='corrected'&&<label>Corrected {label.toLowerCase()}<input required pattern=".*\S.*" value={value} maxLength={max} onChange={e=>setValue(e.target.value)}/></label>}
+    <small>Choose Calibration on Floor details to save your decisions.</small>
     <button className="primary">Apply decision</button>
   </form>
 }

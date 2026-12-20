@@ -19,6 +19,7 @@ test('manage directory permissions and access using the existing admin endpoints
   await page.context().addCookies([{name:'wpr_session',value:token,url:new URL(page.url()).origin,httpOnly:true,sameSite:'Lax'}]);
   await page.goto('/settings');
   const search=page.getByRole('searchbox');
+  expect(await search.evaluate(el=>el.clientWidth)).toBeGreaterThanOrEqual(170);
   await search.fill(prefix);
   await expect(page.locator('#count')).toHaveText('16');
   await expect(page.getByRole('link',{name:'SyncCOS Agents'})).toHaveCount(0);

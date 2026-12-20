@@ -8,7 +8,7 @@ body:has(.settings-users){overflow:hidden}
 #filters,#pager{display:flex;align-items:center;padding:14px 18px;gap:10px;flex:none}
 #filters h2{margin-right:auto;font-size:17px}#count{background:var(--subtle);padding:3px 7px;border-radius:10px}
 #lookup{display:flex;align-items:center;position:relative;margin:0}#lookup i{position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--muted)}#lookup input{padding-left:36px;width:clamp(210px,21vw,350px)}
-#filters select,#filters input,.user select{font-size:13px;height:35px}
+#filters select,#filters input,.user select{font-size:13px;height:35px;min-height:0}
 .user{display:grid;grid-template-columns:1.22fr 1.5fr 148px 104px 85px 102px;gap:12px;align-items:center;padding:0 18px;border-bottom:1px solid var(--line);font-size:13px;min-width:0}
 .user>:nth-child(n+4){justify-self:center}
 .headings{background:var(--page);font-weight:600;color:var(--muted);height:37px;flex:none;border-top:1px solid var(--line);font-size:12px}
@@ -26,7 +26,7 @@ body:has(.settings-users){overflow:hidden}
 @media(max-width:1280px){.user{grid-template-columns:1.1fr 1.3fr 133px 85px 70px 99px;gap:7px;padding-inline:12px}.user select{padding-inline:5px}.identity .avatar{display:none}}
 @media(max-width:1100px){.user{grid-template-columns:minmax(0,1fr) 133px 86px 72px 99px}.user .email{grid-column:1;grid-row:1;align-self:center;transform:translateY(11px);font-size:11px}.identity{grid-column:1;grid-row:1;transform:translateY(-10px)}.identity small{display:inline}.headings span:nth-child(2){display:none}.user .flag{justify-self:center}#filters{padding:10px;gap:6px}#filters select{padding:0 6px}}
 @media(max-width:760px){#shell main{padding:12px 14px 3px;gap:10px}.settings-tabs{gap:20px}.settings-tabs a{font-size:12px}#filters{display:grid;grid-template-columns:1fr 1fr}#filters h2,.headings{display:none}#lookup{grid-column:1/-1}#lookup input{width:100%}#filters select{width:100%}
-#people .user{grid-template-columns:1fr auto;grid-template-rows:auto auto auto;gap:4px 6px;padding:10px 12px;align-content:center}#people .identity,#people .email{transform:none}#people .email{grid-row:2;grid-column:1/-1;font-size:12px}.user .chip{grid-column:2;grid-row:1;justify-self:end}.user select{grid-column:1;grid-row:3;width:128px;height:32px;font-size:12px}.user .flag{grid-row:3;grid-column:1;justify-self:start;margin-left:136px;gap:4px;font-size:11px}.flag span{display:inline}.ops{grid-column:2;grid-row:3;justify-self:end}.ops button:first-child{display:none}.ops button:last-child{width:36px}#pager{padding:7px 10px}#pager small{font-size:11px}#pager .row{gap:6px}#shell h1{font-size:19px}}
+#people .user{grid-template-columns:1fr auto;grid-template-rows:auto auto auto;gap:4px 6px;padding:10px 12px;align-content:center}#people .identity,#people .email{transform:none}#people .email{grid-row:2;grid-column:1/-1;font-size:12px}.user .chip{grid-column:2;grid-row:1;justify-self:end}.user select{min-height:0;grid-column:1;grid-row:3;width:128px;height:32px;font-size:12px}.user .flag{grid-row:3;grid-column:1;justify-self:start;margin-left:136px;gap:4px;font-size:11px}.flag span{display:inline}.ops{grid-column:2;grid-row:3;justify-self:end}.ops button:first-child{display:none}.ops button:last-child{width:36px}#pager{padding:7px 10px}#pager small{font-size:11px}#pager .row{gap:6px}#shell h1{font-size:19px}}
 @media(max-height:600px){#shell main{gap:5px;padding-block:5px}#directory{overflow:auto}#people{flex:none;overflow:visible}}
 @media(max-height:600px){#people{grid-auto-rows:minmax(100px,auto)!important}}
 
@@ -60,4 +60,16 @@ dialog.user-dialog{overflow-wrap:anywhere}
  #crumb{display:none}
 }
 @media(max-width:360px){#shell .bar .chip{display:none}}
+}.project-dashboard.settings-users {
+ .settings-tabs{margin:0}
+ .settings-tabs a{min-height:0;border-radius:0}
+ #filters select{width:auto;flex:none}
+ #lookup{flex:none;font-weight:400}
+ #filters input{font-weight:400}
+ #filters h2{white-space:nowrap}
+ #people .identity small{line-height:1.2}
+ #shell .bar .chip{min-width:0}
+ .shortcuts button{justify-content:space-between}
+ @media(min-width:761px) and (max-width:950px){#lookup input{width:180px}}
+ @media(max-width:760px){#filters select{width:100%}#shell .bar .chip{display:inline-flex}}
 }

@@ -1,3 +1,5 @@
+import { plumbingStudies } from './schema.ts';
+import { proposePlumbing } from '../../../src/domain/plumbing-study.ts';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { and, asc, desc, eq } from 'drizzle-orm';
@@ -147,6 +149,31 @@ export function registerBuildingModel(app: FastifyInstance, db: Database, adviso
     },{isolationLevel:'repeatable read',accessMode:'read only'});
   });
 
+  const studyPath='/api/projects/:id/plumbing-study';
+  app.get(studyPath, async request=>{
+    const actor=await requireUser(db,request),{id}=readInput(z.object({id:uuid}),request.params);
+    return db.transaction(async tx=>{
+      const [project]=await tx.select({id:projects.id}).from(projects).where(and(eq(projects.id,id),projectVisibility(db,actor)));
+      if(!project)throw new RequestError(404,'Project was not found.');
+      const [row]=await tx.select().from(plumbingStudies).where(eq(plumbingStudies.projectId,id));
+      return {study:row?.study??null,source:hashText((await snapshot(tx,id)).snapshotKey)};
+    },{isolationLevel:'repeatable read',accessMode:'read only'});
+  });
+  app.post(studyPath,async request=>{
+    const actor=await requireUser(db,request),{id}=readInput(z.object({id:uuid}),request.params);
+    const input=writeInput(z.strictObject({requestId:uuid,source:z.string().length(64),version:z.number().int().nonnegative(),controls:z.string().max(50000)}),request);
+    return db.transaction(async tx=>{
+      const [project]=await tx.select({id:projects.id}).from(projects).where(and(eq(projects.id,id),projectVisibility(db,actor))).for('update');
+      if(!project)throw new RequestError(404,'Project was not found.');
+      const [row]=await tx.select().from(plumbingStudies).where(eq(plumbingStudies.projectId,id));
+      const source=hashText((await snapshot(tx,id)).snapshotKey);
+      if(source!==input.source||(row?.study.version??0)!==input.version)throw new RequestError(409,'Reopen the proposal. The building or proposal changed.');
+      try{proposePlumbing(input.controls)}catch{throw new RequestError(400,'Check proposed plumbing controls.')}
+      const study={source,version:input.version+1,controls:input.controls};
+      await tx.insert(plumbingStudies).values({projectId:id,study}).onConflictDoUpdate({target:plumbingStudies.projectId,set:{study}});
+      return study;
+    });
+  });
   app.get('/api/projects/:id/building-model', async request => {
     const actor=await requireUser(db,request);
     const {id}=readInput(z.object({id:uuid}),request.params);

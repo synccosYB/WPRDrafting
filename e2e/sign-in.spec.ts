@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { openDatabase } from '../apps/api/src/db.ts';
 import { hashPassword } from '../apps/api/src/password.ts';
-import { projectMembers, projects, users } from '../apps/api/src/schema.ts';
+import { floors, projectMembers, projects, users } from '../apps/api/src/schema.ts';
 
 test('drafter signs in and opens only an assigned project', async ({ page }) => {
   const connection = process.env.DATABASE_URL;
@@ -21,6 +21,7 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
       { id: assignedProject, code: assignedProject, name: 'Assigned project' },
       { id: privateProject, code: privateProject, name: 'Private project' },
     ]);
+    await db.insert(floors).values(Array.from({length:11},(_,i)=>({id:randomUUID(),projectId:assignedProject,name:'Floor '+(i+1)})));
     await db.insert(projectMembers).values({ projectId: assignedProject, userId: actor });
   } finally {
     await pool.end();
@@ -59,6 +60,11 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
   await expect(page.getByRole('link', { name: /Private project/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0);
   await page.getByRole('link', { name: /Assigned project/ }).click();
+  await expect(page.getByRole('button',{name:'Next floors'})).toBeVisible();
+  await page.getByRole('button',{name:'Next floors'}).click();
+  await expect(page.getByRole('button',{name:'Previous floors'})).toBeEnabled();
+  expect(await page.locator('body').evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await page.getByRole('link',{name:'Project overview'}).click();
   await expect(page.getByRole('heading', { name: 'Assigned project' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Floors' })).toBeVisible();
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);

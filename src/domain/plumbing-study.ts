@@ -98,7 +98,7 @@ export function coordinateBranches(routes:Route[]){
     const start=r.path[0]!,base=r.path.at(-1)!;
     const offset=system==='Hot'?150:system==='Cold'?-150:system==='Vent'?300:0;
     const end={x:base.x+offset,y:base.y};
-    const z=system==='Waste'?r.from:system==='Vent'?r.vent:r.water+(system==='Hot'?150:0);
+    const z=system==='Waste'?r.from:system==='Vent'?r.vent:r.water+(system==='Hot'?(Math.abs(r.water+150-r.vent)<100?-150:150):0);
     const grade=system==='Waste'?r.drop/r.run:0;
     const bends=[[{x:end.x,y:start.y}],[{x:start.x,y:end.y}]];
     for(const fraction of [.25,.5,.75]){

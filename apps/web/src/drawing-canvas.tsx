@@ -1,3 +1,4 @@
+import {floorBand} from './floor-band.ts';
 import {createPortal} from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
@@ -15,7 +16,7 @@ import type { Mark, Size, Tool, View } from './drawing-geometry.ts';
 
 type ShapeMark = { object: DrawingObject; kind: Mark };
 type CanvasProps = {
-  picked?:string;inspectFixture?:(id:string)=>void;
+  sheetRequest?:number;sharedAnchor?:Point|null; picked?:string;inspectFixture?:(id:string)=>void;
   dock?:HTMLDivElement|null; target?:Point|null;
   proposals?: readonly DrawingObject[];
   floorLocked?:boolean;fitRequest?:number;riserOverlay?:Layout;riserDraft?:RiserDraft;inheritedRisers?:boolean;inheritedRiserIds?:readonly string[];
@@ -65,7 +66,7 @@ function shape(ctx: CanvasRenderingContext2D, object: DrawingObject, view: View,
 
 type Detail = { url:string; image:HTMLImageElement; left:number; top:number; spanX:number; spanY:number; density:number };
 
-function render(canvas: HTMLCanvasElement, size: Size, view: View, props: CanvasProps, image: HTMLImageElement | null, detail: Detail | null, draft: DrawingObject | null, split: number | null) {
+function render(canvas: HTMLCanvasElement, size: Size, view: View, props: CanvasProps, image: HTMLImageElement | null, detail: Detail | null, draft: DrawingObject | null, split: number | null, band:ReturnType<typeof floorBand>) {
   const ctx = canvas.getContext('2d');
   if (!ctx || !size.width || !size.height) return;
   ctx.setTransform(canvas.width / size.width, 0, 0, canvas.height / size.height, 0, 0);
@@ -82,6 +83,7 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
     ctx.translate(offset.x, offset.y);
     ctx.scale(view.scale, -view.scale);
     ctx.transform(cos, sin, -sin * handedness, cos * handedness, 0, 0);
+    if(band){ctx.beginPath();ctx.rect(band.x,band.y,band.width,band.height);ctx.clip();}
     if (detail?.image.complete && detail.image.naturalWidth > 0) {
       const {left,top,spanX,spanY,density} = detail;
       const factor = Math.min(density,2400/Math.max(spanX,spanY));
@@ -219,8 +221,22 @@ export function DrawingCanvas(props: CanvasProps) {
   const fitObjects = useMemo(() => props.fitMarks ?
     [...props.objects, ...props.marks.filter(({ kind }) => kind === 'removed').map(({ object }) => object)] : props.objects,
   [props.fitMarks, props.objects, props.marks]);
-  const view = useMemo(() => camera ?? fitView(size, fitObjects, props.session.source, props.session.calibration),
-    [camera, size, fitObjects, props.session.source, props.session.calibration]);
+  const band=useMemo(()=>{
+    const {source,calibration,revision,mapping}=props.session;
+    if(!props.sharedAnchor||!source||calibration?.status!=='confirmed')return null;
+    const points=revision?.mappingVersion===mapping.version&&revision.transform?.status==='confirmed'&&revision.transform.sourcePageId===calibration.sourcePageId
+      ?revision.objects.flatMap(o=>o.points.map(p=>worldToSheet(p,calibration))):[];
+    return floorBand(source.widthPoints,source.heightPoints,points.length?points:[props.sharedAnchor]);
+  },[props.session,props.sharedAnchor]);
+  const view=useMemo(()=>{
+    if(camera)return camera;
+    const {source,calibration}=props.session;
+    if(!band||!calibration)return fitView(size,fitObjects,source,calibration);
+    const mid=sheetToWorldRaw({x:band.width/2,y:band.y+band.height/2},calibration);
+    const c=Math.abs(Math.cos(calibration.rotation)),s=Math.abs(Math.sin(calibration.rotation));
+    const scale=Math.max(1e-8,Math.min((size.width-16)/(band.width*c+band.height*s),(size.height-16)/(band.height*c+band.width*s))/calibration.scale);
+    return {scale,x:size.width/2-mid.x*scale,y:size.height/2+mid.y*scale};
+  },[camera,band,size,fitObjects,props.session]);
   useEffect(()=>{
     if(!props.target||props.floorLocked)return;
     const {x,y}=props.target;
@@ -229,6 +245,9 @@ export function DrawingCanvas(props: CanvasProps) {
   },[props.target]);
   const wheelView = useRef(view);
   const lockRef=useRef(props.floorLocked);lockRef.current=props.floorLocked;
+  useEffect(()=>{
+    if(props.sheetRequest&&!props.floorLocked)setCamera(fitView(size,fitObjects,props.session.source,props.session.calibration));
+  },[props.sheetRequest]);
   const fitRef=useRef(props.fitRequest);
   useEffect(()=>{if(fitRef.current!==props.fitRequest){fitRef.current=props.fitRequest;setCamera(undefined);}},[props.fitRequest]);
   wheelView.current = view;
@@ -298,7 +317,7 @@ export function DrawingCanvas(props: CanvasProps) {
   },[detailUrl]);
 
   useEffect(() => {
-    if (canvas.current) render(canvas.current, size, view, props, image, detail?.url===detailUrl ? detail : null, dragPreview, split);
+    if (canvas.current) render(canvas.current, size, view, props, image, detail?.url===detailUrl ? detail : null, dragPreview, split,camera?null:band);
   });
 
   function position(event: PointerEvent<HTMLCanvasElement>) {
@@ -391,7 +410,7 @@ export function DrawingCanvas(props: CanvasProps) {
   return <div className="drawing-stage">
     <canvas ref={canvas} tabIndex={0} role="img" aria-label="Drawing canvas" width={Math.round(size.width * Math.min(2, window.devicePixelRatio))}
       height={Math.round(size.height * Math.min(2, window.devicePixelRatio))}
-      data-tool={props.tool} onPointerDown={start} onPointerMove={move} onPointerUp={(event) => finish(event)}
+      data-frame={band&&!camera?"floor":"sheet"} data-tool={props.tool} onPointerDown={start} onPointerMove={move} onPointerUp={(event) => finish(event)}
       onPointerCancel={(event) => finish(event, true)} onLostPointerCapture={(event) => finish(event, true)}
       onPointerLeave={() => props.setCursor(null)} />
     {props.dock?createPortal(<>
@@ -411,7 +430,7 @@ export function DrawingCanvas(props: CanvasProps) {
     <div className="drawing-zoom" role="group" aria-label="Canvas zoom">
       <button className="secondary" type="button" aria-label="Zoom out" disabled={props.floorLocked}
         onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 0.8))}>−</button>
-      <button className="secondary" type="button" aria-label="Fit drawing" disabled={props.floorLocked} onClick={() => setCamera(fitView(size, fitObjects, props.session.source, props.session.calibration))}>Fit</button>
+      <button className="secondary" type="button" aria-label="Fit drawing" disabled={props.floorLocked} onClick={() => setCamera(undefined)}>Fit</button>
       <button className="secondary" type="button" aria-label="Zoom in" disabled={props.floorLocked}
         onClick={() => setCamera(zoomAt(view, { x: size.width / 2, y: size.height / 2 }, 1.25))}>+</button>
     </div>

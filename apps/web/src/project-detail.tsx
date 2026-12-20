@@ -98,7 +98,7 @@ export function ProjectHome({id,plans,setupId,drawing,...props}:Props & {id:stri
             <div className="actions"><a href={setupPath(floor.id)+'?step=3'}>Review calibration</a>
               <a className="draw" href={base+'/floors/'+floor.id+'/revisions'}>Revisions and checks ↗</a></div>
           </dialog>}
-          {floor&&drawing&&<DrawingEditor onFloorName={setDrawingName} projectId={id} floorId={floor.id}/> }
+          {floor&&drawing&&<DrawingEditor sharedAnchor={floor.linkedSheet&&floors.some(f=>f.id!==floor.id&&f.linkedSheet===floor.linkedSheet)?floor.anchor??null:null} onFloorName={setDrawingName} projectId={id} floorId={floor.id}/> }
           {floor&&!drawing&&<FloorSetup key={floor.id} base={base} floor={floor} reloadProject={state.reload}/>}
           {!setupId&&(current===0||current===2)&&<>
             <section className={'panel floorbox'+(current===0?' expands':'')}>

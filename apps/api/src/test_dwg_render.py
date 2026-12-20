@@ -36,5 +36,42 @@ class PaperMaskTests(unittest.TestCase):
         self.assertEqual(colors[line.dxf.handle], ["#000000"])
 
 
+class SourceEvidence(unittest.TestCase):
+    def test_automatic_rounding_only(self):
+        from types import SimpleNamespace
+        style = dict(dimlunit=4, dimdec=0)
+        src = SimpleNamespace(dxf=SimpleNamespace(text='<>'), override=lambda: style,
+                              get_measurement=lambda: 56.5)
+        dim = dict(id='A', label="4'-9\"", lengthMm=1435.1)
+        self.assertTrue(renderer.dimension_review(src, dim)['explained'])
+        src.dxf.text = dim['label']
+        self.assertFalse(renderer.dimension_review(src, dim)['explained'])
+        src.dxf.text = ''
+        style['dimdec'] = 2
+        self.assertFalse(renderer.dimension_review(src, dim)['explained'])
+        dim['lengthMm'] = 1445.8
+        self.assertIsNone(renderer.dimension_review(src, dim))
+        dim['lengthMm'] -= .001
+        self.assertFalse(renderer.dimension_review(src, dim)['explained'])
+
+    def test_unique_laundry_annotation(self):
+        from ezdxf import bbox
+        doc = ezdxf.new()
+        block = doc.blocks.new('Washing Machine - DRYER')
+        block.add_line((-13, -13), (13, 13))
+        m = doc.modelspace()
+        first = m.add_blockref(block.name, (0, 0))
+        self.assertEqual(renderer.laundry_labels(doc, bbox), {})
+        label = m.add_mtext('W/D', dxfattribs={'layer':'A-AREA-IDEN'})
+        self.assertEqual(renderer.laundry_labels(doc, bbox), {first.dxf.handle: label.dxf.handle})
+        m.add_blockref(block.name, (2, 0))
+        self.assertEqual(renderer.laundry_labels(doc, bbox), {})
+
+    def test_no_sink_approval_from_one_curve(self):
+        m = ezdxf.new().modelspace()
+        m.add_ellipse((0, 0), (.591, 0), ratio=.993599, end_param=3.14159265359)
+        self.assertIsNone(renderer.secondary_anchor(list(m), 'Sink', (0, 0), 'Kitchen')[0])
+
+
 if __name__ == "__main__":
     unittest.main()

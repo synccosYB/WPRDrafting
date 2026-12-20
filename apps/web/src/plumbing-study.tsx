@@ -1,3 +1,4 @@
+import {HtmlDownload} from './interactive-proof.tsx';
 import {useEffect,useMemo,useState} from 'react';
 import {useLoad,useWrite} from './api.ts';
 import {kitchenNetwork,coordinateBranches,proposePlumbing,type PlumbingStudy} from '../../../src/domain/plumbing-study.ts';
@@ -10,7 +11,7 @@ export function PlumbingProposal(props:Props){
   if(!state.data)return <p>{state.error?.message??'Loading proposed plumbing…'}</p>;
   return <Study {...props} {...state.data} url={url}/>;
 }
-function Study({floor,preview,source,study,url}:Props&{source:string;study:PlumbingStudy|null;url:string}){
+function Study({projectId,floor,preview,source,study,url}:Props&{source:string;study:PlumbingStudy|null;url:string}){
   const key=floor.trim().replace(/\s+/g,'_');
   const [last,save]=useState(study);
   const [controls,edit]=useState(study?.controls??'');
@@ -56,6 +57,7 @@ function Study({floor,preview,source,study,url}:Props&{source:string;study:Plumb
   },[rows,preview,system,runs,detection,baseline,key,network]);
   return <section className="form-stack" aria-label="Proposed plumbing">
     <strong>Plumbing proposal · For review only</strong>
+    {last&&!stale&&controls===last.controls&&<HtmlDownload proposal={{projectId,study:last}}/>}
     <p>Shared across floors. Assumed endpoints and corridor routes. Check every outlet within 2 mm, shafts, structure, sizes, trap vents, slopes, levels, hot water and tie-ins. No design approval or construction use.</p>
     {stale&&<p role="alert">Building changed. Check the grid and source before regenerating.</p>}
     {last&&!stale&&controls===last.controls&&!detection&&<button type="button" disabled={write.busy}

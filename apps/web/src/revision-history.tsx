@@ -1,3 +1,4 @@
+import {HtmlDownload} from './interactive-proof.tsx';
 import { useState } from 'react';
 import { compareRevisions } from '../../../src/domain/revision-output.ts';
 import type { RevisionOutput, RevisionSummary } from '../../../src/domain/revision-output.ts';
@@ -79,6 +80,7 @@ function RevisionDetails({ path, selected, latest, refresh }: { path: string; se
         {calibrated && output.source ?
           <a className="primary-link" href={exportPath + '/pdf'}>Download PDF</a> :
           <button type="button" disabled>Download PDF</button>}
+        {calibrated && output.source && <HtmlDownload url={exportPath+'/pdf'}/>}
         {calibrated && output.source && <button type="button" className="secondary" aria-expanded={preview}
           onClick={() => setPreview(!preview)}>Preview PDF</button>}
         <button type="button" className="secondary" aria-expanded={takeoff} onClick={() => setTakeoff(!takeoff)}>Material takeoff</button>

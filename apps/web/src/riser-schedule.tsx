@@ -1,3 +1,4 @@
+import {HtmlDownload} from './interactive-proof.tsx';
 import { useState } from 'react';
 import type { RiserSchedule as Schedule } from '../../../src/domain/riser-schedule.ts';
 import { useLoad } from './api.ts';
@@ -11,7 +12,7 @@ function ScheduleView({projectId,version}:{projectId:string;version?:number}){
  const state=useLoad<Schedule>(path+(version===undefined?'':'?version='+version));
  if(!state.data)return <p role={state.error?'alert':'status'}>{state.error?.message??'Loading riser schedule…'} {state.error&&<button onClick={state.reload}>Retry</button>}</p>;
  const s=state.data,params='?version='+s.version+'&format=';
- return <><div className="actions"><strong>Riser draft version {s.version}</strong><a className="primary-link" href={'/api'+path+params+'pdf'}>Download schedule PDF</a><a className="secondary" href={'/api'+path+params+'xlsx'}>Download Excel schedule</a>{version===undefined&&<button className="secondary" onClick={state.reload}>Refresh schedule</button>}</div>
+ return <><div className="actions"><strong>Riser draft version {s.version}</strong><a className="primary-link" href={'/api'+path+params+'pdf'}>Download schedule PDF</a><HtmlDownload url={'/api'+path+params+'pdf'}/><a className="secondary" href={'/api'+path+params+'xlsx'}>Download Excel schedule</a>{version===undefined&&<button className="secondary" onClick={state.reload}>Refresh schedule</button>}</div>
  <div className="usage-totals"><dl><dt>Risers</dt><dd>{s.totals.risers}</dd></dl><dl><dt>Unique floor fixtures</dt><dd>{s.totals.fixtures}</dd></dl><dl><dt>Cold WSFU</dt><dd>{units(s.totals.cold)}</dd></dl><dl><dt>Hot WSFU</dt><dd>{units(s.totals.hot)}</dd></dl><dl><dt>HWR risers (separate)</dt><dd>{s.totals.hwr}</dd></dl></div>
  <p className="subtle">Engineering review required. Fixture counts are deduplicated by tag per floor; cold and hot supply loads are separate. HWR is excluded from supply totals.</p>
  {s.issues.length>0&&<ul className="status-warning">{s.issues.map(i=><li key={i}>{i}</li>)}</ul>}

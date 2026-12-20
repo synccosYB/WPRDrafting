@@ -1,3 +1,4 @@
+import { PlumbingProposal } from './plumbing-study.tsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
 import { disciplines, drawingKinds, defaultUnderlay, isLine, maxCoordinateMm, maxDrawingEdits, maxDrawingObjects } from '../../../src/domain/drawing.ts';
@@ -86,6 +87,8 @@ function Editor({ path, projectId, floorId, initial, reload }: {
   const [routingOpen, setRoutingOpen] = useState(false);
   const [pickingRiser, setPickingRiser] = useState(false);
   const [riser, setRiser] = useState<Point | null>(null);
+  const [studyOpen,setStudyOpen]=useState(false);
+  const [studyPreview,setStudyPreview]=useState<DrawingObject[]>([]);
   const [sanitaryPreview, setSanitaryPreview] = useState<DrawingObject[]>([]);
   const [aiPreview, setAiPreview] = useState<DrawingObject[]>([]);
   const [aiStage, setAiStage] = useState<StagedFixtures | undefined>(compatible ? reopened.aiStage : undefined);
@@ -343,7 +346,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
 
   const canvasProps = {
     session, objects: visible, marks, underlay, proposals: aiOpen ? aiPreview : undefined, lines: [], snap: layers.snap,
-    sanitaryPreview: routingOpen ? sanitaryPreview : undefined, riser: routingOpen ? riser : undefined,
+    sanitaryPreview: studyOpen&&!layers.hidden.has('Plumbing') ? studyPreview : routingOpen ? sanitaryPreview : undefined, riser: routingOpen ? riser : undefined,
     tool: pickingRiser || riserPick ? 'fixture' as const : tool, frozen: write.busy || riserWorkspace.busy,
     floorLocked:floorLocked||Boolean(riserPick),fitRequest,riserOverlay: layers.hidden.has('Plumbing')?undefined:riserLayout,
     riserDraft:riserState?.draft, inheritedRiserIds:riserState?.draft.rangeLinks.filter(link=>link.targetFloorId===floorId).map(link=>link.riserId), inheritedRisers: Boolean(riserLayout&&riserLayout.floorId!==floorId),
@@ -440,10 +443,13 @@ function Editor({ path, projectId, floorId, initial, reload }: {
           <button type="button" className="secondary drawing-ai-toggle" aria-expanded={routingOpen}
             onClick={() => {
               setRiserPick(undefined);
-              setRoutingOpen(!routingOpen);
+              setStudyOpen(false);setRoutingOpen(!routingOpen);
               setPickingRiser(false);
               if (routingOpen) setRiser(null);
             }}>Sanitary routing</button>
+          <button type="button" className="secondary drawing-ai-toggle" aria-expanded={studyOpen}
+            onClick={()=>{setStudyOpen(!studyOpen);setRoutingOpen(false);setPickingRiser(false);}}>Proposed plumbing</button>
+          {studyOpen&&<PlumbingProposal projectId={projectId} floor={session.floorName} preview={setStudyPreview}/>}
           {routingOpen && <SanitaryRouting key={base.number} current={objects} saved={base.objects} source={scaleReady}
             calibration={base.transform} riser={riser} picking={pickingRiser} disabled={write.busy}
             onPick={() => { setAnchor(null); setTool('select'); setPickingRiser(!pickingRiser); }}

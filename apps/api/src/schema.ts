@@ -475,3 +475,8 @@ export const coordinationAiResults=pgTable('coordination_ai_results',{
   chargeNanoUsd:bigint('charge_nano_usd',{mode:'number'}),
   createdAt:createdAt(),
 },t=>[check('coordination_ai_result_valid',sql`(${t.status}='succeeded' and ${t.advice} is not null) or (${t.status}='failed' and ${t.advice} is null)`)]);
+
+export const plumbingStudies = pgTable('plumbing_studies', {
+  projectId: uuid('project_id').primaryKey().references(()=>projects.id,{onDelete:'cascade'}),
+  study: jsonb().$type<import('../../../src/domain/plumbing-study.ts').PlumbingStudy>().notNull(),
+});

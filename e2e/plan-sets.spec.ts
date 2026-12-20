@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { eq } from 'drizzle-orm';
@@ -554,6 +555,21 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await exportSet.getByRole('button', { name: 'Select latest for all floors' }).click();
   await exportSet.getByRole('button', { name: `Choose revision for ${originalFloorName}`, exact: true }).click();
   await exportSet.getByRole('combobox', { name: `Saved revision for ${originalFloorName}`, exact: true }).selectOption('1');
+  const proofDownload=page.waitForEvent('download',{timeout:20000});
+  await exportSet.getByRole('button',{name:'Download interactive HTML'}).click();
+  const proofFile=await proofDownload;
+  expect(proofFile.suggestedFilename()).toMatch(/\.html$/);
+  const proofTab=await page.context().newPage();
+  await proofTab.route('**/*',route=>route.abort());
+  await proofTab.setContent(await readFile(await proofFile.path(),'utf8'));
+  await expect(proofTab.locator('#sheet option')).toHaveCount(2);
+  await proofTab.locator('#sheet').selectOption('1');
+  await expect(proofTab.locator('#summary')).toContainText('Page 2');
+  await proofTab.locator('#plus').click();
+  await proofTab.locator('#results button').first().click();
+  await expect(proofTab.locator('#detail')).toContainText('Printed text');
+  await expect(proofTab.locator('#pdf')).toHaveAttribute('href',/^data:application\\/pdf/);
+  await proofTab.close();
   const exportPath = `/api/projects/${id}/drawing-set`;
   const selection = new URLSearchParams([['sheet', originalFloor + ':1'], ['sheet', extraFloor + ':1']]);
   const full = await page.request.get(`${exportPath}/pdf?${selection}`);

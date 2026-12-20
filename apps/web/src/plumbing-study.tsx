@@ -4,14 +4,14 @@ import {useLoad,useWrite} from './api.ts';
 import {kitchenNetwork,coordinateBranches,proposePlumbing,type PlumbingStudy} from '../../../src/domain/plumbing-study.ts';
 import type {DrawingObject} from '../../../src/domain/revisions.ts';
 
-type Props={locate:(p:{x:number;y:number})=>void;projectId:string;floor:string;preview:(items:DrawingObject[])=>void};
+type Props={picked:string;setPicked:(id:string)=>void;locate:(p:{x:number;y:number})=>void;projectId:string;floor:string;preview:(items:DrawingObject[])=>void};
 export function PlumbingProposal(props:Props){
   const url='/projects/'+props.projectId+'/plumbing-study';
   const state=useLoad<{source:string;study:PlumbingStudy|null}>(url);
   if(!state.data)return <p>{state.error?.message??'Loading proposed plumbing…'}</p>;
   return <Study {...props} {...state.data} url={url}/>;
 }
-function Study({locate,projectId,floor,preview,source,study,url}:Props&{source:string;study:PlumbingStudy|null;url:string}){
+function Study({picked,setPicked,locate,projectId,floor,preview,source,study,url}:Props&{source:string;study:PlumbingStudy|null;url:string}){
   const key=floor.trim().replace(/\s+/g,'_');
   const [last,save]=useState(study);
   const [controls,edit]=useState(study?.controls??'');
@@ -31,7 +31,7 @@ function Study({locate,projectId,floor,preview,source,study,url}:Props&{source:s
   },[detection,rows,result,network]);
   const links=network?.links.filter(l=>l.level===key)??[];
   const review=rows.filter(r=>r.type==="DW"||!detection?.checks||detection.checks[r.id]?.review!==false||runs.some(a=>a.id===r.id&&a.issues.length));
-  const [picked,setPicked]=useState('');
+
   const fixture=rows.find(r=>r.id===picked);
   const pair=links.find(l=>l.id===picked||l.sink===picked);
   const other=pair?.id===picked?pair.sink:pair?.id;
@@ -104,7 +104,7 @@ function Study({locate,projectId,floor,preview,source,study,url}:Props&{source:s
         <p>Proposed discharge to sink waste and supply from sink hot branch. Lines show symbol spans only, excluded from the fixed pipe screen. Confirm both endpoints, heights and fittings before release.</p></div>}
       {detection.dimensions&&<details><summary>Shared DWG · {detection.dimensions.filter(d=>d.explained).length} rounding differences explained · {detection.dimensions.filter(d=>!d.explained).length} require review</summary>
         <p>Numeric architectural labels over 2 mm from geometry across linked sheets. Use native lengths. Exclude these labels from 2 mm validation. Source annotations are unchanged.</p>
-        <div style={{maxHeight:240,overflow:'auto'}}>{detection.dimensions.map(d=><p key={d.layout+'/'+d.handle}>{d.handle} · {d.label} · native {d.native.toFixed(4)} mm · difference {d.delta.toFixed(4)} mm · {d.explained?'DWG rounding to '+d.step+' in':'Confirm dimension'}</p>)}</div>
+        <div >{detection.dimensions.map(d=><p key={d.layout+'/'+d.handle}>{d.handle} · {d.label} · native {d.native.toFixed(4)} mm · difference {d.delta.toFixed(4)} mm · {d.explained?'DWG rounding to '+d.step+' in':'Confirm dimension'}</p>)}</div>
       </details>}
       <details><summary>DWG evidence · {detection.sha.slice(0,12)}</summary>
         {rows.map(r=><p key={r.id}>{r.id} · {r.handle} · {detection.checks?.[r.id]?.method} · {detection.checks?.[r.id]?.error?.toFixed(4)??'unresolved'} mm</p>)}
@@ -114,7 +114,7 @@ function Study({locate,projectId,floor,preview,source,study,url}:Props&{source:s
       <label><input type="checkbox" checked={baseline} onChange={e=>compare(e.target.checked)}/> Show shifts from manual picks</label>
       {detection.unmatched.length>0&&<p role="alert">Unassigned symbols: {detection.unmatched.join(', ')}</p>}
       <details><summary>Fixture and pipe review · {review.length} locations</summary>
-        <div style={{maxHeight:300,overflow:'auto'}}>{review.map(r=><p key={r.id}><strong>{r.id} {r.type} · {r.handle}</strong> X {r.path[0]!.x.toFixed(2)} Y {r.path[0]!.y.toFixed(2)} mm. {detection.checks?.[r.id]?.method??detection.flags[r.id]}
+        <div >{review.map(r=><p key={r.id}><strong>{r.id} {r.type} · {r.handle}</strong> X {r.path[0]!.x.toFixed(2)} Y {r.path[0]!.y.toFixed(2)} mm. {detection.checks?.[r.id]?.method??detection.flags[r.id]}
           {runs.filter(a=>a.id===r.id&&a.issues.length).map(a=><span key={a.system}> Check {a.system} near {a.issues.join(', ')}.</span>)}</p>)}</div>
       </details>
     </>}
@@ -130,7 +130,7 @@ function Study({locate,projectId,floor,preview,source,study,url}:Props&{source:s
 
       <p>Provisional floor Z {result.floors.get(key)??'unknown'} mm · waste fall {result.fall}% · supply +{result.water} · vent +{result.air} mm. {detection?'Check all junctions and offsets before issue.':'Common paths represent corridors. Separate pipes and check offsets before issue.'}</p>
       <details><summary>Shared riser coordinates</summary>{Array.from(result.stacks,([id,p])=><p key={id}>{id} · X {p.x} Y {p.y}</p>)}</details>
-      <div style={{maxHeight:240,overflow:'auto'}}>{rows.filter(r=>r.systems.includes(system)).map(row=>{
+      <div >{rows.filter(r=>r.systems.includes(system)).map(row=>{
         const link=network?.links.find(l=>l.id===row.id);
         if(link)return <p key={row.id}>{row.id} DW · {system==='Waste'?'Discharge to':'Hot supply from'} {link.sink??'unassigned'} · {row.handle} · outlet unverified</p>;
         const w=network?.runs.find(a=>a.id===row.id&&a.system==='Waste');

@@ -15,6 +15,7 @@ import type { Mark, Size, Tool, View } from './drawing-geometry.ts';
 
 type ShapeMark = { object: DrawingObject; kind: Mark };
 type CanvasProps = {
+  picked?:string;inspectFixture?:(id:string)=>void;
   dock?:HTMLDivElement|null; target?:Point|null;
   proposals?: readonly DrawingObject[];
   floorLocked?:boolean;fitRequest?:number;riserOverlay?:Layout;riserDraft?:RiserDraft;inheritedRisers?:boolean;inheritedRiserIds?:readonly string[];
@@ -156,7 +157,21 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
   if (props.sanitaryPreview?.length || props.riser) {
     ctx.save();
     ctx.setLineDash([6, 4]);
-    for (const object of props.sanitaryPreview ?? []) shape(ctx, object, view, { color: '#6b4f2a', width: 2 });
+    const preview=props.sanitaryPreview??[];
+    for(const item of preview){
+      if(item.id.startsWith('fixture-'))continue;
+      ctx.setLineDash(item.id.startsWith('shared-')?[]:[6,4]);
+      shape(ctx,item,view,{color:item.id.startsWith('appliance-')?markColor.changed:ink.Plumbing,width:2});
+    }
+    ctx.setLineDash([]);
+    for(const item of preview){
+      if(!item.id.startsWith('fixture-'))continue;
+      const id=item.id.slice(8),p=toScreen(item.points[0]!,view);
+      ctx.beginPath();ctx.arc(p.x,p.y,props.picked===id?12:8,0,Math.PI*2);
+      ctx.fillStyle=item.label==='DW'?markColor.changed:ink.Plumbing;ctx.fill();
+      ctx.strokeStyle=props.picked===id?'#16263a':'white';ctx.lineWidth=2;ctx.stroke();
+      ctx.font='bold 10px system-ui';ctx.textAlign='center';ctx.fillStyle='white';ctx.fillText(id.slice(-2),p.x,p.y+3);
+    }
     ctx.setLineDash([]);
     if (props.riser) {
       const point = toScreen(props.riser, view);
@@ -363,6 +378,11 @@ export function DrawingCanvas(props: CanvasProps) {
       if (moved) props.move(moved);
     } else if (props.tool === 'select' && !drag.object) {
       props.select('');
+      const fixture=props.sanitaryPreview?.filter(o=>o.id.startsWith('fixture-')).map(o=>{
+        const p=toScreen(o.points[0]!,drag.camera);
+        return {id:o.id.slice(8),d:Math.hypot(p.x-point.x,p.y-point.y)};
+      }).sort((a,b)=>a.d-b.d)[0];
+      if(fixture&&fixture.d<=12)props.inspectFixture?.(fixture.id);
     } else if (event.button === 0 && props.tool !== 'pan' && props.tool !== 'select') {
       props.place(pick(point, drag.camera));
     }

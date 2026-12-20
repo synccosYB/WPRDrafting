@@ -236,6 +236,10 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.mouse.move(pivot.x, pivot.y);
   await expect(cursorReadout).toHaveText(beforeZoom!);
   await page.getByRole('button', { name: 'Fit drawing' }).click();
+  await chooseTool('Measure');
+  await canvas.click({position:{x:45,y:55}});
+  await canvas.click({position:{x:85,y:55}});
+  await expect(page.locator('.drawing-status')).toContainText('reference only');
   await chooseTool('Pipe');
   await page.getByText('Enter coordinates').click();
   async function place(x: number, y: number) {

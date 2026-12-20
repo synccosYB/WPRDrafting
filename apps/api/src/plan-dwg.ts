@@ -34,7 +34,7 @@ export async function convertDwg(bytes: Buffer, sha256: string) {
     const python = process.env.WPR_CAD_PYTHON ?? 'python3';
     const script = resolve('apps/api/src/dwg-render.py');
     await run(python, ['-I', script, dxf, pdf, info, sha256], {
-      timeout: 45_000, maxBuffer: 256 * 1024, cwd: folder,
+      timeout: 150_000, maxBuffer: 256 * 1024, cwd: folder,
       env: { PATH: process.env.PATH, MPLCONFIGDIR: folder },
     }).catch((error: { code?: number | string; stderr?: string; killed?: boolean }) => {
       if (error.code === 2) throw new RequestError(422, error.stderr?.trim().split('\n').at(-1) || 'The DWG layout cannot be plotted.');

@@ -81,6 +81,7 @@ function Workspace({ path }: { path: string }) {
     signOut: () => { void write.run('/auth/sign-out', {}, () => window.location.assign('/sign-in')); },
   };
   if(projectId&&!isRevisions)return <ProjectHome drawing={isDraft} setupId={floorId} id={projectId} actor={actor} plans={isPlans} signOut={sidebar.signOut} signingOut={write.busy} error={write.error}/>;
+  if(adminRules&&actor.role==='admin')return <WprRules actor={actor} signOut={sidebar.signOut} signingOut={write.busy} error={write.error}/>;
   if(path==='/settings'&&actor.role==='admin')return <Settings actor={actor} signOut={sidebar.signOut} signingOut={write.busy} error={write.error}/>;
   if(browsingProjects)return <Dashboard actor={actor} signOut={sidebar.signOut} signingOut={write.busy} error={write.error}/>;
   return <div className="workspace">
@@ -114,7 +115,7 @@ function Workspace({ path }: { path: string }) {
     </header>
     <main id="main-content">
       {write.error && !navigationOpen && <p className="error" role="alert">{write.error}</p>}
-      {isSettings ? actor.role === 'admin' ? (privateAgents||privateUsage ? (actor.isSuperAdmin ? privateAgents?<SyncCosAgents/>:<AiUsage admin internal superAdmin/>:<p role="alert">Only the SyncCOS Super Admin can access this page.</p>) : adminUsage ? <AiUsage admin superAdmin={actor.isSuperAdmin}/> : adminRules ? <WprRules superAdmin={actor.isSuperAdmin}/> : null) :
+      {isSettings ? actor.role === 'admin' ? (privateAgents||privateUsage ? (actor.isSuperAdmin ? privateAgents?<SyncCosAgents/>:<AiUsage admin internal superAdmin/>:<p role="alert">Only the SyncCOS Super Admin can access this page.</p>) : adminUsage ? <AiUsage admin superAdmin={actor.isSuperAdmin}/> : null) :
         <p className="error" role="alert">Only administrators can open settings.</p> :
         isUsage ? <AiUsage /> : isReviews ? <ReviewQueue /> : projectId ? (floorId ? (isRevisions ? <RevisionHistory projectId={projectId} floorId={floorId} /> : null) : null) : null}
     </main>

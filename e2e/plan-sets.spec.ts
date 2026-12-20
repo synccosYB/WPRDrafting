@@ -568,7 +568,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await proofTab.locator('#plus').click();
   await proofTab.locator('#results button').first().click();
   await expect(proofTab.locator('#detail')).toContainText('Printed text');
-  await expect(proofTab.locator('#pdf')).toHaveAttribute('href',/^data:application\\/pdf/);
+  expect((await proofTab.locator('#pdf').getAttribute('href'))?.startsWith('data:application/pdf')).toBe(true);
   await proofTab.close();
   const exportPath = `/api/projects/${id}/drawing-set`;
   const selection = new URLSearchParams([['sheet', originalFloor + ':1'], ['sheet', extraFloor + ':1']]);

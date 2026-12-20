@@ -4,7 +4,7 @@ import { ApiError, useLoad, useWrite } from './api.ts';
 import type { Account } from './api.ts';
 import { AuthPage } from './auth.tsx';
 import { AppFooter, Wordmark } from './brand.tsx';
-import { LoadState, ProjectHome, ProjectList } from './projects.tsx';
+import { LoadState, ProjectHome } from './projects.tsx';
 import { ReviewQueue } from './review-queue.tsx';
 import { RevisionHistory } from './revision-history.tsx';
 import { DrawingEditor } from './drawing-editor.tsx';
@@ -16,6 +16,7 @@ import { Settings } from './settings.tsx';
 import { WprRules } from './wpr-rules.tsx';
 import '@fontsource-variable/inter/wght.css';
 import './styles.css';
+import { Dashboard } from './dashboard.tsx';
 
 type SidebarProps = { actor: Account; isSettings: boolean; isUsage: boolean; isReviews: boolean; signingOut: boolean; signOut: () => void };
 
@@ -38,7 +39,6 @@ function Sidebar({ actor, isSettings, isUsage, isReviews, signingOut, signOut }:
 function Workspace({ path }: { path: string }) {
   const session = useLoad<Account>('/auth/session');
   const write = useWrite();
-  const [search, setSearch] = useState({ query: '', page: 1 });
   const [navigationOpen, setNavigationOpen] = useState(false);
   const mobileNavigation = useRef<HTMLDialogElement>(null);
 
@@ -80,6 +80,7 @@ function Workspace({ path }: { path: string }) {
     actor, isSettings, isUsage, isReviews, signingOut: write.busy,
     signOut: () => { void write.run('/auth/sign-out', {}, () => window.location.assign('/sign-in')); },
   };
+  if(browsingProjects)return <Dashboard actor={actor} signOut={sidebar.signOut} signingOut={write.busy} error={write.error}/>;
   return <div className="workspace">
     <a className="skip" href="#main-content">Skip to content</a>
     <aside className="desktop-sidebar"><Sidebar {...sidebar} /></aside>
@@ -106,9 +107,6 @@ function Workspace({ path }: { path: string }) {
         </nav>
       </div>
       <div className="topbar-tools">
-        {browsingProjects && <input className="topbar-search" type="search" value={search.query}
-          aria-label="Search projects" placeholder="Search projects"
-          onChange={(event) => setSearch({ query: event.target.value, page: 1 })} />}
         <span className="topbar-user" title={actor.name}>{actor.name}</span>
       </div>
     </header>
@@ -116,8 +114,7 @@ function Workspace({ path }: { path: string }) {
       {write.error && !navigationOpen && <p className="error" role="alert">{write.error}</p>}
       {isSettings ? actor.role === 'admin' ? (privateAgents||privateUsage ? (actor.isSuperAdmin ? privateAgents?<SyncCosAgents/>:<AiUsage admin internal superAdmin/>:<p role="alert">Only the SyncCOS Super Admin can access this page.</p>) : adminUsage ? <AiUsage admin superAdmin={actor.isSuperAdmin}/> : adminRules ? <WprRules superAdmin={actor.isSuperAdmin}/> : <Settings actor={actor} />) :
         <p className="error" role="alert">Only administrators can open settings.</p> :
-        isUsage ? <AiUsage /> : isReviews ? <ReviewQueue /> : projectId ? (isPlans ? <PlanSets id={projectId} /> : floorId ? (isDraft ? <DrawingEditor projectId={projectId} floorId={floorId} /> : isRevisions ? <RevisionHistory projectId={projectId} floorId={floorId} /> : <FloorSetup projectId={projectId} floorId={floorId} />) : <ProjectHome id={projectId} actor={actor} />) : <ProjectList actor={actor} query={search.query}
-          page={search.page} setPage={(page) => setSearch((value) => ({ ...value, page }))} />}
+        isUsage ? <AiUsage /> : isReviews ? <ReviewQueue /> : projectId ? (isPlans ? <PlanSets id={projectId} /> : floorId ? (isDraft ? <DrawingEditor projectId={projectId} floorId={floorId} /> : isRevisions ? <RevisionHistory projectId={projectId} floorId={floorId} /> : <FloorSetup projectId={projectId} floorId={floorId} />) : <ProjectHome id={projectId} actor={actor} />) : null}
     </main>
     <AppFooter />
   </div>;

@@ -8,7 +8,7 @@ import type { Database } from './db.ts';
 import type { AccountOptions } from './accounts.ts';
 import { digest } from './password.ts';
 import { registerRisers } from './risers.ts';
-import { floors, permissionChanges, projectChangeReceipts, projectHeatingSettings, projectMembers, projects, sessions, userPermissions, users } from './schema.ts';
+import { planFiles, planSets, planSheets, floors, permissionChanges, projectChangeReceipts, projectHeatingSettings, projectMembers, projects, sessions, userPermissions, users } from './schema.ts';
 
 const projectInput = requestSchema.extend({
   code: z.string().trim().min(1).max(40),
@@ -87,7 +87,14 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
       db.select({ id: users.id, name: users.name }).from(projectMembers)
         .innerJoin(users, eq(users.id, projectMembers.userId))
         .where(and(eq(projectMembers.projectId, id), eq(users.active, true))).orderBy(asc(users.name)),
-      db.select(floorColumns).from(floors).where(eq(floors.projectId, id)).orderBy(asc(floors.name)),
+      db.select({...floorColumns, mappingVersion:floors.mappingVersion,
+          anchor:sql<{x:number;y:number}|null>`(select c.inputs->'sheetAnchor' from floor_calibrations c
+            where c.floor_id=floors.id and c.mapping_version=floors.mapping_version and c.source_page_id=floors.source_page_id
+            and c.transform->>'status'='confirmed' order by c.id desc limit 1)`,
+          source:{width:planSheets.widthPoints,height:planSheets.heightPoints,sheetNumber:planSheets.sheetNumber,setId:planSheets.planSetId,page:planSheets.page,fileName:planFiles.name}})
+        .from(floors).leftJoin(planSheets,eq(planSheets.id,floors.sourcePageId))
+        .leftJoin(planSets,and(eq(planSets.id,planSheets.planSetId),eq(planSets.projectId,id)))
+        .leftJoin(planFiles,eq(planFiles.id,planSets.fileId)).where(eq(floors.projectId, id)).orderBy(asc(floors.name)),
     ]);
     return { project, members, floors: projectFloors.sort(compareFloorNames) };
   });

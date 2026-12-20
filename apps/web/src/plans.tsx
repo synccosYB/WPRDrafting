@@ -1,3 +1,6 @@
+import {worldToSheet} from '../../../src/domain/calibration.ts';
+import type {Revision} from '../../../src/domain/revisions.ts';
+import type {ProjectDetails} from './projects.tsx';
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { groupedPlanSets, groupedSheets, planSetOrder } from '../../../src/domain/sheet-order.ts';
@@ -91,9 +94,9 @@ function UploadPlanSet({ path, project, onUploaded }: {
   </section>;
 }
 
-export function PlanSets({ id }: { id: string }) {
+export function PlanSets({ id, project }: { id: string; project:{name:string;code:string} }) {
   const projectPath = `/projects/${encodeURIComponent(id)}`;
-  const destination = useLoad<{ project: { name: string; code: string } }>(projectPath);
+
   const path = `${projectPath}/plan-sets`;
   const index = useLoad<{ planSets: PlanSummary[] }>(path);
   const [organizations, setOrganizations] = useState<Record<string, SheetOrder>>({});
@@ -112,10 +115,10 @@ export function PlanSets({ id }: { id: string }) {
   }
 
   return <>
-    <a href={projectPath}>Project overview</a>
+
     <div className="page-title"><h1>Plan Sets</h1></div>
-    {destination.data ? <UploadPlanSet path={path} project={destination.data.project}
-      onUploaded={(nextId) => { select(nextId, 1); index.reload(); }} /> : <LoadState {...destination} />}
+    <UploadPlanSet path={path} project={project}
+      onUploaded={(nextId) => { select(nextId, 1); index.reload(); }} />
     {!index.data ? <LoadState {...index} /> : index.data.planSets.length ? <>
       <label className="plan-picker">Plan set
         <select aria-label="Plan set" value={activeId ?? ''} onChange={(event) => select(event.target.value, 1)}>
@@ -326,4 +329,73 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, pr
       </form>
     </section>
   </div>;
+}
+
+export function SourcePreview({base,floors}:{base:string;floors:ProjectDetails['floors']}){
+  const linked=floors.filter(f=>f.source?.fileName);
+  const [focus,setFocus]=useState('');
+  const floor=linked.find(f=>f.id===focus)??linked[0];
+  const source=floor?.source;
+  if(!source||!floor)return <a href={base+'/plans'}>Manage plan sets</a>;
+  return <section className="panel planPreview">
+    <div className="sectionLine">
+      <div><h2>{source.sheetNumber||'Page '+source.page}</h2><p className="sub">{source.fileName}</p></div>
+      <select aria-label="Plan view" value={focus} onChange={event=>setFocus(event.target.value)}>
+        <option value="">Full sheet</option>
+        {linked.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
+      </select>
+    </div>
+    <PreviewImage key={source.setId+':'+source.page} base={base} floor={floor} focused={!!focus}/>
+    <div className="split"><small>Source preview · {focus?floor?.name:'Full sheet'}</small>
+      <div className="tools"><a href={base+'/plans?set='+source.setId+'&page='+source.page}>Manage plan sets</a>
+        {focus&&<a href={base+'/floors/'+focus+'/draft'}>Open drawing</a>}
+        <button onClick={()=>location.assign('?tab=floors')}>View floors →</button></div>
+    </div>
+  </section>;
+}
+
+type PreviewFloor=ProjectDetails['floors'][number];
+function PreviewImage({base,floor,focused}:{base:string;floor:PreviewFloor;focused:boolean}){
+  const {setId,page}=floor.source!;
+  const path=base+'/plan-sets/'+setId;
+  const index=useLoad<PlanIndex>(path+'/sheets');
+  const [failed,fail]=useState(false);
+  if(!index.data)return <LoadState {...index}/>;
+  const src=imageUrl(path,page,2000,index.data.plotVersionId);
+  return failed?<p role="alert">Preview unavailable. Open Manage plan sets to review this sheet.</p>:
+    <a className="paper" href={src} target="_blank" rel="noreferrer">
+      {focused&&floor.number?<RevisionPreview key={floor.id} base={base} floor={floor} src={src} fail={()=>fail(true)}/>:
+        focused?<FocusView floor={floor} src={src} fail={()=>fail(true)}/>:
+        <img alt={'Source plan page '+page} src={src} onError={()=>fail(true)}/>}
+    </a>;
+}
+type PreviewProps={floor:PreviewFloor;src:string;fail:()=>void};
+function RevisionPreview({base,...props}:PreviewProps & {base:string}){
+  const {floor}=props;
+  const revision=useLoad<Revision>(base+'/floors/'+floor.id+'/revisions/'+floor.number);
+  if(!revision.data&&!revision.error)return <span>Loading floor…</span>;
+  return <FocusView {...props} revision={revision.data??null}/>;
+}
+
+// Camera only. Never write preview coordinates back into the drawing or calibration.
+function FocusView({floor,src,fail,revision}:PreviewProps & {revision?:Revision|null}){
+  const {width:w,height:h}=floor.source!;
+  const t=revision?.transform;
+  const points=t?.status==='confirmed'&&t.sourcePageId===floor.linkedSheet&&revision?.mappingVersion===floor.mappingVersion
+    ?revision?.objects.flatMap(o=>o.points.map(p=>worldToSheet(p,t)))??[]:[];
+  if(!points.length&&floor.anchor)points.push(floor.anchor);
+  let left=w,right=0,top=h,bottom=0;
+  for(const {x,y} of points){
+    if(!(x>=0&&x<=w&&y>=0&&y<=h))continue;
+    left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+  }
+  if(left>right)return <div><small>No verified location for this floor. Showing the full sheet.</small><img alt="Full sheet" src={src} onError={fail}/></div>;
+  const width=Math.min(w,Math.max(w*.7,(right-left)*1.25));
+  const height=Math.min(h,Math.max(h*.42,(bottom-top)*1.25));
+  const x=Math.max(0,Math.min(w-width,(left+right-width)/2));
+  const y=Math.max(0,Math.min(h-height,(top+bottom-height)/2));
+  return <svg role="img" aria-label={floor.name+' source preview'} viewBox={'0 0 '+width+' '+height}>
+    <defs><clipPath id="planWindow"><rect width={width} height={height}/></clipPath></defs>
+    <g clipPath="url(#planWindow)"><image x={-x} y={-y} href={src} width={w} height={h} onError={fail}/></g>
+  </svg>;
 }

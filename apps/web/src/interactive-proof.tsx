@@ -22,7 +22,8 @@ export async function fromPdf(response:Response):Promise<Proof>{
   const blob=await response.blob();
   const lib=await import('pdfjs-dist');
   lib.GlobalWorkerOptions.workerSrc=(await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
-  const doc=await lib.getDocument({data:await blob.arrayBuffer(),isEvalSupported:false}).promise;
+  const task=lib.getDocument({data:await blob.arrayBuffer()});
+  const doc=await task.promise;
   const sheets:Sheet[]=[];
   try{
     for(let i=1;i<=doc.numPages;i++){
@@ -44,7 +45,7 @@ export async function fromPdf(response:Response):Promise<Proof>{
       canvas.width=0;
       page.cleanup();
     }
-  }finally{await doc.destroy()}
+  }finally{await task.destroy()}
   return {name:response.headers.get('content-disposition')?.match(/filename="([^"]+)"/i)?.[1]?.replace(/\.pdf$/i,'')||'WPR-proof',sheets,pdf:await encode(blob)};
 }
 

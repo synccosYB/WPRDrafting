@@ -37,9 +37,11 @@ function sameObject(a: DrawingObject, b: DrawingObject) {
     a.points.every((point, index) => point.x === b.points[index]?.x && point.y === b.points[index]?.y);
 }
 
-export function DrawingEditor({ projectId, floorId }: { projectId: string; floorId: string }) {
+export function DrawingEditor({ projectId, floorId, onFloorName }: { onFloorName:(name:string)=>void; projectId: string; floorId: string }) {
   const path = `/projects/${projectId}/floors/${floorId}`;
   const load = useLoad<DraftSession>(path + '/drawing');
+  const name=load.data?.floorName;
+  useEffect(()=>{if(name)onFloorName(name)},[name,onFloorName]);
   if (!load.data) return <LoadState {...load} />;
   return <Editor key={floorId} path={path} projectId={projectId} floorId={floorId} initial={load.data} reload={load.reload} />;
 }

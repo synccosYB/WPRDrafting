@@ -1,9 +1,16 @@
 import { agentNames } from '../../../src/domain/synccos-agents.ts';
 import { useState } from 'react';
-import { minimumValidationCases } from '../../../src/domain/rule-validation.ts';
+import { minimumValidationCases, validationToleranceMm } from '../../../src/domain/rule-validation.ts';
 import type { RuleDiscipline, RuleVersionView, ValidationCaseView } from '../../../src/domain/wpr-rules.ts';
 import { useLoad, useWrite } from './api.ts';
 import { dateFormat, LoadState } from './projects.tsx';
+
+function referenceNote(c: ValidationCaseView) {
+  if (!c.revision) return '';
+  const other = c.comparison;
+  return ' · Reference R' + c.revision + (other && other.distanceMm > validationToleranceMm ?
+    ' · ' + other.distanceMm.toFixed(3) + ' mm from R' + other.revision + ' — check intended fixture' : '');
+}
 
 export function ValidationCases({ cases, reload }: { cases: ValidationCaseView[]; reload: () => void }) {
   const [creating,create]=useState(false);
@@ -16,7 +23,7 @@ export function ValidationCases({ cases, reload }: { cases: ValidationCaseView[]
     {!creating&&<>
       <p>Compare drafts with independent baseline and reference revisions.</p>
       {cases.length===0&&<p>No validation cases yet.</p>}
-      {cases.map(c=><details key={c.id}><summary>{c.name}{!c.available?' · Used for teaching':''}</summary><p>{c.prompt}</p></details>)}
+      {cases.map(c=><details key={c.id}><summary>{c.name}{referenceNote(c)}{!c.available?' · Used for teaching':''}</summary><p>{c.prompt}</p></details>)}
       <div className="actions"><button className="primary" onClick={()=>create(true)}>New case</button></div>
     </>}
     {creating&&<>
@@ -75,10 +82,10 @@ export function RuleValidationControls({ ruleId, discipline, version, cases, con
       <summary>Validate version {version.version}</summary>
       <fieldset disabled={!configured || running || write.busy}>
         <legend>Choose at least three independent cases</legend>
-        {available.map(({ id, name }) => <label className="inline" key={id}>
+        {available.map(c => { const {id,name}=c; return <label className="inline" key={id}>
           <input type="checkbox" checked={selected.includes(id)} onChange={(event) =>
-            setSelected(event.target.checked ? [...selected, id] : selected.filter((caseId) => caseId !== id))} />{name}
-        </label>)}
+            setSelected(event.target.checked ? [...selected, id] : selected.filter((caseId) => caseId !== id))} />{name}{referenceNote(c)}
+        </label>})}
       </fieldset>
       <div className="actions"><button className="secondary" type="button"
         disabled={!configured || running || write.busy || available.filter(({ id }) => selected.includes(id)).length < minimumValidationCases}

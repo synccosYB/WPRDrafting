@@ -58,9 +58,9 @@ async function evaluateCase(db: Database, storage: PlanStorage, runtime: AiRunti
     return fail(error instanceof RangeError ? 'Fixture outside its plan evidence.' : 'Invalid fixture response schema.');
   }
   if (output.questions.length) return fail('Open question: ' + output.questions[0]!.slice(0, 160));
+  if (/\b(center|centre|midpoint)\b/i.test(instruction)) refineCenters(output.fixtures, page.lines ?? [], source.width, source.height, source.baseline.transform.scale);
   const uncertain = output.fixtures.find(f => f.uncertainty);
   if (uncertain) return fail('Uncertain fixture: ' + uncertain.uncertainty!.slice(0, 160));
-  if (/\b(center|centre|midpoint)\b/i.test(instruction)) refineCenters(output.fixtures, page.lines ?? [], source.width, source.height, source.baseline.transform.scale);
   // The reference remains server-side and is fetched only after inference.
   const [expected] = await db.select({ objects: floorRevisions.objects }).from(floorRevisions)
     .where(eq(floorRevisions.id, source.test.referenceId));

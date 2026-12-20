@@ -6,20 +6,30 @@ type Fixture = ReturnType<typeof parseDetection>['fixtures'][number];
 
 // Work in PDF points until the final calibrated conversion. No revision or reference inputs.
 export function refineCenters(fixtures: Fixture[], lines: PlanLine[], width: number, height: number, scale: number) {
+  const shapes = new Map<string,Point[]>();
   for (const fixture of fixtures) {
     if (fixture.uncertainty || !['Toilet', 'Floor drain'].includes(fixture.type)) continue;
     const b = fixture.box;
-    const candidates = centers(fixture.type, b, lines, width, height, scale);
+    // Measure whole symbols first. A cropped evidence box must never shift the midpoint.
+    if (!shapes.has(fixture.type)) shapes.set(fixture.type, centers(fixture.type, lines, scale));
+    const candidates = shapes.get(fixture.type)!.filter(p => contains(b,p,width,height));
     const center = candidates[0];
     if (candidates.length === 1 && center) {
       fixture.point = { x:center.x/width, y:center.y/height };
+    } else {
+      fixture.uncertainty = 'Expected one source center inside the evidence box. Found ' + candidates.length + '. Verify the symbol.';
+      fixture.confidence = 'low';
     }
   }
 }
 
-function centers(type: string, b: Fixture['box'], lines: PlanLine[], width: number, height: number, scale: number) {
-    const inside = ({ x, y }: Point) => x >= b.x * width && x <= (b.x + b.width) * width &&
-      y >= b.y * height && y <= (b.y + b.height) * height;
+function contains(b: Fixture['box'], {x,y}: Point, width:number, height:number) {
+  return x >= b.x * width && x <= (b.x + b.width) * width &&
+    y >= b.y * height && y <= (b.y + b.height) * height;
+}
+
+function centers(type: string, lines: PlanLine[], scale: number): Point[] {
+    if (!Number.isFinite(scale) || scale <= 0) return [];
     const candidates: Point[] = [];
     let probes = 0;
     if (type === 'Toilet') {
@@ -27,7 +37,7 @@ function centers(type: string, b: Fixture['box'], lines: PlanLine[], width: numb
       const graph = new Map<string, Set<string>>();
       const key = (x: number, y: number) => x.toFixed(2) + ',' + y.toFixed(2);
       for (const [x,y,u,v] of lines) {
-        if (!inside({x,y}) || !inside({x:u,y:v})) continue;
+
         const a = key(x,y), c = key(u,v);
         if (!graph.has(a)) graph.set(a, new Set());
         if (!graph.has(c)) graph.set(c, new Set());
@@ -51,7 +61,7 @@ function centers(type: string, b: Fixture['box'], lines: PlanLine[], width: numb
           Math.max(rx,ry)/Math.min(rx,ry) < 1.1 || Math.max(rx,ry)/Math.min(rx,ry) > 1.65) continue;
 
         if (!points.every(p => Math.abs(Math.hypot((p[0]!-x)/rx,(p[1]!-y)/ry)-1) < 0.16)) continue;
-        if (++probes > 128 && b.width === 1 && b.height === 1) return [];
+        if (++probes > 128) return [];
         if (lines.some(([a,c,u,v]) => Math.hypot((a-x)/rx,(c-y)/ry)<0.8 && Math.hypot((u-x)/rx,(v-y)/ry)<0.8)) candidates.push({x,y});
       }
     } else {
@@ -61,8 +71,7 @@ function centers(type: string, b: Fixture['box'], lines: PlanLine[], width: numb
         for (const line of lines) {
           const [a,c,u,v] = line;
           const [x,y,end,last] = vertical ? [a,c,u,v] as const : [c,a,v,u] as const;
-          if (Math.abs(x-end)>0.02 || Math.abs(last-y)*scale < 600 ||
-            !inside({x:(a+u)/2,y:(c+v)/2})) continue;
+          if (Math.abs(x-end)>0.02 || Math.abs(last-y)*scale < 600) continue;
           const id = Math.min(y,last).toFixed(2)+','+Math.max(y,last).toFixed(2);
           if (!bars.has(id)) bars.set(id,new Set());
           bars.get(id)!.add(Number(x.toFixed(2)));
@@ -77,30 +86,32 @@ function centers(type: string, b: Fixture['box'], lines: PlanLine[], width: numb
         }
       }
     }
-    return candidates.filter(inside);
+    return candidates;
 }
 
 // Source-only measurements. No validation references, room labels or target selections.
 export function measuredPrompt(prompt: string, rules: string[] | undefined, lines: PlanLine[], width: number, height: number, scale: number) {
   if (!rules?.some(rule => /\b(center|centre|midpoint)\b/i.test(rule)) || !lines.length ||
       ![width,height,scale].every(n => Number.isFinite(n) && n > 0)) return prompt;
-  const full = {x:0, y:0, width:1, height:1};
+
   const shapes = ['Toilet','Floor drain'].flatMap(type =>
-    centers(type, full, lines, width, height, scale).map(({x,y}) => ({
+    centers(type, lines, scale).filter(p => contains({x:0,y:0,width:1,height:1},p,width,height)).sort((a,b)=>a.y-b.y || a.x-b.x).map(({x,y}) => ({
       shape: type === 'Toilet' ? 'oval with interior line' : 'parallel bars',
       x: x / width, y: y / height,
     })));
   if (!shapes.length || shapes.length > 64) return prompt;
   return prompt + '\nSource PDF geometry candidates (normalized centers from top left): ' +
-    JSON.stringify(shapes) + '. These are geometric shapes only. Independently verify identity, room and correspondence to visible linework. Never select a shape merely because it is listed. Report ambiguous or conflicting evidence.';
+    JSON.stringify(shapes) + '. These are geometric shapes only, listed top to bottom then left to right for equal y. Check relative position against neighboring symbols and landmarks before choosing. Independently verify identity, room and correspondence to visible linework. Never select a shape merely because it is listed. Report ambiguous or conflicting evidence.';
 }
 
 // A plumbing callout can identify a linear drain, but only the calibrated primary
 // sheet supplies coordinates. Keep all schedule conflicts open for review.
 export function refineDrainLocations(fixtures: Fixture[], lines: PlanLine[], width: number, height: number, scale: number) {
+  let grates: Point[] | undefined;
   for (const f of fixtures) {
     if (!['Other fixture', 'Floor drain'].includes(f.type) || !/\b(trench|linear drain|grate)\b/i.test(f.evidence)) continue;
-    const matches = centers('Floor drain', f.box, lines, width, height, scale);
+    grates ??= centers('Floor drain', lines, scale);
+    const matches = grates.filter(p => contains(f.box,p,width,height));
     const [center] = matches;
     if (center && matches.length === 1) {
       f.point = { x: center.x / width, y: center.y / height };

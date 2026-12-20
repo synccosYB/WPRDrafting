@@ -1,3 +1,4 @@
+import {floorBand} from './floor-band.ts';
 import {worldToSheet} from '../../../src/domain/calibration.ts';
 import type {Revision} from '../../../src/domain/revisions.ts';
 import type {ProjectDetails} from './projects.tsx';
@@ -454,19 +455,9 @@ function FocusView({floor,src,fail,revision}:PreviewProps & {revision?:Revision|
   const points=t?.status==='confirmed'&&t.sourcePageId===floor.linkedSheet&&revision?.mappingVersion===floor.mappingVersion
     ?revision?.objects.flatMap(o=>o.points.map(p=>worldToSheet(p,t)))??[]:[];
   if(!points.length&&floor.anchor)points.push(floor.anchor);
-  let left=w,right=0,top=h,bottom=0;
-  for(const {x,y} of points){
-    if(!(x>=0&&x<=w&&y>=0&&y<=h))continue;
-    left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
-  }
-  if(left>right)return <div><small>No verified location for this floor. Showing the full sheet.</small><img alt="Full sheet" src={src} onError={fail}/></div>;
-  // A calibration point locates a floor, but does not establish its horizontal extent.
-  // Keep the entire sheet width and fit the vertical band containing the saved points.
-  const width=w;
-  const x=0;
-  const height=Math.min(h,Math.max(h/2,(bottom-top)*1.25));
-  const y=bottom<h*.45?0:top>h*.55?h-height:
-    Math.max(0,Math.min(h-height,(top+bottom-height)/2));
+  const band=floorBand(w,h,points);
+  if(!band)return <div><small>No verified location for this floor. Showing the full sheet.</small><img alt="Full sheet" src={src} onError={fail}/></div>;
+  const {x,y,width,height}=band;
   return <svg role="img" aria-label={floor.name+' source preview'} viewBox={'0 0 '+width+' '+height}>
     <defs><clipPath id={clip}><rect width={width} height={height}/></clipPath></defs>
     <g clipPath={'url(#'+clip+')'}><image x={-x} y={-y} href={src} width={w} height={h} onError={fail}/></g>

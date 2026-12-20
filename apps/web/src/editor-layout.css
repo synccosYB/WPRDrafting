@@ -58,3 +58,12 @@ body:has(.project-dashboard.editing){overflow:hidden}
  .drawing-layout{grid-template-rows:minmax(0,1fr) 30dvh}
  }
 }
+.project-dashboard.project-detail.plans.setup.editing {
+ .drawing-status .plain{font-size:11px;padding:0;color:var(--blue);min-height:0;height:auto}
+ .drawing-side section[aria-label="Proposed plumbing"]{grid-template-columns:minmax(0,1fr)}
+ .drawing-side section[aria-label="Proposed plumbing"] select{width:100%}
+ @media(max-width:650px){
+ .drawing-side section[aria-label="Proposed plumbing"]{gap:5px}
+ .drawing-side section[aria-label="Proposed plumbing"]>button{min-height:30px}
+ }
+}

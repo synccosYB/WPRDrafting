@@ -11,3 +11,17 @@ test('shared stack, falls and level offsets remain proposal data',()=>{
   assert.throws(()=>proposePlumbing(data.replace('Stack S','Stack T')));
   assert.throws(()=>proposePlumbing(data.replace('Basis 2','Basis -2')));
 });
+import { coordinateBranches,locateFixtures } from './plumbing-study.ts';
+test('match by level, handle and type, never approve a displacement beyond 2 mm',()=>{
+ const input={source:'s',version:1,controls:data};
+ const found=locateFixtures(input,[{handle:'ab',kind:'WC',level:'F11',point:{x:3,y:0},reason:'Bowl'}],'sha');
+ assert.equal(found.detection?.placed,1);
+ assert.match(found.detection!.flags['A']!,/Over 2 mm/);
+ assert.match(found.detection!.flags['B']!,/Manual allowance/);
+ const routes=proposePlumbing(found.controls).routes;
+ const runs=coordinateBranches(routes);
+ assert.equal(runs.length,7);
+ assert.equal(runs[0]!.path[0]!.x,3);
+ assert.equal(found.detection?.original,data);
+ assert.ok(Math.abs(runs[0]!.grade-.02)<1e-9);
+});

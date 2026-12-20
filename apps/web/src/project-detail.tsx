@@ -7,7 +7,7 @@ import {HeatingSystemControl} from './heating-system.tsx';
 import {BuildingInventory} from './building-model.tsx';
 import {ScheduleView} from './riser-schedule.tsx';
 import {DrawingSetExport} from './drawing-set-export.tsx';
-import {PlanSets} from './plans.tsx';
+import {PlanSets,SourcePreview} from './plans.tsx';
 import {reviewLabels} from '../../../src/domain/review.ts';
 import './project-detail.css';
 
@@ -15,7 +15,7 @@ function capacity(){return innerWidth<=760?3:innerHeight>=970?5:innerHeight>=850
 const tabs=['Overview','Plan Sets','Floors','Riser Schedule','Export'];
 export function ProjectHome({id,plans,...props}:Props & {id:string;plans:boolean}){
   const base='/projects/'+encodeURIComponent(id);
-  const urls=[base,base+'/plans',base+'?tab=floors',base+'?tab=risers',base+'?tab=export'];
+  const urls=[base,base+'?tab=plans',base+'?tab=floors',base+'?tab=risers',base+'?tab=export'];
   const current=plans?1:Math.max(0,urls.indexOf(base+location.search));
   const menu=useRef<HTMLDialogElement>(null);
   const dialog=useRef<HTMLDialogElement>(null);
@@ -34,13 +34,14 @@ export function ProjectHome({id,plans,...props}:Props & {id:string;plans:boolean
   const start=Math.max(0,Math.min(page,Math.ceil(floors.length/size)-1))*size;
   const visible=floors.slice(start,start+size);
   const sources=new Map(floors.filter(f=>f.linkedSheet).map(f=>[f.linkedSheet,f.source]));
+  if(!sources.size)urls[1]=base+"/plans";
   const sheet=sources.size===1?[...sources.values()][0]:null;
   const formats=new Set([...sources.values()].map(s=>s?.fileName?.split('.').pop()?.toUpperCase()));
   const format=formats.size===1?[...formats][0]:null;
   const context=project&&<>
     <section><label>Current project</label>
       <a className={current===0?'active':''} href={base}><Icon k="building"/>{project.name}</a>
-      <a className={plans?'active':''} href={urls[1]}><Icon k="layers"/>Plan Sets</a>
+      <a className={current===1?'active':''} href={urls[1]}><Icon k="layers"/>Plan Sets</a>
       <a className={current===4?'active':''} href={urls[4]}><Icon k="arrow"/>Export</a>
     </section>
     {!!floors.length&&<section><label>Floors</label>
@@ -64,7 +65,7 @@ export function ProjectHome({id,plans,...props}:Props & {id:string;plans:boolean
             <div className="field"><small><Icon k="building"/>Address</small><b>{project.address||'Not provided'}</b></div>
             <div className="field"><small><Icon k="grid"/>Members</small><b>{members.map(m=>m.name).join(', ')||'Unassigned'}</b></div>
             <div className="field"><small><Icon k="settings"/>Heating system</small><HeatingSystemControl projectId={id} compact summary onSaved={()=>refresh(n=>n+1)}/></div>
-            <div className="field"><small><Icon k="layers"/>Source sheet</small><b><a href={sheet?base+'/plans?set='+sheet.setId+'&page='+sheet.page:urls[1]}>{sheet?.sheetNumber||(sheet?'Page '+sheet.page:sources.size?sources.size+' linked':'Plan Sets')} <Icon k="arrow"/></a></b></div>
+            <div className="field"><small><Icon k="layers"/>Source sheet</small><b><a href={urls[1]}>{sheet?.sheetNumber||(sheet?'Page '+sheet.page:sources.size?sources.size+' linked':'Plan Sets')} <Icon k="arrow"/></a></b></div>
           </section>}
           {(current===0||current===2)&&<>
             <section className={'panel floorbox'+(current===0?' expands':'')}>
@@ -92,8 +93,9 @@ export function ProjectHome({id,plans,...props}:Props & {id:string;plans:boolean
             </section>
             <ProjectSettings key={epoch} id={id} overview={!current}/>
           </>}
-          {plans&&<div className="plan-work"><PlanSets id={id} project={project}/></div>}
-          {current===3&&<section className="panel schedule"><h2>Riser schedule</h2><ScheduleView projectId={id}/></section>}
+          {current===1&&!plans&&sources.size>0&&<SourcePreview base={base} floors={floors}/>}
+          {current===1&&(plans||!sources.size)&&<div className="plan-work"><PlanSets id={id} project={project}/></div>}
+          {current===3&&<section className="panel schedule" aria-label="Riser schedule"><h2>Riser schedule</h2><ScheduleView projectId={id}/></section>}
           {current===4&&<DrawingSetExport projectId={id} floors={floors}/>}
         </div>
       </>}

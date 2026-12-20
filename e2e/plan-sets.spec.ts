@@ -69,7 +69,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('link', { name: /Plan review fixture/ }).click();
-  await page.getByRole('link', { name: 'Plan Sets' }).click();
+  await page.getByRole('navigation',{name:'Project sections'}).getByRole('link', { name: 'Plan Sets' }).click();
   await expect(page.getByLabel('Choose PDFs')).toHaveAccessibleDescription(`Uploading to Plan review fixture (${id})`);
   await page.getByLabel('Choose PDFs').setInputFiles({
     name: 'Fixture architectural.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()),
@@ -551,12 +551,13 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
     });
   } finally { await exportDb.pool.end(); }
   await page.goto(`/projects/${id}`);
+  await page.getByRole('navigation',{name:'Project sections'}).getByRole('link',{name:'Export'}).click();
   const exportSet = page.getByRole('region', { name: 'Export drawing set' });
-  await exportSet.getByRole('button', { name: 'Select latest for all floors' }).click();
+  await exportSet.getByRole('button', { name: 'Select latest' }).click();
   await exportSet.getByRole('button', { name: `Choose revision for ${originalFloorName}`, exact: true }).click();
   await exportSet.getByRole('combobox', { name: `Saved revision for ${originalFloorName}`, exact: true }).selectOption('1');
   const proofDownload=page.waitForEvent('download',{timeout:20000});
-  await exportSet.getByRole('button',{name:'Download interactive HTML'}).click();
+  await exportSet.getByRole('button',{name:'Interactive HTML'}).click();
   const proofFile=await proofDownload;
   expect(proofFile.suggestedFilename()).toMatch(/\.html$/);
   const proofTab=await page.context().newPage();
@@ -588,9 +589,9 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   expect(secondExportText).toContain('Scale 1:50');
   expect(secondExportText).toContain('Technical room duct');
 
-  await exportSet.getByRole('combobox', { name: 'Export discipline' }).selectOption('Plumbing');
+  await exportSet.getByRole('combobox', { name: 'Discipline' }).selectOption('Plumbing');
   const response = page.waitForResponse((out) => out.url().includes('/drawing-set/csv?'));
-  await exportSet.getByRole('button', { name: 'Download set takeoff CSV' }).click();
+  await exportSet.getByRole('button', { name: 'Takeoff CSV' }).click();
   const filteredCsv = await response;
   expect(filteredCsv.ok()).toBeTruthy();
   const setCsv = await filteredCsv.text();
@@ -798,3 +799,4 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByText('120 input · 25 output', { exact: true })).toHaveCount(0);
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
+

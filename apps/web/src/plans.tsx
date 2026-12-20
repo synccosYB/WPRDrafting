@@ -327,3 +327,36 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, floorPath, pr
     </section>
   </div>;
 }
+
+export function SourcePreview({base,floors}:{base:string;floors:import('./projects.tsx').ProjectDetails['floors']}){
+  const linked=floors.filter(f=>f.source?.fileName);
+  const [focus,setFocus]=useState('');
+  const floor=linked.find(f=>f.id===focus)??linked[0];
+  const source=floor?.source;
+  if(!source)return <a href={base+'/plans'}>Manage plan sets</a>;
+  return <section className="panel planPreview">
+    <div className="sectionLine">
+      <div><h2>{source.sheetNumber||'Page '+source.page}</h2><p className="sub">{source.fileName}</p></div>
+      <select aria-label="Plan view" value={focus} onChange={event=>setFocus(event.target.value)}>
+        <option value="">Full sheet</option>
+        {linked.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
+      </select>
+    </div>
+    <PreviewImage key={source.setId+':'+source.page} path={base+'/plan-sets/'+source.setId} page={source.page}/>
+    <div className="split"><small>Source preview · {focus?floor?.name:'Full sheet'}</small>
+      <div className="tools"><a href={base+'/plans?set='+source.setId+'&page='+source.page}>Manage plan sets</a>
+        {focus&&<a href={base+'/floors/'+focus+'/draft'}>Open drawing</a>}
+        <button onClick={()=>location.assign('?tab=floors')}>View floors →</button></div>
+    </div>
+  </section>;
+}
+
+function PreviewImage({path,page}:{path:string;page:number}){
+  const index=useLoad<PlanIndex>(path+'/sheets');
+  const [failed,fail]=useState(false);
+  if(!index.data)return <LoadState {...index}/>;
+  return failed?<p role="alert">Preview unavailable. Open Manage plan sets to review this sheet.</p>:
+    <a className="paper" href={imageUrl(path,page,2000,index.data.plotVersionId)} target="_blank" rel="noreferrer">
+      <img alt={'Source plan page '+page} src={imageUrl(path,page,2000,index.data.plotVersionId)} onError={()=>fail(true)}/>
+    </a>;
+}

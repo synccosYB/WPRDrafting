@@ -279,11 +279,33 @@ def dimension_review(source,dim):
                 step=step,explained=explained)
 
 
+def laundry_labels(drawing,bbox):
+    # Pair only one W/D annotation with one appliance enclosure. The label
+    # establishes use, never the connection coordinate.
+    labels=[e for e in drawing.modelspace().query('MTEXT TEXT')
+            if e.dxf.layer.upper()=='A-AREA-IDEN' and text(e).upper()=='W/D']
+    owners={}
+    matches={}
+    for block in drawing.modelspace().query('INSERT'):
+        if 'WASHING MACHINE' not in block.dxf.name.upper():
+            continue
+        ext=bbox.extents(list(block.virtual_entities()))
+        if not ext.has_data:
+            continue
+        for label in labels:
+            p=label.dxf.insert
+            if ext.extmin.x<p.x<ext.extmax.x and ext.extmin.y<p.y<ext.extmax.y:
+                matches.setdefault(block.dxf.handle,[]).append(label.dxf.handle)
+                owners.setdefault(label.dxf.handle,[]).append(block.dxf.handle)
+    return {h:ids[0] for h,ids in matches.items() if len(ids)==1 and len(owners[ids[0]])==1}
+
+
 def plumbing_scan(drawing):
     # Recognize the architectural symbol family from its geometry in model inches.
     if drawing.header.get("$INSUNITS") != 1:
         raise ValueError("This symbol profile requires inch-based model geometry.")
     from ezdxf import bbox
+    laundry=laundry_labels(drawing,bbox)
     hits = []
     dimensions = {}
     for layout in drawing.layouts:
@@ -321,6 +343,8 @@ def plumbing_scan(drawing):
                     xy=project(p)
                     if xy:
                         other,method=secondary_anchor(parts,kind,p,name)
+                        if method.startswith('Dryer') and block.dxf.handle in laundry and other is not None:
+                            method='W/D label '+laundry[block.dxf.handle]+' inside paired appliance edges. Box location unverified.'
                         hits.append(dict(layout=layout.name,handle=block.dxf.handle,kind=kind,point=xy,reason=reason,
                                          check=project(other) if other is not None else None,method=method))
                 if 'WASHING MACHINE' in name:

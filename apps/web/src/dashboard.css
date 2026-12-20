@@ -729,3 +729,18 @@ padding:13px 10px}
  .bar{gap:5px}
  }
 }
+
+.project-dashboard :is(aside,.mobile-sidebar) :is(nav,section) a { padding: 0 11px; font-size:13px; }
+.project-dashboard :is(aside,.mobile-sidebar) section a { font-size:12px; height:auto; padding:8px 10px; min-height:34px; }
+.project-dashboard .toolbar .actions>.secondary { gap:8px; }
+.project-dashboard .toolbar .actions>.secondary svg { width:17px;height:17px; }
+.project-dashboard .logo img { aspect-ratio:540/181; }
+.project-dashboard :is(aside,.mobile-sidebar) button:not(:disabled):hover { background:var(--navy-selected); }
+.project-dashboard .tbl td:first-child .row>div { min-width:0; }
+.project-dashboard .bar .profile:hover { color:var(--ink); background:var(--subtle); }
+.project-dashboard .toolbar .actions>button { height:var(--h); }
+@media(max-width:760px) {
+ .project-dashboard .toolbar .actions>.secondary { gap:4px; }
+ .project-dashboard .toolbar select { padding-inline:2px; }
+ .project-dashboard .bar .chip { min-width:0; }
+}

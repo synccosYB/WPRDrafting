@@ -123,7 +123,7 @@ export function Dashboard({actor,signOut,signingOut,error}:Props){
 }
 
 export function ProjectShell({actor,signOut,signingOut,menu,variant,crumb,context,children}:Props & {
-  menu:React.RefObject<HTMLDialogElement|null>; variant:string; crumb:string; context:React.ReactNode; children:React.ReactNode
+  menu:React.RefObject<HTMLDialogElement|null>; variant:string; crumb:React.ReactNode; context:React.ReactNode; children:React.ReactNode
 }){
   const side=<>
     <a href="/projects" className="logo" aria-label="WPR Drafting Projects"><Wordmark/></a>
@@ -143,7 +143,7 @@ export function ProjectShell({actor,signOut,signingOut,menu,variant,crumb,contex
     </dialog>
     <div id="shell"><header><div className="row bar">
       <button className="mobile plain" aria-label="Open workspace menu" onClick={()=>menu.current?.showModal()}><Icon k="menu"/></button>
-      {variant.includes("project-detail")?<a href="/projects">Projects</a>:<b>Projects</b>}<small id="crumb">{crumb&&' / '+crumb}</small><div className="grow"/>
+      {variant.includes("project-detail")?<a href="/projects">Projects</a>:<b>Projects</b>}<small id="crumb">{crumb&&<> / {crumb}</>}</small><div className="grow"/>
       <span className="chip">{actor.isSuperAdmin?'SyncCOS Super Admin':actor.role==='admin'?'Administrator':'Drafter'}</span>
       <button className="profile" aria-label={actor.name+' account'} onClick={()=>menu.current?.showModal()}>
         <span className="avatar">{actor.name.split(' ').slice(0,2).map(t=>t[0]).join('').toUpperCase()}</span><span className="who">{actor.name}</span><Icon k="down"/>

@@ -7,16 +7,17 @@ import {HeatingSystemControl} from './heating-system.tsx';
 import {BuildingInventory} from './building-model.tsx';
 import {ScheduleView} from './riser-schedule.tsx';
 import {DrawingSetExport} from './drawing-set-export.tsx';
+import {FloorSetup} from './floor-setup.tsx';
 import {PlanSets} from './plans.tsx';
 import {reviewLabels} from '../../../src/domain/review.ts';
 import './project-detail.css';
 
 function capacity(){return innerWidth<=760?3:innerHeight>=970?5:innerHeight>=850?4:2}
 const tabs=['Overview','Plan Sets','Floors','Riser Schedule','Export'];
-export function ProjectHome({id,plans,...props}:Props & {id:string;plans:boolean}){
+export function ProjectHome({id,plans,setupId,...props}:Props & {id:string;plans:boolean;setupId:string|undefined}){
   const base='/projects/'+encodeURIComponent(id);
   const urls=[base,base+'?tab=plans',base+'?tab=floors',base+'?tab=risers',base+'?tab=export'];
-  const current=plans?1:Math.max(0,urls.indexOf(base+location.search));
+  const current=setupId?2:plans?1:Math.max(0,urls.indexOf(base+location.search));
   const upload=useRef<HTMLDialogElement>(null);
   const [drawer,setDrawer]=useState(false);
   const menu=useRef<HTMLDialogElement>(null);
@@ -33,6 +34,9 @@ export function ProjectHome({id,plans,...props}:Props & {id:string;plans:boolean
   const state=useLoad<ProjectDetails>(base,true);
   const write=useWrite();
   const {project,members=[],floors=[]}=state.data??{};
+  const floor=floors.find(f=>f.id===setupId);
+  const setupPath=(floorId:string)=>base+'/floors/'+floorId+'/setup';
+  const status=floor&&floorSetup(floor);
   const start=Math.max(0,Math.min(page,Math.ceil(floors.length/size)-1))*size;
   const visible=floors.slice(start,start+size);
   const sources=new Map(floors.filter(f=>f.linkedSheet).map(f=>[f.linkedSheet,f.source]));
@@ -47,15 +51,24 @@ export function ProjectHome({id,plans,...props}:Props & {id:string;plans:boolean
       <a className={current===4?'active':''} href={urls[4]}><Icon k="arrow"/>Export</a>
     </section>
     {!!floors.length&&<section><label>Floors</label>
-      {visible.map(f=><a key={f.id} href={base+'/floors/'+f.id+'/draft'}><Icon k="layers"/>{f.name}</a>)}
+      {visible.map(f=><a key={f.id} className={setupId===f.id?'active':''} href={setupId?setupPath(f.id):base+'/floors/'+f.id+'/draft'}><Icon k="layers"/>{f.name}</a>)}
       {floors.length>size&&<button onClick={()=>turn(start+size>=floors.length?0:start/size+1)}>More floors <Icon k="arrow"/></button>}
     </section>}
   </>;
-  return <><ProjectShell {...props} menu={menu} variant={current===1?' project-detail plans':' project-detail'} crumb={project?.name??''} context={context}>
+  return <><ProjectShell {...props} menu={menu} variant={setupId?' project-detail plans setup':current===1?' project-detail plans':' project-detail'} crumb={floor?<><a href={base}>{project?.name}</a> / {floor.name}</>:project?.name??''} context={context}>
     <main id="main-content">
       {props.error&&<p role="alert">{props.error}</p>}
       {!project?<LoadState {...state}/>:<>
-        <div className="titleLine"><div><h1>{project.name}</h1><p className="sub">{project.code}{(format==='DWG'||format==='PDF')&&' · '+format+' only'}</p></div>
+        {setupId?floor?<div className="titleLine">
+          <div><h1>Floor setup</h1><p className="sub">{project.code}{floor.source?.sheetNumber&&' · '+floor.source.sheetNumber}</p></div>
+          <div className="tools">
+            <select aria-label="Current floor" value={floor.id} onChange={e=>location.assign(setupPath(e.target.value))}>
+              {floors.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
+            </select>
+            <span className={'chip dot '+(status==='Ready'?'success':'warning')}>{status}</span>
+            <a className="draw" href={base+'/floors/'+floor.id+'/draft'}><Icon k="layers"/>Open drawing</a>
+          </div>
+        </div>:<p role="alert">Floor was not found.</p>:<div className="titleLine"><div><h1>{project.name}</h1><p className="sub">{project.code}{(format==='DWG'||format==='PDF')&&' · '+format+' only'}</p></div>
           {current===1?<div className="tools">
             <button className="onlySmall" aria-expanded={drawer} onClick={()=>setDrawer(!drawer)}>Sheets</button>
             <button className="primary" aria-label="Upload plans" onClick={()=>upload.current?.showModal()}><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" strokeWidth="1.8"><path d="M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6"/></svg>Upload<span className="long">plans</span></button>
@@ -63,7 +76,7 @@ export function ProjectHome({id,plans,...props}:Props & {id:string;plans:boolean
             {props.actor.role==='admin'&&<button onClick={()=>setEdit(true)}><Icon k="settings"/>Edit project</button>}
             <button onClick={()=>location.assign('/api'+base+'/project-file')}><Icon k="folder"/>Save project file</button>
           </div>}
-        </div>
+        </div>}
         <nav className="tabbar" aria-label="Project sections">{tabs.map((t,i)=><a key={t} href={urls[i]} aria-current={current===i?'page':undefined}>{t}</a>)}</nav>
         <div id="view">
           {current===0&&<section className="panel summary">
@@ -72,7 +85,8 @@ export function ProjectHome({id,plans,...props}:Props & {id:string;plans:boolean
             <div className="field"><small><Icon k="settings"/>Heating system</small><HeatingSystemControl projectId={id} compact summary onSaved={()=>refresh(n=>n+1)}/></div>
             <div className="field"><small><Icon k="layers"/>Source sheet</small><b><a href={sheet?base+'/plans?set='+sheet.setId+'&page='+sheet.page:urls[1]}>{sheet?.sheetNumber||(sheet?'Page '+sheet.page:sources.size?sources.size+' linked':'Plan Sets')} <Icon k="arrow"/></a></b></div>
           </section>}
-          {(current===0||current===2)&&<>
+          {floor&&<FloorSetup key={floor.id} base={base} floor={floor} reloadProject={state.reload}/>}
+          {!setupId&&(current===0||current===2)&&<>
             <section className={'panel floorbox'+(current===0?' expands':'')}>
               <div className="sectionLine"><div className="entry"><h2>Floors</h2><span className="chip">{floors.length} total</span></div>
                 <div className="tools">{floors.length>size&&<>
@@ -106,7 +120,7 @@ export function ProjectHome({id,plans,...props}:Props & {id:string;plans:boolean
     </main>
   </ProjectShell>
   {edit&&state.data&&<ProjectForm initial={state.data} close={()=>setEdit(false)}/>}
-  {(current===0||current===2)&&<dialog ref={dialog} className="project-dialog" aria-label="New floor" onCancel={e=>{if(write.busy)e.preventDefault()}}>
+  {!setupId&&(current===0||current===2)&&<dialog ref={dialog} className="project-dialog" aria-label="New floor" onCancel={e=>{if(write.busy)e.preventDefault()}}>
     <div className="dialog-header"><h2>New floor</h2></div>
     <form onSubmit={event=>{
       event.preventDefault();

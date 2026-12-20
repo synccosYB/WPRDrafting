@@ -22,7 +22,11 @@ function Study({floor,preview,source,study,url}:Props&{source:string;study:Plumb
   },[controls]);
   const rows=useMemo(()=>typeof result==='string'||stale?[]:result.routes.filter(r=>r.level===key),[result,key,stale]);
   const detection=last?.controls===controls&&!stale?last.detection:undefined;
-  const runs=useMemo(()=>detection?coordinateBranches(rows):[],[detection,rows]);
+  const runs=useMemo(()=>{
+    if(!detection||typeof result==='string')return [];
+    const local=new Set(rows.map(r=>r.id));
+    return coordinateBranches(result.routes).filter(run=>local.has(run.id));
+  },[detection,rows,result]);
   const [baseline,compare]=useState(false);
   useEffect(()=>{
     const items:DrawingObject[]=[];

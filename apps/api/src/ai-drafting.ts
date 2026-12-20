@@ -4,6 +4,7 @@ import { privateAgentText,publicDetection } from './agent-privacy.ts';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { fixtureTypes } from '../../../src/domain/ai-drafting.ts';
 import type { AiJobView, AiReferenceOptions } from '../../../src/domain/ai-drafting.ts';
 import { RevisionConflict } from '../../../src/domain/revisions.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
@@ -43,7 +44,7 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       .orderBy(desc(aiJobs.createdAt), desc(aiJobs.id)).limit(10);
     const pin = await currentAiPin(db, floor, runtime);
     const result: AiJobView[] = await Promise.all(jobs.map(async ({ job, decision }) => ({
-      registration: job.pin.registration, id: job.id, status: job.status === 'batch_queued' ? 'queued' : job.status === 'batch_running' ? 'running' : job.status,
+      reviewDraft: decision ? null : job.reviewDraft, registration: job.pin.registration, id: job.id, status: job.status === 'batch_queued' ? 'queued' : job.status === 'batch_running' ? 'running' : job.status,
       prompt: privateAgentText(job.prompt,job.pin.model), attempts: job.attempts, result: publicDetection(job.result,job.pin.model),
       error:job.error===null?null:privateAgentText(job.error,job.pin.model),
       decision, agent: effectiveDraftingAgent(job.pin.agent), chargeNanoUsd: job.chargeNanoUsd, stale: !sameAiPin(job.pin, pin),
@@ -117,6 +118,36 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       return job.id;
     });
     return reply.code(202).send({ id: result });
+  });
+
+  app.post(path + '/:jobId/review-draft', async request => {
+    const { actor, floor } = await authorize(request);
+    const { jobId: id } = readInput(jobId, request.params);
+    const key = z.string().regex(/^(0|[1-9][0-9]{0,4})$/);
+    const input = writeInput(requestSchema.extend({
+      version, choices: z.record(key, z.union([z.enum(fixtureTypes), z.literal('exclude'), z.literal('')])),
+      resolutions: z.record(key, z.string().max(500)), note: z.string().max(500),
+    }).strict(), request);
+    return db.transaction(async tx => {
+      const [current] = await tx.select().from(floors).where(eq(floors.id, floor.id)).for('update');
+      const [job] = await tx.select().from(aiJobs).where(and(eq(aiJobs.id,id),
+        eq(aiJobs.actorId,actor.id),eq(aiJobs.floorId,floor.id))).for('update');
+      if (!current || !job) throw new RequestError(404,'Analysis was not found.');
+      const [decision] = await tx.select().from(aiDecisions).where(eq(aiDecisions.jobId,id));
+      const result = job.result;
+      if (decision || !result || job.status !== 'succeeded' || job.pin.agent === 'plan-analyst' ||
+          (job.reviewDraft?.version ?? 0) !== input.version ||
+          !sameAiPin(job.pin, await currentAiPin(tx,current,runtime))) {
+        throw new RequestError(409,'Review changed or unavailable. Reopen the drawing before saving.');
+      }
+      if (Object.keys(input.choices).some(k => +k >= result.fixtures.length) ||
+          Object.keys(input.resolutions).some(k => +k >= result.questions.length)) {
+        throw new RequestError(400,'Review does not match this analysis.');
+      }
+      const draft = {version:input.version+1, choices:input.choices, resolutions:input.resolutions, note:input.note};
+      await tx.update(aiJobs).set({reviewDraft:draft}).where(eq(aiJobs.id,id));
+      return draft;
+    });
   });
 
   app.post(path + '/:jobId/stage', async (request) => {

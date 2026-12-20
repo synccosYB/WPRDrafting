@@ -25,3 +25,22 @@ test('match by level, handle and type, never approve a displacement beyond 2 mm'
  assert.equal(found.detection?.original,data);
  assert.ok(Math.abs(runs[0]!.grade-.02)<1e-9);
 });
+
+import {sharedNetwork,verifyStudy} from './plumbing-study.ts';
+test('exact 2 mm secondary check passes, over-limit and missing evidence remain open',()=>{
+ const prev={version:3,source:'s',controls:data,detection:{sha:'a',original:data,placed:2,flags:{},unmatched:[]}};
+ const hit={level:'F11',kind:'WC',point:{x:0,y:0},handle:'ab',method:'Rails',reason:'',check:{x:2,y:0}};
+ const verified=verifyStudy(prev,[hit],'a');
+ assert.equal(verified.detection!.checks!['A']!.review,false);
+ assert.equal(verified.detection!.checks!['B']!.review,true);
+ assert.equal(verifyStudy(prev,[{...hit,check:{x:2.001,y:0}}],'a').detection!.checks!['A']!.review,true);
+ assert.throws(()=>verifyStudy(prev,[hit],'b'));
+});
+test('common runs have a single invert and separate stacks still conflict',()=>{
+ const n=sharedNetwork(proposePlumbing(data+'\nWC C F11 cc 400 200 S').routes);
+ assert.ok(n.sections.some(e=>e.ids.length>1));
+ for(const s of n.sections.filter(e=>e.system==='Waste'))
+  assert.ok(Math.abs(s.za-s.zb-Math.hypot(s.a.x-s.b.x,s.a.y-s.b.y)*.02)<1e-6);
+ const duplicate=sharedNetwork(proposePlumbing(data+'\nStack T 1000 500\nWC D F11 dd 0 0 T').routes);
+ assert.ok(duplicate.conflicts.length>0);
+});

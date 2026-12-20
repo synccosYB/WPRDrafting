@@ -1,7 +1,7 @@
 import { scanFixtures } from './plan-dwg.ts';
 import { snapshot, hashText } from './building-model.ts';
 import { floorCalibrations, plumbingStudies } from './schema.ts';
-import { proposePlumbing, locateFixtures } from '../../../src/domain/plumbing-study.ts';
+import { proposePlumbing, locateFixtures, verifyStudy } from '../../../src/domain/plumbing-study.ts';
 import { sheetToWorldRaw } from '../../../src/domain/calibration.ts';
 import multipart from '@fastify/multipart';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
@@ -98,8 +98,8 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     if(!bytes||digest(bytes)!==sha)throw new RequestError(409,'DWG checksum mismatch.');
     const hits=await scanFixtures(bytes,sha);
     const found=levels.flatMap(({level,row})=>hits.filter(h=>h.layout===row.file.cadSheets?.[row.page-1]?.layout)
-      .map(h=>({...h,level,point:sheetToWorldRaw(h.point,row.cal.transform)})));
-    const next=locateFixtures(prior.study,found,sha);
+      .map(h=>({...h,level,point:sheetToWorldRaw(h.point,row.cal.transform),check:h.check?sheetToWorldRaw(h.check,row.cal.transform):null})));
+    const next=prior.study.detection?verifyStudy(prior.study,found,sha):locateFixtures(prior.study,found,sha);
     if(!next.detection?.placed)throw new RequestError(422,'No supported fixture symbols matched the calibrated proposal.');
     return db.transaction(async tx=>{
       const [project]=await tx.select({id:projects.id}).from(projects).where(eq(projects.id,projectId)).for('update');

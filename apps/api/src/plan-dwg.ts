@@ -18,7 +18,7 @@ const dwgSheets = z.array(z.object({
 
 export type CadSheet = z.infer<typeof dwgSheets>[number];
 
-const hits = z.array(z.object({layout:z.string(),kind:z.string(),handle:z.string(),point,reason:z.string()})).max(10000);
+const hits = z.array(z.object({layout:z.string(),kind:z.string(),handle:z.string(),point,reason:z.string(),check:point.nullable(),method:z.string()})).max(10000);
 export function convertDwg(bytes: Buffer, sha256: string) { return processCad(bytes,sha256,false); }
 export function scanFixtures(bytes: Buffer, sha256: string) { return processCad(bytes,sha256,true); }
 function processCad(bytes: Buffer, sha256: string, scan:true):Promise<z.infer<typeof hits>>;

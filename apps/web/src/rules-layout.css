@@ -41,3 +41,18 @@
  @media(max-width:760px){#shell main>.row button{min-height:0}.settings-tabs a{padding-inline:0}.rule-row small{font-size:10px}}
  @media(max-width:370px){#shell main>.row button{font-size:11px;padding-inline:6px}.settings-tabs a{font-size:10px}}
 }
+.project-dashboard.settings-users.rules-page {
+ .single-rule{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);padding:20px 18px;gap:18px;font-size:13px;overflow-wrap:anywhere}
+ .single-rule>div:nth-child(2){border-left:1px solid var(--line);padding-left:18px}
+ .single-rule h2{font-size:14px}
+ .single-rule p{margin:8px 0;line-height:1.55;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
+ .single-rule a{color:var(--blue);font-weight:600}
+ .single-rule .rule-history{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:var(--page);border-radius:8px}
+ @media(max-width:760px){
+  .single-rule{grid-template-columns:minmax(0,1fr);padding:12px;gap:10px;font-size:12px}
+  .single-rule>div:nth-child(2){border:0;border-top:1px solid var(--line);padding:10px 0 0}
+  .single-rule p{margin:5px 0;-webkit-line-clamp:3}
+  .single-rule .rule-history{padding:6px;font-size:11px}
+  .rule-history button{font-size:11px;padding:0 6px;height:32px;min-height:0}
+ }
+}

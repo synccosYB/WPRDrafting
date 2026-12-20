@@ -37,13 +37,13 @@ function sameObject(a: DrawingObject, b: DrawingObject) {
     a.points.every((point, index) => point.x === b.points[index]?.x && point.y === b.points[index]?.y);
 }
 
-export function DrawingEditor({ projectId, floorId, onFloorName }: { onFloorName:(name:string)=>void; projectId: string; floorId: string }) {
+export function DrawingEditor({ projectId, floorId, sharedAnchor,onFloorName }: {sharedAnchor:Point|null; onFloorName:(name:string)=>void; projectId: string; floorId: string }) {
   const path = `/projects/${projectId}/floors/${floorId}`;
   const load = useLoad<DraftSession>(path + '/drawing');
   const name=load.data?.floorName;
   useEffect(()=>{if(name)onFloorName(name)},[name,onFloorName]);
   if (!load.data) return <LoadState {...load} />;
-  return <Editor key={floorId} path={path} projectId={projectId} floorId={floorId} initial={load.data} reload={load.reload} />;
+  return <Editor sharedAnchor={sharedAnchor} key={floorId} path={path} projectId={projectId} floorId={floorId} initial={load.data} reload={load.reload} />;
 }
 
 function PlanLineCanvas({ path, ...props }: Parameters<typeof DrawingCanvas>[0] & { path: string }) {
@@ -51,8 +51,8 @@ function PlanLineCanvas({ path, ...props }: Parameters<typeof DrawingCanvas>[0] 
   return <DrawingCanvas {...props} lines={lines.data ?? props.lines} />;
 }
 
-function Editor({ path, projectId, floorId, initial, reload }: {
-  path: string; projectId: string; floorId: string; initial: DraftSession; reload: () => void;
+function Editor({ sharedAnchor,path, projectId, floorId, initial, reload }: {
+  sharedAnchor:Point|null;path: string; projectId: string; floorId: string; initial: DraftSession; reload: () => void;
 }) {
   const riserWorkspace = useRiserWorkspace(projectId);
   const [riserOpen,setRiserOpen]=useState(false);
@@ -63,6 +63,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
   const riserLayout=gridFloor?.aligned && riserState?effectiveLayout(riserState.draft,floorId):undefined;
   const [dock,setDock]=useState<HTMLDivElement|null>(null);
   const side=useRef<HTMLDivElement>(null);
+  const [sheetRequest,showSheet]=useState(0);
   const [fitRequest,setFitRequest]=useState(0);
   const write = useWrite();
   const autosave = useWrite();
@@ -357,7 +358,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
   }
 
   const canvasProps = {
-    dock,target,picked,inspectFixture,session, objects: visible, marks, underlay, proposals: aiOpen ? aiPreview : undefined, lines: [], snap: layers.snap,
+    sheetRequest,sharedAnchor,dock,target,picked,inspectFixture,session, objects: visible, marks, underlay, proposals: aiOpen ? aiPreview : undefined, lines: [], snap: layers.snap,
     sanitaryPreview: studyOpen&&!layers.hidden.has('Plumbing') ? studyPreview : routingOpen ? sanitaryPreview : undefined, riser: routingOpen ? riser : undefined,
     tool: measuring || pickingRiser || riserPick ? 'fixture' as const : tool, frozen: write.busy || riserWorkspace.busy,
     floorLocked:floorLocked||Boolean(riserPick),fitRequest,riserOverlay: layers.hidden.has('Plumbing')?undefined:riserLayout,
@@ -418,6 +419,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
             !unsynced ? persisted === reopenedFingerprint ? 'Autosaved drawing reopened' : 'Draft autosaved' : 'Draft edits pending autosave'}</span>}
           {session.pendingPlot && <span>Updated DWG plot pending save</span>}
           {riserPending&&<span>Riser draft pending revision</span>}
+          {sharedAnchor&&<button className="plain" disabled={floorLocked||Boolean(riserPick)} onClick={()=>showSheet(n=>n+1)}>Full sheet</button>}
           <span>{count} pending {count === 1 ? 'change' : 'changes'}</span>
         </div>
       </div>
@@ -444,6 +446,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
         </div>}
         {scaleReady && base?.transform?.status === 'confirmed' && base.mappingVersion === session.mapping.version &&
           !session.pendingCalibration && <>
+          {studyOpen&&<PlumbingProposal picked={picked} setPicked={inspectFixture} locate={locate} projectId={projectId} floor={session.floorName} preview={setStudyPreview}/>}
           <button type="button" className="secondary drawing-ai-toggle" aria-expanded={routingOpen}
             onClick={() => {
               setRiserPick(undefined);
@@ -453,7 +456,7 @@ function Editor({ path, projectId, floorId, initial, reload }: {
             }}>Sanitary routing</button>
           <button type="button" className="secondary drawing-ai-toggle" aria-expanded={studyOpen}
             onClick={()=>{setStudyOpen(!studyOpen);setRoutingOpen(false);setPickingRiser(false);}}>Proposed plumbing</button>
-          {studyOpen&&<PlumbingProposal picked={picked} setPicked={inspectFixture} locate={locate} projectId={projectId} floor={session.floorName} preview={setStudyPreview}/>}
+
         </>}
       <button type="button" className="drawing-save" disabled={!count || write.busy || autosave.busy || riserWorkspace.busy || stale || Boolean(anchor) || Boolean(riserPick)}
         onClick={save}>{write.busy ? 'Saving…' : `Save revision${count ? ` (${count})` : ''}`}</button>

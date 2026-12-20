@@ -1,3 +1,4 @@
+import { alias } from 'drizzle-orm/pg-core';
 import { createHash } from 'node:crypto';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -27,10 +28,33 @@ const payloadHash = (input: object) => createHash('sha256').update(JSON.stringif
 export function registerRuleValidation(app: FastifyInstance, db: Database, runtime?: AiRuntime) {
   app.get('/api/validation-cases', async (request) => {
     await requireUser(db, request, true);
-    return { cases: await db.select({
+    const baseline = alias(floorRevisions, 'base_revision');
+    // Only compare single additions on the same calibrated floor. Never send target points to detection.
+    const rows = await db.select({
+      revision: floorRevisions.number, sheet: wprValidationCases.sheetId, floor: floorRevisions.floorId,
+      calibration: floorRevisions.transform, mapping: floorRevisions.mappingVersion,
+      additions: sql<{label:string; points:{x:number;y:number}[]}[]>`(
+        select coalesce(jsonb_agg(jsonb_build_object('label', item->'label', 'points', item->'points')), '[]'::jsonb)
+        from jsonb_array_elements(${floorRevisions.objects}) item
+        where not exists (select 1 from jsonb_array_elements(${baseline.objects}) orig where orig->>'id'=item->>'id')
+      )`,
       id: wprValidationCases.id, name: wprValidationCases.name, baselineId: wprValidationCases.baselineId,
       referenceId: wprValidationCases.referenceId, prompt: wprValidationCases.prompt, available: sql<boolean>`not ${caseContaminated}`,
-    }).from(wprValidationCases).orderBy(desc(wprValidationCases.createdAt), desc(wprValidationCases.id)) };
+        }).from(wprValidationCases)
+      .innerJoin(floorRevisions, eq(floorRevisions.id, wprValidationCases.referenceId))
+      .innerJoin(baseline, eq(baseline.id, wprValidationCases.baselineId))
+      .orderBy(desc(wprValidationCases.createdAt), desc(wprValidationCases.id));
+    return { cases: rows.map(({sheet,floor,calibration,mapping,additions,...view}) => {
+      const [item] = additions;
+      if (!item || additions.length !== 1 || item.points.length !== 1) return view;
+      const newer = rows.filter(row => row.sheet === sheet && row.floor === floor && row.mapping === mapping &&
+        row.revision > view.revision && row.available && sameCalibration(calibration,row.calibration) &&
+        row.additions.length === 1 && row.additions[0]?.label === item.label && row.additions[0].points.length === 1)
+        .sort((a,b)=>b.revision-a.revision)[0];
+      if (!newer) return view;
+      const a=item.points[0]!, b=newer.additions[0]!.points[0]!;
+      return {...view, comparison:{revision:newer.revision, distanceMm:Math.hypot(a.x-b.x,a.y-b.y)}};
+    }) };
   });
 
   app.post('/api/validation-cases', async (request, reply) => {

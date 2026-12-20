@@ -22,6 +22,8 @@ export type RuleVersionView = {
 };
 
 export type ValidationCaseView = {
+  revision?: number;
+  comparison?: { revision: number; distanceMm: number };
   id: string;
   name: string;
   baselineId: string;

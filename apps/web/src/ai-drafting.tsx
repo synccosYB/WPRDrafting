@@ -133,9 +133,13 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
   setPreview: (objects: DrawingObject[]) => void; onStage: (review: StagedFixtures) => boolean;
 }) {
   const [confirmed,confirm]=useState<Record<number,boolean>>({});
-  const [choices, setChoices] = useState<Record<number, string>>({});
-  const [resolutions, setResolutions] = useState<Record<number, string>>({});
-  const [note, setNote] = useState('');
+  const [saved,setSaved] = useState(job.reviewDraft);
+  const [choices, setChoices] = useState<Record<number, string>>(saved?.choices ?? {});
+  const [resolutions, setResolutions] = useState<Record<number, string>>(saved?.resolutions ?? {});
+  const [note, setNote] = useState(saved?.note ?? '');
+  const clean = saved && saved.note === note &&
+    Object.keys({...choices,...saved.choices}).every(k=>choices[+k]===saved.choices[+k]) &&
+    Object.keys({...resolutions,...saved.resolutions}).every(k=>resolutions[+k]===saved.resolutions[+k]);
   const [shown, setShown] = useState<number>();
   const write = useWrite();
   const { fixtures, questions, references } = job.result!;
@@ -216,6 +220,11 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
     {!advisory&&fixtures.length > 0 && <>
       <label className="form-field">Review note<textarea maxLength={500} rows={2} value={note} disabled={blocked}
         onChange={(event) => setNote(event.target.value)} /></label>
+      <button type="button" disabled={blocked || write.busy || !!clean}
+        onClick={()=>void write.run<NonNullable<AiJobView['reviewDraft']>>(
+          `${url}/${job.id}/review-draft`, {version:saved?.version ?? 0,choices,resolutions,note},
+          draft=>setSaved(draft))}>Save review draft</button>
+      {clean && <p role="status">Review draft saved. No drawing edits applied. Confirm placements before applying.</p>}
       <button type="button" disabled={blocked || write.busy || !canApply} onClick={() => {
         const review: FixtureReview = {
           fixtures: fixtures.map((f, index) => ({ index, ...(f.plumbingSymbol!==undefined?{plumbingConfirmed:!!confirmed[index]}:{}), type: choices[index] === 'exclude' ? null : choices[index] as FixtureType })),

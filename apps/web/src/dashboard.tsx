@@ -48,7 +48,7 @@ export function Dashboard({actor,signOut,signingOut,error}:Props){
   const start=Math.min(offset,Math.max(0,Math.ceil(floors.length/size)-1))*size;
   const shown=floors.slice(start,start+size);
   const url='/projects/'+p?.id;
-  const floorUrl=(f:Floor)=>url+'/floors/'+f.id+(f.number&&f.calibrated?'/draft':'/setup');
+  const floorUrl=(f:Floor)=>url+'/floors/'+f.id+'/draft';
   const reset=()=>{turn(0);page(0);show(false)};
   function clear(){search('');filter('');byFloor('');reset()}
   function choose(id:string){select(id);turn(0);show(true);menu.current?.close()}
@@ -133,9 +133,9 @@ export function Dashboard({actor,signOut,signingOut,error}:Props){
         <a className="overviewLink" href={url}>Project overview <Icon k="arrow"/></a></div></div>
       {floors.length?<table className="tbl floors"><thead><tr><th>Floor</th><th>Revision</th><th>Setup</th><th>Status</th><th/></tr></thead>
       <tbody>{shown.map(f=><tr data-row="" key={f.id} onClick={e=>{if(!(e.target as Element).closest('a'))window.location.assign(floorUrl(f))}}>
-        <td><div className="row"><span className="tile project"><Icon k="layers"/></span><a href={floorUrl(f)}><strong>{f.name}</strong></a></div></td>
+        <td><div className="row"><span className="tile project"><Icon k="layers"/></span><a href={floorUrl(f)} aria-label={"Open drawing for "+f.name}><strong>{f.name}</strong></a></div></td>
         <td data-label="Revision">{f.number?<a href={url+'/floors/'+f.id+'/revisions?revision='+f.number}>R{f.number}</a>:'—'}</td>
-        <td data-label="Setup"><a className={'chip dot '+(floorSetup(f)==='Ready'?'success':'warning')} href={url+'/floors/'+f.id+'/setup'}>{floorSetup(f)}</a></td>
+        <td data-label="Setup"><a aria-label={"Set up "+f.name+" · "+floorSetup(f)} className={'chip dot '+(floorSetup(f)==='Ready'?'success':'warning')} href={url+'/floors/'+f.id+'/setup'}>{floorSetup(f)}</a></td>
         <td data-label="Status">{f.number?<span className="chip dot">{reviewLabels[f.reviewStatus]}</span>:'—'}</td><td><Icon k="right"/></td>
       </tr>)}</tbody></table>:<p>No floors yet.</p>}
     </section>}

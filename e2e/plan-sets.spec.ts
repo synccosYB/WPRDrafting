@@ -149,17 +149,35 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('link',{name:/^Set up First floor/}).click();
   await expect(page).toHaveURL(linkedDrawingUrl.replace(/\/draft$/, '/setup'));
   await expect(page.getByRole('button', { name: 'Unlink sheet', exact: true })).toBeVisible();
+  await expect(page.locator('.progress [aria-current=step]')).toContainText('Sheet');
+  await expect(page.locator('.viewer .plot img')).toBeVisible();
+  await expect(page.locator('.titleLine .chip')).toHaveText('Needs calibration');
   await page.getByRole('button', { name: 'Continue to floor details' }).click();
-  await page.getByRole('button', { name: 'Show evidence' }).first().click();
-  await expect(page.getByText('Page 1 · SCALE: 1:100', { exact: true })).toBeVisible();
+  const inspectField=async (name:string)=>{
+    await page.locator('.inspector .decision').filter({hasText:name}).click();
+  };
+  const applyField=async()=>{
+    await page.getByRole('button',{name:'Apply decision'}).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  };
+  await inspectField('Floor name');
   await page.getByLabel('Floor name decision').selectOption('corrected');
   await page.getByLabel('Corrected floor name').fill('Level 1');
+  await applyField();
+  await inspectField('Printed scale');
+  await page.getByRole('button', { name: 'Show evidence' }).click();
+  await expect(page.getByText('Page 1 · SCALE: 1:100', { exact: true })).toBeVisible();
   await page.getByLabel('Printed scale decision').selectOption('confirmed');
-  await page.getByLabel('Sheet number decision').selectOption('confirmed');
-  await page.getByLabel('Discipline decision').selectOption('unknown');
-  await page.getByLabel('Elevation and datum decision').selectOption('unknown');
+  await applyField();
+  for(const label of ['Sheet number','Discipline','Elevation and datum']){
+    await inspectField(label);
+    await page.getByLabel(label+' decision').selectOption(label==='Sheet number'?'confirmed':'unknown');
+    await applyField();
+  }
   await page.getByRole('button', { name: 'Confirm floor details' }).click();
+  const calibration=()=>page.getByRole('button',{name:'Review calibration'}).click();
   await expect(page.getByRole('heading', { name: 'Calibration' })).toBeVisible();
+  await calibration();
   await expect(page.getByLabel('Snap to PDF lines')).toBeEnabled();
   await expect(page.getByLabel('Printed scale', { exact: true })).toHaveValue('1:100');
   await page.getByLabel('Plan point A X').fill('0');
@@ -173,7 +191,11 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByLabel('C expected world position X').fill('2540.50');
   await expect(page.getByText(/Check passed/)).toBeVisible();
   await page.getByRole('button', { name: 'Apply verified calibration' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.inspector .chip')).toHaveText('Confirmed');
+  await calibration();
   await expect(page.getByText('Confirmed for this sheet', { exact: true })).toBeVisible();
+  await page.getByRole('button',{name:'Close',exact:true}).click();
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   await page.getByRole('link', { name: 'Open drawing' }).click();
   await expect(page.getByRole('heading', { name: 'Level 1' })).toBeVisible();
@@ -276,12 +298,17 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
 
   await page.getByRole('link', { name: 'Floor setup', exact: true }).click();
   await page.getByRole('button', { name: '3. Calibration' }).click();
+  await calibration();
   await page.getByLabel('A drawing origin X').fill('100');
   await page.getByLabel('C expected world position X').fill('2640.50');
   const recalibration = page.waitForResponse((response) => response.url().endsWith('/calibration') && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Apply verified calibration' }).click();
   expect((await recalibration).status()).toBe(200);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.inspector .chip')).toHaveText('Confirmed');
+  await calibration();
   await expect(page.getByText('Confirmed for this sheet', { exact: true })).toBeVisible();
+  await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('link', { name: 'Open drawing' }).click();
   await expect(page.getByText('Calibration pending save', { exact: true })).toBeVisible();
   await save.click();
@@ -693,6 +720,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.goto(targetSetup!);
   const optionsResponse = page.waitForResponse(r=>r.url().endsWith('/grid-alignment')&&r.request().method()==='GET');
   await page.getByRole('button',{name:'3. Calibration'}).click();
+  await page.getByRole('button',{name:'Building grid alignment'}).click();
   const options = await optionsResponse;
   expect(options.status(), await options.text()).toBe(200);
   expect((await options.json()).references.map((r:{name:string})=>r.name)).toContain('QA typical third floor');

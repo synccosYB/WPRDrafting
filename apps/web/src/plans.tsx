@@ -22,7 +22,7 @@ type Sheet = {
 };
 type CadDimension = { id: string; label: string; lengthMm: number };
 type CadSheet = { layout: string; scale: number; dimensions: CadDimension[] };
-type PlanIndex = Plan & { sheets: Sheet[]; cadSheets?: CadSheet[] | null; canRegenerate?: boolean; plotVersionId?: string | null };
+export type PlanIndex = Plan & { sheets: Sheet[]; cadSheets?: CadSheet[] | null; canRegenerate?: boolean; plotVersionId?: string | null };
 type QueuedFile = PlanUploadJob & { key: string; percent: number; result?: 'done' | 'retry' | 'invalid'; message: string };
 const purposes = Object.fromEntries(sheetPurposes);
 import {floorSetup} from './projects.tsx';
@@ -392,9 +392,9 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, plotVersionId
   </>;
 }
 
-function Viewer({base,src,current,linked,choose,large,expand,sheet,scale,pending}:{
+export function Viewer({base,src,current,linked,choose,large,expand,sheet,scale,pending,sourceLabel}:{
   base:string;src:string;current:PreviewFloor|undefined;linked:PreviewFloor[];choose:(id:string)=>void;
-  large:boolean;expand:(v:boolean)=>void;sheet:Sheet;scale:number|undefined;pending:boolean;
+  large:boolean;expand:(v:boolean)=>void;sheet:Pick<Sheet,'page'|'sheetNumber'|'excludedFromDrafting'>;scale:number|undefined;pending:boolean;sourceLabel?:string|undefined;
 }){
   const [angle,rotate]=useState(0);
   const [zoom,setZoom]=useState(1);
@@ -403,7 +403,7 @@ function Viewer({base,src,current,linked,choose,large,expand,sheet,scale,pending
   const [retry,refresh]=useState(0);
   const canvas=useRef<HTMLDivElement>(null);
   const drag=useRef<{x:number;y:number}|null>(null);
-  const url=retry?src+'&retry='+retry:src;
+  const url=retry?src+(src.includes('?')?'&':'?')+'retry='+retry:src;
   function fit(){setZoom(1);move({x:0,y:0})}
   function change(f:number){setZoom(z=>Math.min(10,Math.max(.5,z*f)))}
   useEffect(()=>{
@@ -434,7 +434,7 @@ function Viewer({base,src,current,linked,choose,large,expand,sheet,scale,pending
         </div>}
     </div>
     <div className="vfoot"><span><b>{sheet.sheetNumber||'Page '+sheet.page}</b>{scale?' · 1:'+scale:''}</span>
-      <span className="hint">Drag to pan</span><span>{pending?'Unsaved':sheet.excludedFromDrafting?'Excluded':'Included'}</span><b>{Math.round(zoom*100)}%</b></div>
+      <span className="hint">Drag to pan</span><span>{sourceLabel??(pending?'Unsaved':sheet.excludedFromDrafting?'Excluded':'Included')}</span><b>{Math.round(zoom*100)}%</b></div>
   </>;
 }
 

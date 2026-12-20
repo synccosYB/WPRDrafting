@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useState} from 'react';
 import {useLoad,useWrite} from './api.ts';
-import {proposePlumbing,type PlumbingStudy} from '../../../src/domain/plumbing-study.ts';
+import {coordinateBranches,proposePlumbing,type PlumbingStudy} from '../../../src/domain/plumbing-study.ts';
 import type {DrawingObject} from '../../../src/domain/revisions.ts';
 
 type Props={projectId:string;floor:string;preview:(items:DrawingObject[])=>void};
@@ -21,30 +21,58 @@ function Study({floor,preview,source,study,url}:Props&{source:string;study:Plumb
     try{return proposePlumbing(controls)}catch(e){return e instanceof Error?e.message:'Check inputs.'}
   },[controls]);
   const rows=useMemo(()=>typeof result==='string'||stale?[]:result.routes.filter(r=>r.level===key),[result,key,stale]);
+  const detection=last?.controls===controls&&!stale?last.detection:undefined;
+  const runs=useMemo(()=>detection?coordinateBranches(rows):[],[detection,rows]);
+  const [baseline,compare]=useState(false);
   useEffect(()=>{
     const items:DrawingObject[]=[];
     for(const r of rows.filter(r=>r.systems.includes(system))){
+      if(detection){
+        const run=runs.find(a=>a.id===r.id&&a.system===system)!;
+        items.push({id:'fixture-'+r.id,discipline:'Plumbing',kind:'fixture',label:r.type,points:[r.path[0]!]});
+        items.push({id:'route-'+r.id,discipline:'Plumbing',kind:'pipe',label:system,points:run.path});
+        if(baseline){
+          const old=proposePlumbing(detection.original).routes.find(o=>o.id===r.id);
+          if(old)items.push({id:'shift-'+r.id,discipline:'Plumbing',kind:'pipe',label:'Prior pick',points:[old.path[0]!,r.path[0]!]});
+        }
+        continue;
+      }
       items.push({id:'study-'+r.id,discipline:'Plumbing',kind:'pipe',label:r.id,points:r.path});
     }
     preview(items);
     return ()=>preview([]);
-  },[rows,preview,system]);
+  },[rows,preview,system,runs,detection,baseline]);
   return <section className="form-stack" aria-label="Proposed plumbing">
     <strong>Plumbing proposal · For review only</strong>
     <p>Shared across floors. Assumed endpoints and corridor routes. Check every outlet within 2 mm, shafts, structure, sizes, trap vents, slopes, levels, hot water and tie-ins. No design approval or construction use.</p>
     {stale&&<p role="alert">Building changed. Check the grid and source before regenerating.</p>}
+    {last&&!stale&&controls===last.controls&&!detection&&<button type="button" disabled={write.busy}
+      onClick={()=>void write.run<PlumbingStudy>(url+'/detect',{source,version:last.version},next=>{edit(next.controls);save(next)})}>
+      {write.busy?'Processing…':'Detect DWG fixtures and save coordinated proposal'}</button>}
+    {detection&&<>
+      <strong>{detection.placed} CAD placements across project · Review required</strong>
+      <p>DWG {detection.sha.slice(0,12)} · {runs.length} branch paths on this floor. {runs.filter(r=>r.issues.length).length} need proximity review including shared joins. Provisional 100 mm horizontal and vertical screen. Check pipe sizes, walls and structure separately.</p>
+      <p>Proposed stack offsets X in mm: waste 0, cold -150, hot +150, vent +300. Hot runs 150 above cold. Verify shaft space and connection heights. No approved edits.</p>
+      <label><input type="checkbox" checked={baseline} onChange={e=>compare(e.target.checked)}/> Show shifts from manual picks</label>
+      {detection.unmatched.length>0&&<p role="alert">Unassigned symbols: {detection.unmatched.join(', ')}</p>}
+      <details><summary>Fixture and pipe review · {rows.length} locations</summary>
+        <div style={{maxHeight:300,overflow:'auto'}}>{rows.map(r=><p key={r.id}><strong>{r.id} {r.type} · {r.handle}</strong> X {r.path[0]!.x.toFixed(2)} Y {r.path[0]!.y.toFixed(2)} mm. {detection.flags[r.id]}
+          {runs.filter(a=>a.id===r.id&&a.issues.length).map(a=><span key={a.system}> Check {a.system} near {a.issues.join(', ')}.</span>)}</p>)}</div>
+      </details>
+    </>}
     <details open={!last}><summary>Project inputs · millimetres</summary>
       <p>Basis fall% depth supplyZ ventZ. Floor name Z. Stack ID X Y. Fixture rows use type ID floor CAD-handle X Y stack. Use underscores for spaces. Current floor: {key}.</p>
       <label>Proposal controls<textarea rows={7} style={{width:'100%'}} value={controls} disabled={write.busy} onChange={e=>edit(e.target.value)}/></label>
     </details>
     {typeof result==='string'?<p>{result}</p>:<>
+      {last?.detection&&last.controls!==controls&&<p role="alert">Saving edited controls replaces the automatic study with a manual proposal. Recheck detected locations before issue.</p>}
       <button type="button" disabled={write.busy||(!stale&&controls===last?.controls)||!result.floors.has(key)}
         onClick={()=>void write.run<PlumbingStudy>(url,{controls,source,version:last?.version??0},save)}>Save project proposal</button>
       {last&&!stale&&last.controls===controls&&<p role="status">Proposal v{last.version} saved · {rows.length} connections on this floor</p>}
       <label>Preview system<select value={system} onChange={e=>setSystem(e.target.value)}>{['Waste','Cold','Hot','Vent'].map(x=><option key={x}>{x}</option>)}</select></label>
-      <p>Provisional floor Z {result.floors.get(key)??'unknown'} mm · waste fall {result.fall}% · supply +{result.water} · vent +{result.air} mm. Common paths represent corridors. Separate pipes and check offsets before issue.</p>
+      <p>Provisional floor Z {result.floors.get(key)??'unknown'} mm · waste fall {result.fall}% · supply +{result.water} · vent +{result.air} mm. {detection?'Check all junctions and offsets before issue.':'Common paths represent corridors. Separate pipes and check offsets before issue.'}</p>
       <details><summary>Shared riser coordinates</summary>{Array.from(result.stacks,([id,p])=><p key={id}>{id} · X {p.x} Y {p.y}</p>)}</details>
-      <div style={{maxHeight:240,overflow:'auto'}}>{rows.filter(r=>r.systems.includes(system)).map(r=><p key={r.id}>{r.id} {r.type} → {r.stack} · {r.handle} · run {r.run.toFixed(1)} mm · {system==='Waste'?<span>invert {r.from.toFixed(1)} → {r.to.toFixed(1)} mm</span>:<span>Z {system==='Vent'?r.vent:r.water} mm</span>}</p>)}</div>
+      <div style={{maxHeight:240,overflow:'auto'}}>{rows.filter(r=>r.systems.includes(system)).map(r=><p key={r.id}>{r.id} {r.type} → {r.stack} · {r.handle} · waste run {r.run.toFixed(1)} mm · {system==='Waste'?<span>invert {r.from.toFixed(1)} → {r.to.toFixed(1)} mm</span>:<span>Z {system==='Vent'?r.vent:r.water+(system==='Hot'&&detection?150:0)} mm</span>}</p>)}</div>
     </>}
     {write.error&&<p role="alert">{write.error}</p>}
   </section>;

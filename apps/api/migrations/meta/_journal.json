@@ -183,6 +183,13 @@
       "when": 1797292800025,
       "tag": "0025_synccos_owner",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797292800026,
+      "tag": "0026_fixture_review_drafts",
+      "breakpoints": true
     }
   ]
 }

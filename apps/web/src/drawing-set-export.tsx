@@ -1,3 +1,4 @@
+import {downloadProof,fromPdf} from './interactive-proof.tsx';
 import { useState } from 'react';
 import { disciplines } from '../../../src/domain/drawing.ts';
 import { maximumExportSheets } from '../../../src/domain/revision-output.ts';
@@ -7,7 +8,7 @@ import { useLoad } from './api.ts';
 
 type Floor = { id: string; name: string; number: number | null };
 type Selection = Record<string, number>;
-type ExportFormat = 'pdf' | 'csv';
+type ExportFormat = 'pdf' | 'csv' | 'html';
 
 function PreviousRevisions({ projectId, floor, value, select }: {
   projectId: string; floor: Floor; value: number; select: (number: number) => void;
@@ -60,10 +61,15 @@ export function DrawingSetExport({ projectId, floors }: { projectId: string; flo
     for (const { id } of included) params.append('sheet', `${id}:${selected[id]}`);
     if (discipline) params.set('discipline', discipline);
     try {
-      const response = await fetch(`/api/projects/${projectId}/drawing-set/${format}?${params}`);
+      const response = await fetch(`/api/projects/${projectId}/drawing-set/${format==="html"?"pdf":format}?${params}`);
       if (!response.ok) {
         const problem = await response.json().catch(() => ({})) as { message?: string };
         throw new Error(problem.message || 'Could not export the selected sheets.');
+      }
+      if(format==='html'){
+        downloadProof(await fromPdf(response));
+        setFeedback({message:'Interactive HTML ready.',error:false});
+        return;
       }
       const objectUrl = URL.createObjectURL(await response.blob());
       const link = document.createElement('a');
@@ -125,6 +131,7 @@ export function DrawingSetExport({ projectId, floors }: { projectId: string; flo
         {discipline && <p>Only {discipline} drawing objects are included. The plan underlay stays visible on each selected sheet.</p>}
         <div className="actions">
           <button type="button" disabled={!included.length} onClick={() => void download('pdf')}>{busy === 'pdf' ? 'Preparing PDF…' : 'Download set PDF'}</button>
+          <button type="button" className="secondary" disabled={!included.length} onClick={()=>void download('html')}>{busy==='html'?'Preparing HTML…':'Download interactive HTML'}</button>
           <button className="secondary" type="button" disabled={!included.length} onClick={() => void download('csv')}>{busy === 'csv' ? 'Preparing CSV…' : 'Download set takeoff CSV'}</button>
         </div>
       </fieldset>

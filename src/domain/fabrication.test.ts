@@ -1,3 +1,4 @@
+import {kitchenBranches} from "./kitchen.ts";
 import {drawTrade as generatePlan} from './trade-drawing.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -125,4 +126,23 @@ test('only a dedicated branch arm is a candidate and no sleeve or size is inferr
   assert.ok(traced.kitchenSleeves.every(k=>k.diameterMm===null&&k.locationMm===null));
   const held=copperReview({...branch,branches:branch.branches.map(b=>({...b,nearWallMm:1.9}))},10,marks);
   assert.ok(held.kitchenSleeves.every(k=>!k.candidate));
+});
+
+test('kitchen transit becomes a dedicated branch only in simulation',()=>{
+  const marks:Geometry['marks']=[0,20,40].map((x,i)=>({
+    point:{x,y:1},source:i===1?'KIT-SINK':'SINK',mode:'block',trade:'P',code:'SK',handle:'F'+i}));
+  const floor={...g,walls:[],marks};
+  const saved=proposeRoutes(floor,'P');
+  const preview=proposeRoutes(floor,'P',{}, {'P/inlet/F1':{xMm:200,yMm:-10}});
+  const trace=(r:typeof saved)=>copperReview(r,10,marks).kitchenSleeves[0]!;
+  assert.equal(trace(saved).candidate,false);
+  assert.equal(trace(preview).candidate,true);
+  assert.equal(trace(preview).locationMm,null);
+  assert.equal(preview.approved,false);
+  const terminals=(r:typeof saved)=>r.branches.map(b=>[b.from,b.to,b.points[0],b.points.at(-1)]);
+  assert.deepEqual(terminals(preview),terminals(saved));
+  const blocked=structuredClone(saved);
+  kitchenBranches(blocked,floor,()=>false);
+  assert.deepEqual(blocked,saved);
+  assert.deepEqual(proposeRoutes(floor,'P'),saved);
 });

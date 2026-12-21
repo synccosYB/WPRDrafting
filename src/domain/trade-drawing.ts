@@ -1,3 +1,4 @@
+import {verticalPlan,type Envelope} from './vertical.ts';
 import type {Answers,PreviewPoints} from './trade-routing.ts';
 import {copperReview} from './fabrication.ts';
 import {proposeRoutes} from './trade-routing.ts';
@@ -9,7 +10,7 @@ export type Geometry={
 export const trades=['P','M','E','FP'] as const;
 const names:Record<string,string>={HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={}){
+export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={}){
   const trade=trades[index];
   if(!trade||sheet.layout!==g.layout||!Number.isFinite(g.mmPerPoint)||g.mmPerPoint<=0)throw Error('Invalid drawing frame');
   const marks=g.marks.filter(m=>m.trade===trade);
@@ -41,13 +42,20 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
     return '<g><title>'+escapeXml(text)+'</title><circle cx="'+point.x+'" cy="'+point.y+'" r="8" fill="none" stroke="#6b28ad" stroke-width="2"/><text x="'+(point.x+9)+'" y="'+(point.y+9)+'" font-size="6">'+escapeXml(text)+'</text></g>';
   }).join('');
   const fabrication=trade==='P'?copperReview(routing,g.mmPerPoint,marks):null;
+  const vertical=fabrication?verticalPlan(fabrication,g.mmPerPoint,envelope):[];
   let teeSymbols="";
   if(fabrication){
     note({x:left,y:top+height-27},fabrication.profile.service+' / '+fabrication.profile.material+' / LEVEL / QA ONLY - NO CUTS',6,'P-CW-QA');
-    for(const [i,c] of fabrication.topology.crossings.entries()){
-      const label="PX-"+(i+1)+" / "+c.horizontal+" x "+c.vertical+" / "+(c.related?"SHARED TERMINAL":"SEPARATE ROUTES")+" / HOLD - VERIFY ELEVATIONS AND CLEARANCE";
+    if(vertical.length&&Object.keys(envelope).length){
+      note({x:left,y:top-12},'TRIAL ONLY / MM / '+Object.entries(envelope).map(([k,v])=>k+'='+v).join(' / '),4,'P-CW-CROSSING-REVIEW');
+    }
+    for(const c of vertical){
+      const label=c.label;
+      const dx=c.over===c.horizontal?3:0,dy=dx?0:3;
+      const marker=line({x:c.point.x-dx,y:c.point.y-dy},{x:c.point.x+dx,y:c.point.y+dy},'P-CW-OVER-REVIEW');
+      teeSymbols+='<g><title>'+escapeXml(label)+'</title><path d="'+marker+'" stroke="#be123c" stroke-width="2.4"/>';
       note(c.point,label,3,"P-CW-CROSSING-REVIEW");
-      teeSymbols+='<circle cx="'+c.point.x+'" cy="'+c.point.y+'" r="4" fill="none" stroke="#be123c"><title>'+escapeXml(label)+'</title></circle>';
+      teeSymbols+='<circle cx="'+c.point.x+'" cy="'+c.point.y+'" r="4" fill="none" stroke="#be123c"/></g>';
     }
     const tees=new Map(fabrication.tees.map(t=>[t.fitting,t]));
     for(const f of fabrication.fittings){
@@ -100,7 +108,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   cad.push('0','ENDSEC','0','EOF');
   const legend=[...new Set(marks.map(m=>m.code+' '+names[m.code]))].join('   /   ');
   const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[left-20,top-55,width,height+55].join(' ')+'" font-family="sans-serif"><rect x="'+(left-20)+'" y="'+(top-55)+'" width="'+width+'" height="'+(height+55)+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+teeSymbols+annotations+'</svg>';
-  return {checks,fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
+  return {checks,...(fabrication?{vertical}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
 }
 
 // Every hold references the selected drawing's handles and local sheet frame.

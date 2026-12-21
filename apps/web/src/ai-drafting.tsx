@@ -47,13 +47,13 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
   const active = data?.jobs.some(({ status, stale }) => !stale && (status === 'running' || status === 'queued'));
   const recommended = data?.references.sheets.filter(({ relevance }) => relevance === 'recommended') ?? [];
   const uncertain = data?.references.sheets.filter(({ relevance }) => relevance === 'review') ?? [];
-  const referenceCount = referenceMode === 'recommended' ? recommended.length : data?.references.selected ?? 0;
+  const referenceCount = referenceMode === 'source' ? 0 : referenceMode === 'recommended' ? recommended.length : data?.references.selected ?? 0;
   const reload = () => setRefresh((value) => value + 1);
 
   function run(text: string, mode: ReferenceMode,selectedAgent:DraftingAgentChoice=agent,pair=alignment) {
     void write.run<{ id: string }>(url, {
       prompt: text, baseRevision: session.revision?.number ?? 0, mappingVersion: session.mapping.version, calibrationId: session.calibrationId,
-      referenceMode: mode,agent:selectedAgent,alignment:pair??undefined,
+      referenceMode: mode,agent:selectedAgent,alignment:mode==='source'?undefined:pair??undefined,
     }, ({ id }) => { setSelected(id); reload(); });
   }
   return <section className="ai-drafting form-stack" aria-label="AI drafting">
@@ -71,20 +71,22 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
       <label className="form-field">Instructions<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={1000} rows={2} required /></label>
       {data.references.selected > 0 && <>
         <label className="form-field">Reference pages<select value={referenceMode}
-          onChange={(event) => {setAlignment(undefined);setReferenceMode(event.target.value === 'all' ? 'all' : 'recommended');}}>
+          onChange={(event) => {setAlignment(undefined);setReferenceMode(event.target.value === 'source' ? 'source' : event.target.value === 'all' ? 'all' : 'recommended');}}>
+          <option value="source">Current floor sheet only · No reference pages</option>
           <option value="recommended">Recommended for this floor ({recommended.length})</option>
           <option value="all">All pages selected in Plan Sets ({data.references.selected})</option>
         </select></label>
-        <AlignmentEditor key={referenceMode+'-'+data.references.fingerprint+'-'+session.calibrationId} session={session}
+        {referenceMode !== 'source' && <><AlignmentEditor key={referenceMode+'-'+data.references.fingerprint+'-'+session.calibrationId} session={session}
           scope={data.references} sheets={referenceMode==='all'?data.references.sheets:recommended} change={setAlignment}/>
         <details>
           <summary>Review page recommendations</summary>
           {recommended.length > 0 && <ReferenceLinks title="Recommended" sheets={recommended} />}
           {uncertain.length > 0 && <ReferenceLinks title="Relevance needs review" sheets={uncertain} />}
           <small>{data.references.selected - recommended.length - uncertain.length} pages match other floors, trades, or cover sheets.</small>
-        </details>
+        </details></>}
       </>}
-      {referenceCount === 0 && <small>This run will use the calibrated floor sheet. Select all pages to include references outside the recommendation.</small>}
+      {referenceMode === 'source' && <small>Only the calibrated floor sheet will be analyzed. No reference pages or plumbing alignment will be sent.</small>}
+      {referenceMode !== 'source' && referenceCount === 0 && <small>This run will use the calibrated floor sheet. Select all pages to include references outside the recommendation.</small>}
       {referenceCount > data.references.perBatch && <small>
         AI will check {referenceCount} reference pages in {Math.ceil(referenceCount / data.references.perBatch)} batches.
       </small>}

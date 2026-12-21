@@ -30,7 +30,7 @@ export type DraftingReference = {
   checksum: string;
   relevance?: 'recommended' | 'review' | 'unrelated';
 };
-export type ReferenceMode = 'recommended' | 'all';
+export type ReferenceMode = 'recommended' | 'all' | 'source';
 export type ReferenceScope = { total: number; fingerprint: string; sheets: DraftingReference[] };
 export type AiReferenceOptions = {
   fingerprint?:string; sourceId?:string;

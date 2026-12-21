@@ -22,7 +22,7 @@ const jobId = z.object({ jobId: uuid });
 const version = z.number().int().min(0).max(2147483647);
 const startInput = requestSchema.extend({
   prompt: z.string().trim().min(1).max(1000), baseRevision: version, mappingVersion: version, calibrationId: version.nullable(),
-  referenceMode: z.enum(['recommended', 'all']).default('all'),
+  referenceMode: z.enum(['recommended', 'all', 'source']).default('all'),
   alignment:z.strictObject({sheetId:uuid,sourceId:uuid,fingerprint:z.string().length(64),symbols:z.string().max(4000),rows:z.string().min(1).max(6000),controls:z.number().int().min(3).max(29),verified:z.literal(true)}).optional(),
   agent:z.enum(draftingAgentChoices).default('automatic'),
 }).strict();

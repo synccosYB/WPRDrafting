@@ -75,7 +75,14 @@ function referenceRelevance(sheet: IndexedSheet, storey?: string) {
 }
 
 export function selectAiReferenceMode(pin: DraftingPin | null, mode: ReferenceMode) {
-  if (!pin || !pin.referenceScope || mode === 'all') return pin;
+  if (!pin || mode === 'all') return pin;
+  if (mode === 'source') {
+    const isolated: DraftingPin = { ...pin, referenceMode: mode };
+    delete isolated.registration;
+    if (pin.referenceScope) isolated.referenceScope = { ...pin.referenceScope, sheets: [], total: 0 };
+    return isolated;
+  }
+  if (!pin.referenceScope) return pin;
   const sheets = pin.referenceScope.sheets.filter(({ relevance }) => relevance === 'recommended');
   return { ...pin, referenceMode: mode, referenceScope: { ...pin.referenceScope, sheets, total: sheets.length } };
 }

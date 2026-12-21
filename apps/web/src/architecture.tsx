@@ -148,6 +148,12 @@ function TradeDraft({geometry,sheet,index,register,prompts}:{prompts:Question[];
         {[...c.ends,...c.contacts].map((p,i)=><span key={i}> Wall {p.wall??'unidentified'} ({p.xMm.toFixed(2)}, {p.yMm.toFixed(2)}) </span>)}</p>)}
       <a download={file+'-holds.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({sheet,revision:register.version,trade:plan.trade,simulation:simulate,checks:plan.checks}))}>Download source checks</a>
     </details>}
+    {plan.fabrication&&<details>
+      <summary>Copper branch review · {plan.fabrication.tees.length} tees · {plan.fabrication.kitchenSleeves.length} kitchen sleeve checks</summary>
+      <p>Gold circles mark tee candidates. Confirm flow before assigning run in, run out and branch sizes. Sleeve positions require the riser diagram.</p>
+      {plan.fabrication.tees.map(t=><p key={t.fitting}>{t.fitting} · Run {t.run.join(' + ')} · Branch {t.branch}</p>)}
+      {plan.fabrication.kitchenSleeves.map(k=><p key={k.fixture}>Kitchen {k.fixture} · {k.hold}</p>)}
+    </details>}
     {!simulate&&plan.fabrication&&<details>
       <summary>Fabrication review · {plan.fabrication.pipes.length} spans · {plan.fabrication.fittings.length} candidate fittings</summary>
       <p>{plan.fabrication.profile.service} · {plan.fabrication.profile.palette} · {plan.fabrication.profile.material} · Level in ceiling void</p>

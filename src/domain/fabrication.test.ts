@@ -90,3 +90,20 @@ test('a near-wall terminal retains its originating wall and unresolved status',(
   assert.equal(plan.checks[0]?.ends[0]?.wall,'A20');
   assert.equal(plan.checks[0]?.approved,false);
 });
+test('tee arms are geometric, kitchen sleeve checks require explicit DWG evidence',()=>{
+  const marks:Geometry['marks']=['KIT-SINK','SINK','KITCHEN SINK'].map((source,i)=>({
+    point:[{x:0,y:0},{x:10,y:0},{x:10,y:10}][i]!,source,mode:'block',trade:'P',code:'SK',handle:'K'+i}));
+  marks.push({...marks[1]!,handle:'K3',point:{x:20,y:0}});
+  const plan=generatePlan({...g,marks,walls:[]},0,{number:'A',layout:'A',sha:'test'})!;
+  const f=plan.fabrication!;
+  assert.equal(f.tees.length,1);
+  const t=f.tees[0]!;
+  assert.equal(t.run.length,2);
+  assert.ok(t.run.every(id=>{const p=f.pipes.find(x=>x.id===id)!;return p.a.y===p.b.y}));
+  assert.ok(!t.run.includes(t.branch));
+  assert.equal(t.runIn,null);
+  assert.deepEqual(f.kitchenSleeves.map(k=>k.fixture),['K0','K2']);
+  assert.ok(f.kitchenSleeves.every(k=>k.locationMm===null));
+  assert.match(plan.dxf,/FLOW TBD/);
+  assert.match(plan.svg,/FLOW TBD/);
+});

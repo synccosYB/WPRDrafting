@@ -14,6 +14,22 @@ renderer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(renderer)
 
 
+class TradePlanTests(unittest.TestCase):
+    def test_visible_blocks_only_and_no_accessory_substitution(self):
+        doc=ezdxf.new()
+        model=doc.modelspace()
+        for name,layer in [('Tub screen','P-FIXT'),('Cabinets - Sink','P-FIXT'),
+                           ('Sink','P-FIXT'),('Dryer Box','M-EQPM'),
+                           ('Panel','E-EQPM'),('Sprinkler head','FP-EQPM'),
+                           ('Toilet','P-HIDDEN')]:
+            doc.blocks.new(name)
+            model.add_blockref(name,(2,3),dxfattribs={'layer':layer})
+        result=renderer.trade_geometry(doc,model,lambda e:e.dxf.layer!='P-HIDDEN',
+            lambda p:dict(x=p.x,y=p.y),[],1)
+        self.assertEqual([m['code'] for m in result['marks']],['SK','DB','PN','SP'])
+        self.assertTrue(all(m['mode']=='block' for m in result['marks']))
+
+
 class PaperMaskTests(unittest.TestCase):
     def test_canvas_mask_stays_white_and_annotation_stays_black(self):
         drawing = ezdxf.new()

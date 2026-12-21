@@ -10,7 +10,7 @@ const tenths=(fu:number)=>Math.round(fu*10);
 type Arrow={id:string;from:XY;to:XY;combined:number;basis:'branch'|'service'};
 
 // Counts are for combined feeds only. Room labels cannot establish a pipe connection.
-export function demandReview(plan:Plan,water:Pick<ReturnType<typeof copperReview>,'pipes'|'kitchenSleeves'>,marks:Geometry['marks']){
+export function demandReview(plan:Plan,water:Pick<ReturnType<typeof copperReview>,'pipes'|'kitchenSleeves'>,marks:Geometry['marks'],trial?:{terminals:XY[];point?:XY}){
   const pipes=water.pipes;
   const branches=[...new Map(plan.kitchens.map(k=>[k.fixture,k])).values()];
   const kitchen=new Set(water.kitchenSleeves.map(k=>k.fixture)).size*tenths(domesticRules.kitchen.fixtureUnits);
@@ -37,12 +37,32 @@ export function demandReview(plan:Plan,water:Pick<ReturnType<typeof copperReview
     }
     loads.set(key(fixture.point),tenths(b.fixtureUnits));
   }
+  // Only existing two-arm vertices are selectable. Exclude unchanged and
+  // shifted fixture points, dedicated kitchen arms and all un-noded crossings.
+  const options:{id:string;point:XY}[]=[];
+  if(trial&&!sources.length&&pipes.length&&graph.size===pipes.length+1&&!pipes.some(p=>p.wallHold)){
+    const seen=new Set<string>(),queue=[key(pipes[0]!.a)];
+    for(const node of queue){
+      if(seen.has(node))continue;
+      seen.add(node);
+      for(const p of graph.get(node)!)queue.push(key(p.a),key(p.b));
+    }
+    if(seen.size===graph.size){
+      const excluded=new Set([...trial.terminals,...marks.map(m=>m.point)].map(key));
+      for(const [node,arms] of graph){
+        if(arms.length!==2||excluded.has(node)||arms.some(p=>arrows.has(p.id)))continue;
+        const p=arms[0]!;
+        options.push({id:'S'+(options.length+1),point:key(p.a)===node?p.a:p.b});
+      }
+    }
+  }
+  const selected=options.find(o=>trial?.point&&key(o.point)===key(trial.point));
   // A unique service can orient a connected tree. A drawing order, wall
   // hydrant or un-noded crossing cannot establish the supply.
   let status='No explicit domestic water entry';
   if(sources.length>1)status='Multiple entries - verify service zones';
-  if(sources.length===1){
-    const root=sources[0]!.point;
+  if(sources.length===1||selected){
+    const root=selected?.point??sources[0]!.point;
     const seen=new Set([key(root)]),queue=[root],edges:Omit<Arrow,'combined'>[]=[];
     let blocked=false;
     for(const from of queue)for(const p of graph.get(key(from))??[]){
@@ -57,7 +77,7 @@ export function demandReview(plan:Plan,water:Pick<ReturnType<typeof copperReview
       const conflict=edges.some(e=>arrows.has(e.id)&&key(arrows.get(e.id)!.to)!==key(e.to));
       if(conflict)status='Service conflicts with fixture branch';
       else{
-        status='Service candidate '+sources[0]!.handle+' - verify direction';
+        status=selected?'Trial supply '+selected.id+' - connection unverified':'Service candidate '+sources[0]!.handle+' - verify direction';
         for(const e of edges.reverse()){
           const subtotal=loads.get(key(e.to))??0;
           loads.set(key(e.from),(loads.get(key(e.from))??0)+subtotal);
@@ -67,6 +87,6 @@ export function demandReview(plan:Plan,water:Pick<ReturnType<typeof copperReview
     }
   }
   const summary='COMBINED FU TRIAL / KITCHEN '+units(kitchen)+' / BATH LABELS '+units(bath)+' / POTENTIAL '+units(kitchen+bath)+' / '+status+' / HOLD';
-  return {summary,status,traced:units(traced),kitchen:units(kitchen),bath:units(bath),single:units(single),potential:units(kitchen+bath),
+  return {options,selected,summary,status,traced:units(traced),kitchen:units(kitchen),bath:units(bath),single:units(single),potential:units(kitchen+bath),
     arrows:[...arrows.values()],unknown:pipes.length-arrows.size,approved:false as const};
 }

@@ -220,3 +220,23 @@ test('service direction follows the tree and downstream kitchen groups count onc
     assert.ok(trial.arrows.every(a=>a.basis==='branch'&&a.to.y===10));
   }
 });
+
+test('supply preview uses exact nonfixture vertices and cannot bypass a hold',()=>{
+  const marks:Geometry['marks']=[0,20].map(x=>({point:{x,y:0},trade:'P',mode:'block',code:'SK',handle:String(x),source:'sink'}));
+  const r=proposeRoutes({...g,walls:[],marks},'P');
+  const a={x:0,y:10},b={x:20,y:10},terminals=marks.map(m=>m.point);
+  r.branches[0]!.points=[terminals[0]!,a,b,terminals[1]!];
+  const water=copperReview(r,10,marks),plan=domesticPlan(water,[],'A',[]);
+  const choose=(point:typeof a)=>demandReview(plan,water,marks,{terminals,point});
+  const first=choose(a),second=choose(b);
+  assert.equal(first.options.length,2);
+  assert.equal(first.unknown,0);
+  assert.equal(first.approved,false);
+  assert.notDeepEqual(first.arrows,second.arrows);
+  assert.equal(choose({x:0.01,y:10}).selected,undefined);
+  assert.equal(choose(terminals[0]!).selected,undefined);
+  assert.equal(demandReview(plan,water,marks).unknown,3);
+  assert.equal(demandReview(plan,water,[...marks,{...marks[0]!,code:'WS'}],{terminals,point:a}).options.length,0);
+  water.pipes[0]!.wallHold=true;
+  assert.equal(choose(a).options.length,0);
+});

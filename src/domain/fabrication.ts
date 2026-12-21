@@ -1,0 +1,64 @@
+import type {XY} from './trade-drawing.ts';
+import type {proposeRoutes} from './trade-routing.ts';
+
+// WPR Drafting Manual, domestic water 1a–2c and underground piping 2a–2d.
+// Only a verified catalogue can turn centerline spans into orderable cuts.
+export const services={
+  cold:{service:'Plumbing (Domestic) Cold Water',palette:'Copper',material:'Cerro Type L Hard Copper',
+    zone:'Ceiling void',fall:0,stockMm:null},
+  underground:{service:'MPI - Plumbing (DWV): Underground',palette:'No Hub',material:'Cast iron no-hub',
+    zone:'Underground',fall:1/96,stockMm:3048}
+} as const;
+
+export function splitRun(kind:keyof typeof services,planMm:number){
+  if(!Number.isFinite(planMm)||planMm<=0||planMm>1e6)throw Error('Invalid span');
+  const profile=services[kind];
+  const dropMm=planMm*profile.fall;
+  const length=Math.hypot(planMm,dropMm);
+  const stock=profile.stockMm??length;
+  const pieces=Array.from({length:Math.ceil(length/stock)},(_,i)=>Math.min(stock,length-i*stock));
+  return {dropMm,pieces,couplings:pieces.length-1};
+}
+
+type Pipe={a:XY;b:XY;refs:string[];wallHold:boolean;spanMm:number};
+const key=(p:XY)=>p.x+','+p.y;
+export function copperReview(route:ReturnType<typeof proposeRoutes>,scale:number){
+  if(route.name!=='Cold water'||!Number.isFinite(scale)||scale<=0)throw Error('Expected domestic water geometry');
+  const runs=route.branches.flatMap(b=>b.points.slice(1).map((q,i)=>({
+    a:b.points[i]!,b:q,ref:b.from+'-'+b.to,wallHold:b.crossings.length>0
+  })));
+  const spans=new Map<string,Pipe>();
+  const nodes=new Map<string,{point:XY;arms:Set<string>}>();
+  const points=[...new Map(runs.flatMap(r=>[r.a,r.b]).map(p=>[key(p),p])).values()];
+  const node=(p:XY,arm:string)=>{
+    const n=nodes.get(key(p))??{point:p,arms:new Set<string>()};
+    n.arms.add(arm);nodes.set(key(p),n);
+  };
+  // Split on authored vertices. A crossing without a node is not a tee.
+  for(const run of runs){
+    const horizontal=run.a.y===run.b.y;
+    const axis=horizontal?'x':'y',fixed=horizontal?'y':'x';
+    if(run.a[fixed]!==run.b[fixed])throw Error('Expected orthogonal pipe');
+    const lo=Math.min(run.a[axis],run.b[axis]),hi=Math.max(run.a[axis],run.b[axis]);
+    const cuts=points.filter(p=>p[fixed]===run.a[fixed]&&p[axis]>=lo&&p[axis]<=hi).sort((a,b)=>a[axis]-b[axis]);
+    for(let i=1;i<cuts.length;i++){
+      const a=cuts[i-1]!,b=cuts[i]!,id=key(a)+'/'+key(b);
+      const previous=spans.get(id);
+      if(previous){
+        if(!previous.refs.includes(run.ref))previous.refs.push(run.ref);
+        previous.wallHold||=run.wallHold;
+      }else{
+        spans.set(id,{a,b,refs:[run.ref],wallHold:run.wallHold,spanMm:(b[axis]-a[axis])*scale});
+        node(a,axis+'+');node(b,axis+'-');
+      }
+    }
+  }
+  const pipes=[...spans.values()].map((p,i)=>({...p,id:'CW-'+(i+1),dropMm:splitRun('cold',p.spanMm).dropMm,cutLengthMm:null,diameterMm:null,shortReview:p.spanMm<25.4}));
+  const fittings=[...nodes.values()].flatMap(({arms,point})=>{
+    const kind=arms.size>3?'Review intersection':arms.size===3?'Tee':
+      arms.size===2&&new Set([...arms].map(a=>a[0])).size===2?'90 elbow':'';
+    return kind?[{kind,point}]:[];
+  });
+  return {profile:services.cold,pipes,fittings,approved:false as const,
+    hold:'No cutting or ordering. Spans under one inch flagged for QA. Verify source, diameters, ceiling heights, clearances, connection points and fitting catalogue with takeoffs.'};
+}

@@ -1,3 +1,4 @@
+import {domesticRules,type RoomLabel} from '../../../src/domain/domestic.ts';
 import {envelopeFields,type Envelope} from '../../../src/domain/vertical.ts';
 import {previewPoints} from '../../../src/domain/clarifications.ts';
 import {Clarifications} from './clarifications.tsx';
@@ -82,7 +83,7 @@ function Review({path,sheets}:{path:string;sheets:Sheet[]}){
     </details>
     <div className="actions" style={{flexWrap:'wrap'}}>{disciplines.map((name,i)=>
       <button type="button" key={name} className={trade===i?'primary':'secondary'} aria-pressed={trade===i} onClick={()=>choose(i)}>{name}</button>)}</div>
-    {state.data.geometry&&<TradeDraft key={register.source+":"+register.version+":"+trade} prompts={state.data.prompts} register={register} geometry={state.data.geometry} sheet={sheet} index={trade}/>}
+    {state.data.geometry&&<TradeDraft labels={areas.flatMap(a=>a.evidence)} key={register.source+":"+register.version+":"+trade} prompts={state.data.prompts} register={register} geometry={state.data.geometry} sheet={sheet} index={trade}/>}
     <p><strong>Inputs needed</strong> · {common[trade]}</p>
     {!areas.length&&<p role="alert">No recognized room labels. Inspect the DWG for outlined text, nested blocks or missing references.</p>}
     <div style={{maxHeight:'34vh',overflowY:'auto',overflowWrap:'anywhere'}}>
@@ -119,11 +120,12 @@ function Comparison({a,path,trade}:{a:Assessment;path:string;trade:number}){
   </div>;
 }
 
-function TradeDraft({geometry,sheet,index,register,prompts}:{prompts:Question[];geometry:Geometry;sheet:Sheet;index:number;register:Register}){
+function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomLabel[];prompts:Question[];geometry:Geometry;sheet:Sheet;index:number;register:Register}){
+  const [auto,automatic]=useState(true);
   const [envelope,setEnvelope]=useState<Envelope>({});
   const [simulate,toggle]=useState(false);
   const points=previewPoints(geometry,prompts,trades[index]!,register.answers);
-  const plan=drawTrade(geometry,index,sheet,register.answers,register.version,simulate?points:{},envelope);
+  const plan=drawTrade(geometry,index,sheet,register.answers,register.version,simulate?points:{},envelope,labels);
   if(!plan)return <p>No supported placements on this layout. Check the source.</p>;
   const blocks=plan.marks.filter(m=>m.mode==='block').length;
   const svg='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(plan.svg);
@@ -152,10 +154,19 @@ function TradeDraft({geometry,sheet,index,register,prompts}:{prompts:Question[];
     </details>}
     {plan.fabrication&&<details>
       <summary>Copper branch review · {plan.fabrication.tees.length} tees · {plan.fabrication.kitchenSleeves.length} kitchen sleeve checks · {plan.fabrication.topology.loops} loops · {plan.fabrication.topology.crossings.length} crossing holds</summary>
+      {plan.domestic&&<details>
+        <summary>WPR first pass · {plan.domestic.kitchens.length} kitchen branches · {plan.domestic.bathrooms.length} bathroom labels · {plan.domestic.unsized} spans awaiting sizing</summary>
+        <p>Domestic Water §7 · Trial centre lines {domesticRules.slabOffsetMm.join('–')} mm below slab. Lower crossing spans need a calculated drop. Confirm the slab datum, ceiling space and fitting clearance. No fabrication release.</p>
+        <p>Insulation {domesticRules.insulationMm} mm up to 2 in. Combined fixture units apply only where the same feed supplies cold and the heater. Mains require a confirmed supply and WPR sizing sheet.</p>
+        {plan.domestic.kitchens.map(k=><p key={k.fixture}>Kitchen {k.fixture} · {k.nominalInches} in · {k.fixtureUnits} combined FU · {k.tee} · {k.spans.join(', ')}</p>)}
+        {plan.domestic.bathrooms.map(b=><p key={b.handle}>{b.reason} · {b.handle} · {b.nominalInches} in group only · {b.singleFU} single / {b.fixtureUnits} combined FU · Verify group and feed</p>)}
+        <details><summary>Span elevations and sizing</summary>{plan.domestic.spans.map(p=><p key={p.id}>{p.label}</p>)}</details>
+      </details>}
       {!!plan.fabrication.topology.crossings.length&&<details>
         <summary>Pipe crossings · elevation and clearance preview</summary>
         <p>Red rings mark crossings without a junction. The red line marks the proposed upper span. Trial offsets only. Enter a single conservative pipe envelope in mm for this view. Dimensions are temporary. Both centre lines include a 2 mm position allowance.</p>
-        <form key={String(simulate)} onChange={()=>setEnvelope(old=>Object.keys(old).length?{}:old)} onSubmit={event=>{
+        <label><input type="checkbox" checked={auto} onChange={e=>{automatic(e.target.checked);setEnvelope({})}}/> Calculate elevations from underside of slab</label>
+        <form key={String(simulate)+String(auto)} onChange={()=>setEnvelope(old=>Object.keys(old).length?{}:old)} onSubmit={event=>{
           event.preventDefault();
           const values=new FormData(event.currentTarget);
           const next:Envelope={};
@@ -163,11 +174,13 @@ function TradeDraft({geometry,sheet,index,register,prompts}:{prompts:Question[];
             const raw=values.get(key);
             if(typeof raw==='string'&&raw.trim())next[key]=Number(raw);
           }
+          if(auto)next.slab=Number(values.get("slab"));
           setEnvelope(next);
         }}>
           <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,210px),1fr))',gap:8}}>
-            {Object.entries(envelopeFields).map(([key,label])=><label key={key}>{label}
-              <input style={{width:'100%',boxSizing:'border-box'}} name={key} type="number" min={key==='od'||key==='reach'?0.001:0} max="1000000" step="any" required/>
+            {auto&&<label>Slab underside above floor<input style={{width:'100%',boxSizing:'border-box'}} name="slab" type="number" min="153" max="1000000" step="any" required/></label>}
+            {Object.entries(envelopeFields).filter(([key])=>!auto||key!=='base').map(([key,label])=><label key={key}>{label}
+              <input style={{width:'100%',boxSizing:'border-box'}} name={key} defaultValue={auto&&key==="insulation"?domesticRules.insulationMm:undefined} type="number" min={key==='od'||key==='reach'?0.001:0} max="1000000" step="any" required/>
             </label>)}
           </div>
           <button type="submit">Calculate all offsets</button>

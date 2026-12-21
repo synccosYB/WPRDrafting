@@ -1,3 +1,4 @@
+import {domesticRules} from './domestic.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
 import type {copperReview} from './fabrication.ts';
 
@@ -6,7 +7,7 @@ export const envelopeFields={
   od:'Maximum bare outside diameter',insulation:'Maximum radial insulation',
   gap:'Required clear gap',reach:'Offset fitting length per side'
 };
-export type Envelope=Partial<Record<keyof typeof envelopeFields,number>>;
+export type Envelope=Partial<Record<keyof typeof envelopeFields | "slab",number>>;
 type Review=ReturnType<typeof copperReview>;
 
 // Coordinate local bridges. Spans linked through repeated crossings must
@@ -18,7 +19,8 @@ export function verticalPlan(review:Review,scale:number,input:Envelope={}){
   const tolerance=gridToleranceMm;
   // Allow both centrelines to deviate toward one another.
   const rise=diameter!==null&&valid(gap)?diameter+gap+2*tolerance:null;
-  const lower=valid(base)?base:null;
+  const slab=valid(input.slab)&&input.slab>domesticRules.slabOffsetMm[1]?input.slab:null;
+  const lower=slab!==null&&rise!==null?slab-domesticRules.slabOffsetMm[0]-rise:valid(base)?base:null;
   const upper=lower!==null&&rise!==null?lower+rise:null;
   const headroom=upper!==null&&valid(limit)&&diameter!==null?limit-upper-diameter/2-tolerance:null;
   const required=diameter!==null&&valid(reach)&&reach>0&&valid(gap)?reach+diameter/2+gap+2*tolerance:null;

@@ -1,3 +1,4 @@
+import {verticalPlan} from './vertical.ts';
 import {kitchenBranches} from "./kitchen.ts";
 import {drawTrade as generatePlan} from './trade-drawing.ts';
 import {test} from 'node:test';
@@ -162,4 +163,20 @@ test('shared run removes a cycle while a crossing without a node stays separate'
   kitchenBranches(route,{...g,marks:[],walls:[]},()=>true);
   assert.equal(inspect().loops,0);
   assert.deepEqual(inspect().crossings.map(c=>c.point),[{x:15,y:0}]);
+});
+
+test('coordinated bridges share a level and never infer heights or clear a hold',()=>{
+  const r=proposeRoutes(g,'P');
+  r.branches=[[-20,0,20,0],[-5,-10,-5,10],[5,-10,5,10]].map(([x,y,u,v],i)=>({
+    from:'A'+i,to:'B'+i,points:[{x:x!,y:y!},{x:u!,y:v!}],crossings:[]}));
+  const review=copperReview(r,10);
+  const empty=verticalPlan(review,10);
+  assert.equal(empty.length,2);
+  assert.ok(empty.every(c=>c.upper===null&&c.clear===null&&c.holds.length));
+  const trial={base:2200,limit:2400,od:30,insulation:10,gap:25,reach:50};
+  const rows=verticalPlan(review,10,trial);
+  assert.equal(rows[0]!.over,rows[1]!.over);
+  assert.ok(rows.every(c=>c.upper===2279&&c.clear===29&&c.headroom===94&&!c.approved&&!c.holds.length));
+  assert.ok(verticalPlan(review,10,{...trial,limit:2300,reach:160}).every(c=>c.holds.length===2));
+  assert.ok(verticalPlan(review,10,{...trial,od:NaN}).every(c=>c.rise===null));
 });

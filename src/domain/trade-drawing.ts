@@ -4,7 +4,7 @@ export type Geometry={
   marks:{trade:string;code:string;point:XY;handle:string;source:string;mode:'block'|'concept'}[];
 };
 export const trades=['P','M','E','FP'] as const;
-const names:Record<string,string>={WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
+const names:Record<string,string>={HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string}){
   const trade=trades[index];

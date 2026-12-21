@@ -531,6 +531,9 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
     from shapely.geometry import Polygon
     from shapely.ops import polylabel
     rules = [
+        ("P", "HY", r"\bWALL HYDRANT\b"),
+        ("P", "SG", r"\bSTEAM GENERATOR\b"),
+        ("P", "HS", r"\bHAND ?SHOWER\b"),
         ("P", "WC", r"\b(?:TOILET|WC|WATER CLOSET)\b"),
         ("P", "SK", r"\b(?:SINK|LAVATORY|LAV)\b"),
         ("P", "DR", r"\b(?:DRAIN|FD)\b"),
@@ -570,7 +573,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         if not point:
             continue
         name=re.sub("[^A-Z0-9]+"," ",e.dxf.name.upper())
-        if re.search(r"\b(?:HOLDER|ACCESSORY|CONTROL|PAPER|TAG|CLEARANCE|SIGN|LEGEND|NOTE|COVER|DETAIL|FAUCET|VALVE|SWITCH|PIPING|PIPE)\b",name):
+        if re.search(r"\b(?:HOLDER|ACCESSORY|CONTROLS?|CABINETS?|SCREEN|PAPER|TAG|CLEARANCE|SIGN|LEGEND|NOTE|COVER|DETAIL|FAUCET|VALVE|SWITCH|PIPING|PIPE)\b",name):
             continue
         for trade,code,pattern in rules:
             if layer.split("-")[0].split("_")[0] not in (trade,"A","I","F" if trade=="FP" else trade):

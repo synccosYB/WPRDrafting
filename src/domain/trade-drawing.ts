@@ -1,3 +1,4 @@
+import {proposeRoutes} from './trade-routing.ts';
 export type XY={x:number;y:number};
 export type Geometry={
   layout:string;mmPerPoint:number;walls:[XY,XY][];skipped:number;
@@ -26,6 +27,19 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   note({x:left,y:top-35},header,8,'QA');
   note({x:left,y:top-22},sheet.sha+' / '+sheet.layout,6,'QA');
   const base=g.walls.map(([a,b])=>line(a,b,'A-WALL-REF')).join('');
+  const routing=proposeRoutes(g,trade);
+  const routeTitle=routing.name+' / schematic only / '+routing.holds.join(' ');
+  note({x:left,y:top-10},routeTitle,6,'QA');
+  const routes=routing.branches.map(b=>{
+    const layer=trade+(b.crossings.length?'-ROUTE-CONFLICT':'-ROUTE-QA');
+    const path=b.points.slice(1).map((p,i)=>line(b.points[i]!,p,layer)).join('');
+    const flags=b.crossings.map(p=>{
+      const x=line({x:p.x-3,y:p.y-3},{x:p.x+3,y:p.y+3},trade+'-CHECK')+
+        line({x:p.x-3,y:p.y+3},{x:p.x+3,y:p.y-3},trade+'-CHECK');
+      return '<path d="'+x+'" stroke="#bc1635" stroke-width="1.6"/>';
+    }).join('');
+    return '<g><title>'+escapeXml(b.from+' to '+b.to)+'</title><path fill="none" stroke="'+(b.crossings.length?'#bc1635':'#007367')+'" stroke-width="1.7" stroke-dasharray="6 3" d="'+path+'"/>'+flags+'</g>';
+  }).join('');
   const symbols=marks.map(m=>{
     const {x,y}=m.point,layer=trade+'-'+m.mode.toUpperCase()+'-'+m.code;
     const pen=m.mode==='block'?'#005aac':'#a53b00';
@@ -49,6 +63,6 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   }).join('');
   cad.push('0','ENDSEC','0','EOF');
   const legend=[...new Set(marks.map(m=>m.code+' '+names[m.code]))].join('   /   ');
-  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[left-20,top-55,width,height+55].join(' ')+'" font-family="sans-serif"><rect x="'+(left-20)+'" y="'+(top-55)+'" width="'+width+'" height="'+(height+55)+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+symbols+'</svg>';
-  return {svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[left-20,top-55,width,height+55].join(' ')+'" font-family="sans-serif"><rect x="'+(left-20)+'" y="'+(top-55)+'" width="'+width+'" height="'+(height+55)+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+'</svg>';
+  return {routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
 }

@@ -1,3 +1,4 @@
+import {copperReview} from './fabrication.ts';
 import {proposeRoutes} from './trade-routing.ts';
 export type XY={x:number;y:number};
 export type Geometry={
@@ -28,6 +29,11 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   note({x:left,y:top-22},sheet.sha+' / '+sheet.layout,6,'QA');
   const base=g.walls.map(([a,b])=>line(a,b,'A-WALL-REF')).join('');
   const routing=proposeRoutes(g,trade);
+  const fabrication=trade==='P'?copperReview(routing,g.mmPerPoint):null;
+  if(fabrication){
+    note({x:left,y:top+height-27},fabrication.profile.service+' / '+fabrication.profile.material+' / LEVEL / QA ONLY - NO CUTS',6,'P-CW-QA');
+    for(const f of fabrication.fittings)note(f.point,f.kind,3,'P-CW-FITTING-REVIEW');
+  }
   const routeTitle=routing.name+' / schematic only / '+routing.holds.join(' ');
   note({x:left,y:top-10},routeTitle,6,'QA');
   const routes=routing.branches.map(b=>{
@@ -64,5 +70,5 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   cad.push('0','ENDSEC','0','EOF');
   const legend=[...new Set(marks.map(m=>m.code+' '+names[m.code]))].join('   /   ');
   const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[left-20,top-55,width,height+55].join(' ')+'" font-family="sans-serif"><rect x="'+(left-20)+'" y="'+(top-55)+'" width="'+width+'" height="'+(height+55)+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+'</svg>';
-  return {routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
+  return {fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
 }

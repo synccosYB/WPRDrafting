@@ -30,6 +30,78 @@ function inspect(points:XY[],walls:Geometry['walls']){
   return hits;
 }
 
+// Bounded rectilinear search around mapped wall faces. Keep exact endpoints.
+// Grid pitch is a search parameter, never an acceptance or clearance tolerance.
+function detour(p:XY,q:XY,g:Geometry,stepMm:number):XY[]|null{
+  const s=g.mmPerPoint, pitch=stepMm/s;
+  const pad=Math.min(8000/s,2*distance(p,q));
+  const bounds=g.walls.flat();
+  const axis=(key:'x'|'y')=>{
+    const a=Math.min(p[key],q[key]),b=Math.max(p[key],q[key]);
+    const all=bounds.map(v=>v[key]);
+    const start=Math.max(Math.min(...all),a-pad),end=Math.min(Math.max(...all),b+pad);
+    const values=new Set([a,b]);
+    for(let i=0;i<700&&start+i*pitch<end;i++)values.add(start+i*pitch);
+    return [...values].sort((a,b)=>a-b);
+  };
+  const x=axis('x'),y=axis('y'),w=x.length,h=y.length;
+  if(w>700||h>700)return null;
+  if(w*h>650000)return null;
+  const blocked=new Uint8Array(w*h);
+  const lower=(v:number[],n:number)=>{
+    let lo=0,hi=v.length;
+    while(lo<hi){const m=(lo+hi)>>1;if(v[m]!<n)lo=m+1;else hi=m;}
+    return lo;
+  };
+  // Conservative cells include the wall and both adjacent grid points.
+  for(const [a,b] of g.walls){
+    const left=Math.min(a.x,b.x),right=Math.max(a.x,b.x),top=Math.min(a.y,b.y),bottom=Math.max(a.y,b.y);
+    if(left>x[w-1]!||right<x[0]!||top>y[h-1]!||bottom<y[0]!)continue;
+    const l=Math.max(0,lower(x,left)-1),r=Math.min(w-1,lower(x,right));
+    const t=Math.max(0,lower(y,top)-1),u=Math.min(h-1,lower(y,bottom));
+    for(let row=t;row<=u;row++)blocked.fill(1,row*w+l,row*w+r+1);
+  }
+  const id=(v:XY)=>x.indexOf(v.x)+w*y.indexOf(v.y);
+  const start=id(p),goal=id(q);
+  // Endpoints near a wall can be surrounded by conservative cells.
+  // Free only approaches that also pass exact segment intersection checks.
+  for(const v of [p,q]){
+    const col=x.indexOf(v.x),row=y.indexOf(v.y);
+    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]] as const){
+      for(let k=1;k<=3;k++){
+        const xx=x[col+dx*k],yy=y[row+dy*k];
+        if(xx===undefined||yy===undefined)break;
+        const idx=col+dx*k+w*(row+dy*k);
+        if(!blocked[idx]||inspect([v,{x:xx,y:yy}],g.walls)?.length!==0)break;
+        blocked[idx]=0;
+      }
+    }
+  }
+  const prev=new Int32Array(w*h).fill(-1),queue=new Int32Array(w*h);
+  let head=0,tail=1;
+  prev[start]=start;queue[0]=start;
+  while(head<tail&&prev[goal]===-1){
+    const i=queue[head++]!,col=i%w,step=i-prev[i]!;
+    for(const d of [step,1,-1,w,-w]){
+      const j=i+d;
+      if(!d||j<0||j>=w*h||(d===1&&col===w-1)||(d===-1&&col===0)||prev[j]!==-1||(blocked[j]&&j!==goal))continue;
+      prev[j]=i;queue[tail++]=j;
+    }
+  }
+  if(prev[goal]===-1)return null;
+  const path=[q];
+  let last=0;
+  for(let i=goal;i!==start;i=prev[i]!){
+    const step=i-prev[i]!;
+    if(last&&last!==step)path.push({x:x[i%w]!,y:y[Math.floor(i/w)]!});
+    last=step;
+  }
+  path.push(p);path.reverse();
+  const length=path.slice(1).reduce((sum,b,i)=>sum+distance(path[i]!,b),0);
+  if(length>distance(p,q)*5||path.length>32||inspect(path,g.walls)?.length!==0)return null;
+  return path;
+}
+
 function connect(a:Terminal,b:Terminal,g:Geometry):Branch|null{
   const p=a.point,q=b.point;
   if(distance(p,q)===0)return null;
@@ -53,6 +125,10 @@ function connect(a:Terminal,b:Terminal,g:Geometry):Branch|null{
       best={from:a.handle,to:b.handle,points,crossings};
       if(!crossings.length)break;
     }
+  }
+  if(best?.crossings.length){
+    const points=detour(p,q,g,100)??detour(p,q,g,50)??detour(p,q,g,25);
+    if(points)return {...best,points,crossings:[]};
   }
   return best;
 }

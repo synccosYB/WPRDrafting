@@ -21,9 +21,10 @@ export type CadSheet = z.infer<typeof dwgSheets>[number];
 const hits = z.object({dimensions:z.array(z.object({layout:z.string(),handle:z.string(),label:z.string(),native:z.number(),delta:z.number(),step:z.number(),explained:z.boolean()})).max(40000),hits:z.array(z.object({layout:z.string(),kind:z.string(),handle:z.string(),point,reason:z.string(),check:point.nullable(),method:z.string()})).max(10000)});
 export function convertDwg(bytes: Buffer, sha256: string) { return processCad(bytes,sha256,false); }
 export function scanFixtures(bytes: Buffer, sha256: string) { return processCad(bytes,sha256,true); }
-function processCad(bytes: Buffer, sha256: string, scan:true):Promise<z.infer<typeof hits>>;
+export function scanArchitecture(bytes:Buffer,sha256:string){return processCad(bytes,sha256,'architecture');}
+function processCad(bytes: Buffer, sha256: string, scan:true|'architecture'):Promise<z.infer<typeof hits>>;
 function processCad(bytes: Buffer, sha256: string, scan:false):Promise<{bytes:Buffer;sheets:CadSheet[]}>;
-async function processCad(bytes: Buffer, sha256: string, scan:boolean):Promise<z.infer<typeof hits>|{bytes:Buffer;sheets:CadSheet[]}> {
+async function processCad(bytes: Buffer, sha256: string, scan:boolean|'architecture'):Promise<z.infer<typeof hits>|{bytes:Buffer;sheets:CadSheet[]}> {
   const folder = await mkdtemp(join(tmpdir(), 'wpr-dwg-'));
   const input = join(folder, 'source.dwg');
   const dxf = join(folder, 'drawing.dxf');
@@ -38,7 +39,7 @@ async function processCad(bytes: Buffer, sha256: string, scan:boolean):Promise<z
     }).catch(() => { throw new RequestError(422, 'The DWG could not be decoded. Check the file and re-export the sheet.'); });
     const python = process.env.WPR_CAD_PYTHON ?? 'python3';
     const script = resolve('apps/api/src/dwg-render.py');
-    await run(python, ['-I', script, dxf, pdf, info, sha256,...(scan?['--fixtures']:[])], {
+    await run(python, ['-I', script, dxf, pdf, info, sha256,...(scan==='architecture'?['--architecture']:scan?['--fixtures']:[])], {
       timeout: 150_000, maxBuffer: 256 * 1024, cwd: folder,
       env: { PATH: process.env.PATH, MPLCONFIGDIR: folder },
     }).catch((error: { code?: number | string; stderr?: string; killed?: boolean }) => {

@@ -300,6 +300,68 @@ def laundry_labels(drawing,bbox):
     return {h:ids[0] for h,ids in matches.items() if len(ids)==1 and len(owners[ids[0]])==1}
 
 
+def architecture_scan(drawing):
+    # Label insertion points in plotted points, never survey or outlet locations.
+    hits = []
+    for layout in drawing.layouts:
+        if layout.name == "Model" or not len(layout):
+            continue
+        views = [view for view in layout.viewports() if view.dxf.status > 0
+                 and view.is_top_view and view.dxf.view_height > 0 and view.dxf.height > 0
+                 and view.dxf.handle != layout.dxf_layout.dxf.get("viewport_handle", "0")
+                 and view.dxf.get("id", 0) != 1]
+        if not views:
+            continue
+        view = max(views, key=lambda item: item.dxf.width * item.dxf.height)
+        v = view.dxf
+        bounds = paper_bounds(layout)
+        ratio = v.height / v.view_height
+        unit = 72 if layout.dxf_layout.dxf.plot_paper_units == 0 else 72 / 25.4
+        frozen = {layer.upper() for layer in view.frozen_layers}
+
+        def visible(entity):
+            layer = entity.dxf.layer
+            if layer.upper() in frozen or entity.dxf.get("invisible", 0):
+                return False
+            if layer in drawing.layers:
+                record = drawing.layers.get(layer)
+                if record.is_off() or record.is_frozen():
+                    return False
+            return True
+
+        def record(entity, handle):
+            if not visible(entity):
+                return
+            label = " ".join(text(entity).split())
+            if not label or len(label) > 68 or not re.search("[a-zA-Z]", label):
+                return
+            rel = (Vec2(entity.dxf.insert)-Vec2(v.view_center_point)).rotate(v.view_twist_angle)*ratio
+            if abs(rel.x)>v.width/2 or abs(rel.y)>v.height/2:
+                return
+            pos = Vec2(v.center)+rel
+            point = dict(x=(pos.x-bounds[0])*unit, y=(bounds[3]-pos.y)*unit)
+            hits.append(dict(layout=layout.name, handle=handle, kind="label", point=point,
+                             reason=label, check=None, method="CAD text"))
+            if len(hits)>10000:
+                raise ValueError("Too many labels. Split the architectural file.")
+
+        for item in drawing.modelspace().query("TEXT MTEXT INSERT"):
+            if not visible(item):
+                continue
+            if item.dxftype() != "INSERT":
+                record(item, item.dxf.handle)
+                continue
+            for attr in item.attribs:
+                if not attr.is_invisible:
+                    record(attr, attr.dxf.handle)
+            block = item.block()
+            if block is not None and any(e.dxftype() in ("TEXT","MTEXT") for e in block):
+                for child in item.virtual_entities():
+                    if child.dxftype() in ("TEXT","MTEXT"):
+                        record(child, item.dxf.handle)
+    return dict(hits=hits, dimensions=[])
+
+
 def plumbing_scan(drawing):
     # Recognize the architectural symbol family from its geometry in model inches.
     if drawing.header.get("$INSUNITS") != 1:
@@ -400,7 +462,7 @@ def plumbing_scan(drawing):
 if __name__ == "__main__":
     try:
         drawing = ezdxf.readfile(sys.argv[1])
-        result = plumbing_scan(drawing) if sys.argv[-1]=='--fixtures' else render(drawing, sys.argv[2], sys.argv[4])
+        result = architecture_scan(drawing) if sys.argv[-1]=='--architecture' else plumbing_scan(drawing) if sys.argv[-1]=='--fixtures' else render(drawing, sys.argv[2], sys.argv[4])
         with open(sys.argv[3], "w", encoding="utf-8") as metadata:
             json.dump(result,metadata,allow_nan=False)
     except ValueError as error:

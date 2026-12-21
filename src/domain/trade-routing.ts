@@ -1,3 +1,4 @@
+import {kitchenBranches} from "./kitchen.ts";
 import {gridToleranceMm} from './grid-alignment.ts';
 import type {Geometry,XY} from './trade-drawing.ts';
 
@@ -359,7 +360,9 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
   if(omitted.length)holds.push(omitted.length+' unrouted terminals.');
   if(suggested.size)holds.push('SIMULATION ONLY - unconfirmed points and entries.');
   if(applied.size)holds.push("Reviewer inputs applied. Check elevations and independent 2 mm controls before sign-off.");
-  return {suggested:[...suggested],applied:[...applied],name:system.name,branches,holds,skipped,omitted,conflicts,approved:false as const};
+  const result={suggested:[...suggested],applied:[...applied],name:system.name,branches,holds,skipped,omitted,conflicts,approved:false as const};
+  if(trade==="P"&&suggested.size)kitchenBranches(result,g,points=>inspect(points,g.walls)?.length===0&&proximity(points,g)===undefined);
+  return result;
 }
 
 // Recheck every candidate against the original vectors. Grid pitch only

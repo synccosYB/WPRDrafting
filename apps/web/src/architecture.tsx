@@ -122,6 +122,14 @@ function TradeDraft({geometry,sheet,index}:{geometry:Geometry;sheet:Sheet;index:
     <strong>{plan.routing.name} · {plan.routing.branches.length} schematic paths · On hold</strong>
     <p>Dashed lines show unverified routes. Red paths contact mapped walls. Crosses mark contacts. No elevations or penetrations verified.</p>
     <p>{plan.routing.holds.join(' ')} {plan.routing.skipped.length} symbols outside this routing scope. Independent 2 mm checks required.</p>
+    {plan.fabrication&&<details>
+      <summary>Fabrication review · {plan.fabrication.pipes.length} spans · {plan.fabrication.fittings.length} candidate fittings</summary>
+      <p>{plan.fabrication.profile.service} · {plan.fabrication.profile.palette} · {plan.fabrication.profile.material} · Level in ceiling void</p>
+      <p>{plan.fabrication.hold}</p>
+      <a download={file+'-fabrication.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({sheet,mmPerPoint:geometry.mmPerPoint,...plan.fabrication}))}>Download held fabrication review</a>
+      <table><thead><tr><th>Span</th><th>Source</th><th>Centerline mm</th><th>Wall review</th></tr></thead>
+      <tbody>{plan.fabrication.pipes.map(p=><tr key={p.id}><td>{p.id}</td><td>{p.refs.join(', ')}</td><td>{p.spanMm.toFixed(2)}{p.shortReview?' · Check fitting':''}</td><td>{p.wallHold?'Conflict on path':'Check clearance'}</td></tr>)}</tbody></table>
+    </details>}
     <details><summary>Route review</summary>
       {plan.routing.branches.map((b,i)=><p key={i}>{b.from} → {b.to} · {b.crossings.length} wall contacts</p>)}
       <p>Unrouted handles {plan.routing.omitted.join(', ')||'—'}</p>

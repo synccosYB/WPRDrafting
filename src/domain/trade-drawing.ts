@@ -1,3 +1,4 @@
+import {domesticPlan,domesticRules,type RoomLabel} from './domestic.ts';
 import {verticalPlan,type Envelope} from './vertical.ts';
 import type {Answers,PreviewPoints} from './trade-routing.ts';
 import {copperReview} from './fabrication.ts';
@@ -10,7 +11,7 @@ export type Geometry={
 export const trades=['P','M','E','FP'] as const;
 const names:Record<string,string>={HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={}){
+export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[]){
   const trade=trades[index];
   if(!trade||sheet.layout!==g.layout||!Number.isFinite(g.mmPerPoint)||g.mmPerPoint<=0)throw Error('Invalid drawing frame');
   const marks=g.marks.filter(m=>m.trade===trade);
@@ -43,8 +44,20 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   }).join('');
   const fabrication=trade==='P'?copperReview(routing,g.mmPerPoint,marks):null;
   const vertical=fabrication?verticalPlan(fabrication,g.mmPerPoint,envelope):[];
+  const domestic=fabrication?domesticPlan(fabrication,vertical,g.layout,labels,envelope.slab):null;
   let teeSymbols="";
-  if(fabrication){
+  if(fabrication&&domestic){
+    for(const [i,span] of domestic.spans.entries()){
+      const p=fabrication.pipes[i]!;
+      const mid={x:(p.a.x+p.b.x)/2,y:(p.a.y+p.b.y)/2};
+      note(mid,span.label,2,'P-CW-FIRST-PASS');
+      teeSymbols+='<circle cx="'+mid.x+'" cy="'+mid.y+'" r="1.3" fill="'+(span.nominal?'#16796d':'#64748b')+'"><title>'+escapeXml(span.label)+'</title></circle>';
+    }
+    for(const b of domestic.bathrooms){
+      const text='BATH '+b.handle+' / '+b.nominalInches+' IN NOM / INS '+domesticRules.insulationMm+' MM / VERIFY GROUP AND FEED';
+      note(b.point,text,3,'P-CW-GROUP-REVIEW');
+      teeSymbols+='<g><title>'+escapeXml(text)+'</title><text x="'+b.point.x+'" y="'+b.point.y+'" font-size="5" fill="#18557b">'+b.nominalInches+' in?</text></g>';
+    }
     note({x:left,y:top+height-27},fabrication.profile.service+' / '+fabrication.profile.material+' / LEVEL / QA ONLY - NO CUTS',6,'P-CW-QA');
     if(vertical.length&&Object.keys(envelope).length){
       note({x:left,y:top-12},'TRIAL ONLY / MM / '+Object.entries(envelope).map(([k,v])=>k+'='+v).join(' / '),4,'P-CW-CROSSING-REVIEW');
@@ -66,8 +79,10 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
     }
     for(const item of fabrication.kitchenSleeves){
       const m=marks.find(v=>v.handle===item.fixture)!;
-      const label='KITCHEN '+m.handle+' / '+(item.candidate?'BRANCH TO '+item.paths[0]!.tee:'CHECK CONNECTION')+' / SLEEVE SET-OUT PENDING';
+      const label='KITCHEN '+m.handle+' / '+(item.candidate?'BRANCH TO '+item.paths[0]!.tee:'CHECK CONNECTION')+(domestic.kitchens.some(k=>k.fixture===m.handle)?' / '+domesticRules.kitchen.nominalInches+' IN NOM':'')+' / SLEEVE SET-OUT PENDING';
       note(m.point,label,3,'P-CW-SLEEVE-REVIEW');
+      const size=domestic.kitchens.find(k=>k.fixture===m.handle);
+      if(size)teeSymbols+='<text x="'+(m.point.x+9)+'" y="'+(m.point.y-6)+'" font-size="5" fill="#16796d">'+size.nominalInches+' in?</text>';
       teeSymbols+='<circle cx="'+m.point.x+'" cy="'+m.point.y+'" r="8" fill="none" stroke="#16796d" stroke-width="1.6"><title>'+escapeXml(label)+'</title></circle>';
     }
   }
@@ -108,7 +123,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   cad.push('0','ENDSEC','0','EOF');
   const legend=[...new Set(marks.map(m=>m.code+' '+names[m.code]))].join('   /   ');
   const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[left-20,top-55,width,height+55].join(' ')+'" font-family="sans-serif"><rect x="'+(left-20)+'" y="'+(top-55)+'" width="'+width+'" height="'+(height+55)+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+teeSymbols+annotations+'</svg>';
-  return {checks,...(fabrication?{vertical}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
+  return {checks,...(fabrication?{vertical,domestic}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
 }
 
 // Every hold references the selected drawing's handles and local sheet frame.

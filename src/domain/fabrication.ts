@@ -1,3 +1,4 @@
+import {domesticRules} from './domestic.ts';
 import type {Geometry,XY} from './trade-drawing.ts';
 import type {proposeRoutes} from './trade-routing.ts';
 
@@ -116,8 +117,8 @@ export function copperReview(route:ReturnType<typeof proposeRoutes>,scale:number
     return finish('Loop');
   }
   // Domestic Water 3f and 7a–7i. These are review references only.
-  const kitchenBasis={fixtureUnits:1.4,nominalInches:0.5,insulationMm:25.4,
-    slabOffsetMm:[127,152.4],approved:false as const};
+  const kitchenBasis={...domesticRules.kitchen,insulationMm:domesticRules.insulationMm,
+    slabOffsetMm:domesticRules.slabOffsetMm,approved:false as const};
   const kitchenSleeves=marks.filter(m=>m.trade==='P'&&m.mode==='block'&&m.code==='SK'&&
     /\b(?:KIT|KITCHEN) SINK\b/i.test(m.source.replace(/[^a-z0-9]+/gi,' '))).map(m=>{
       const at=key(m.point);

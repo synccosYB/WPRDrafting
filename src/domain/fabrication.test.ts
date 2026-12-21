@@ -1,3 +1,4 @@
+import {domesticPlan} from './domestic.ts';
 import {verticalPlan} from './vertical.ts';
 import {kitchenBranches} from "./kitchen.ts";
 import {drawTrade as generatePlan} from './trade-drawing.ts';
@@ -127,6 +128,13 @@ test('only a dedicated branch arm is a candidate and no sleeve or size is inferr
   assert.ok(traced.kitchenSleeves.every(k=>k.diameterMm===null&&k.locationMm===null));
   const held=copperReview({...branch,branches:branch.branches.map(b=>({...b,nearWallMm:1.9}))},10,marks);
   assert.ok(held.kitchenSleeves.every(k=>!k.candidate));
+  const bath={layout:'A',handle:'B',reason:'BATH 2',point:{x:0,y:0}};
+  const pass=domesticPlan(traced,[],'A',[bath,bath,{...bath,handle:'X',layout:'Other'}]);
+  assert.equal(pass.bathrooms.length,1);
+  assert.equal(pass.bathrooms[0]!.nominalInches,0.75);
+  assert.deepEqual(pass.spans.filter(p=>p.nominal!==null).map(p=>p.nominal),[0.5]);
+  assert.ok(pass.spans.every(p=>p.trialCL===null&&!p.approved));
+  assert.equal(domesticPlan(held,[],'A',[]).kitchens.length,0);
 });
 
 test('kitchen transit becomes a dedicated branch only in simulation',()=>{
@@ -174,6 +182,14 @@ test('coordinated bridges share a level and never infer heights or clear a hold'
   assert.equal(empty.length,2);
   assert.ok(empty.every(c=>c.upper===null&&c.clear===null&&c.holds.length));
   const trial={base:2200,limit:2400,od:30,insulation:10,gap:25,reach:50};
+  const slabRows=verticalPlan(review,10,{...trial,slab:2500});
+  const levels=domesticPlan(review,slabRows,'A',[],2500);
+  for(const row of slabRows){
+    assert.equal(row.upper,2373);
+    assert.equal(row.lower,2294);
+    assert.equal(levels.spans.find(s=>s.id===row.under)?.trialCL,row.lower);
+    assert.equal(levels.spans.find(s=>s.id===row.over)?.trialCL,row.upper);
+  }
   const rows=verticalPlan(review,10,trial);
   assert.equal(rows[0]!.over,rows[1]!.over);
   assert.ok(rows.every(c=>c.upper===2279&&c.clear===29&&c.headroom===94&&!c.approved&&!c.holds.length));

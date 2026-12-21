@@ -1,3 +1,4 @@
+import {envelopeFields,type Envelope} from '../../../src/domain/vertical.ts';
 import {previewPoints} from '../../../src/domain/clarifications.ts';
 import {Clarifications} from './clarifications.tsx';
 import type {Question,Register} from '../../../src/domain/clarifications.ts';
@@ -119,16 +120,17 @@ function Comparison({a,path,trade}:{a:Assessment;path:string;trade:number}){
 }
 
 function TradeDraft({geometry,sheet,index,register,prompts}:{prompts:Question[];geometry:Geometry;sheet:Sheet;index:number;register:Register}){
+  const [envelope,setEnvelope]=useState<Envelope>({});
   const [simulate,toggle]=useState(false);
   const points=previewPoints(geometry,prompts,trades[index]!,register.answers);
-  const plan=drawTrade(geometry,index,sheet,register.answers,register.version,simulate?points:{});
+  const plan=drawTrade(geometry,index,sheet,register.answers,register.version,simulate?points:{},envelope);
   if(!plan)return <p>No supported placements on this layout. Check the source.</p>;
   const blocks=plan.marks.filter(m=>m.mode==='block').length;
   const svg='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(plan.svg);
   const file=sheet.number+'-'+plan.trade+'-'+sheet.sha.slice(0,8)+'-R'+register.version+(simulate?'-SIMULATION':'')+'-QA';
   return <section aria-label="Generated trade drawing">
     <p>Clarification revision {register.version} · {plan.routing.applied.length} answers applied</p>
-    {Object.keys(points).length>0&&<button type="button" aria-pressed={simulate} onClick={()=>toggle(!simulate)}>
+    {Object.keys(points).length>0&&<button type="button" aria-pressed={simulate} onClick={()=>{setEnvelope({});toggle(!simulate)}}>
       {simulate?'Return to saved routes':'Simulate alternative routes'}
     </button>}
     {simulate&&<p role="status"><strong>Simulation only · {plan.routing.suggested.length} DWG suggestions · {plan.checks.length} held paths.</strong> Entry points may shift to avoid walls. Heights and openings are unverified. No answers saved.</p>}
@@ -151,9 +153,41 @@ function TradeDraft({geometry,sheet,index,register,prompts}:{prompts:Question[];
     {plan.fabrication&&<details>
       <summary>Copper branch review · {plan.fabrication.tees.length} tees · {plan.fabrication.kitchenSleeves.length} kitchen sleeve checks · {plan.fabrication.topology.loops} loops · {plan.fabrication.topology.crossings.length} crossing holds</summary>
       {!!plan.fabrication.topology.crossings.length&&<details>
-        <summary>Pipe crossings · verify elevations and clearance</summary>
-        <p>Red rings indicate plan crossings without a junction. Confirm elevations and outside diameters including insulation before release.</p>
-        {plan.fabrication.topology.crossings.map((c,i)=><p key={c.horizontal+'-'+c.vertical}>PX-{i+1} · {c.horizontal} × {c.vertical} · {c.related?'Shared terminal':'Separate routes'} · Hold</p>)}
+        <summary>Pipe crossings · elevation and clearance preview</summary>
+        <p>Red rings mark crossings without a junction. The red line marks the proposed upper span. Trial offsets only. Enter a single conservative pipe envelope in mm for this view. Dimensions are temporary. Both centre lines include a 2 mm position allowance.</p>
+        <form key={String(simulate)} onChange={()=>setEnvelope(old=>Object.keys(old).length?{}:old)} onSubmit={event=>{
+          event.preventDefault();
+          const values=new FormData(event.currentTarget);
+          const next:Envelope={};
+          for(const key of Object.keys(envelopeFields) as (keyof Envelope)[]){
+            const raw=values.get(key);
+            if(typeof raw==='string'&&raw.trim())next[key]=Number(raw);
+          }
+          setEnvelope(next);
+        }}>
+          <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,210px),1fr))',gap:8}}>
+            {Object.entries(envelopeFields).map(([key,label])=><label key={key}>{label}
+              <input style={{width:'100%',boxSizing:'border-box'}} name={key} type="number" min={key==='od'||key==='reach'?0.001:0} max="1000000" step="any" required/>
+            </label>)}
+          </div>
+          <button type="submit">Calculate all offsets</button>
+        </form>
+        <p>CL = centre line above floor. Headroom is measured above the insulated upper pipe. Confirm fittings, surrounding services and field elevations before release.</p>
+        {plan.vertical?.map((c,i)=><details key={c.horizontal+'-'+c.vertical}>
+          <summary>PX-{i+1} · {c.over} over {c.under} · Hold · {c.holds.join(' / ')||'Verify field levels and fittings'}</summary>
+          <p>{c.related?'Shared terminal':'Separate routes'} · Available offset space {c.available.toFixed(2)} mm</p>
+          {c.upper!==null&&c.lower!==null&&<svg role="img" aria-label={'Proposed section PX-'+(i+1)+' in millimetres'} viewBox="0 0 360 105" style={{width:'100%',maxWidth:480}}>
+            <path d="M10 71 H36 V25 H122 V71 H148" stroke="#be123c" strokeWidth="5" fill="none"/>
+            <circle cx="79" cy="71" r="9" stroke="#175a85" strokeWidth="4" fill="none"/>
+            <g fontSize="12" fill="currentColor">
+              <text x="155" y="27">{c.over} · CL {Number(c.upper.toFixed(3))}</text>
+              <text x="155" y="50">Nominal gap {Number(c.clear?.toFixed(3))}</text>
+              <text x="155" y="74">{c.under} · CL {Number(c.lower.toFixed(3))}</text>
+              <text x="10" y="100">Trial section · mm · not to scale</text>
+            </g>
+          </svg>}
+          <p>{c.label}</p>
+        </details>)}
       </details>}
       <p>Gold circles mark tee candidates. Confirm flow before assigning run in, run out and branch sizes. Sleeve positions require the riser diagram.</p>
       {plan.fabrication.tees.map(t=><p key={t.fitting}>{t.fitting} · Run {t.run.join(' + ')} · Branch {t.branch}</p>)}
@@ -196,4 +230,5 @@ function TradeDraft({geometry,sheet,index,register,prompts}:{prompts:Question[];
     </details>
   </section>;
 }
+
 

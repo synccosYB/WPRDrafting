@@ -152,7 +152,12 @@ function TradeDraft({geometry,sheet,index,register,prompts}:{prompts:Question[];
       <summary>Copper branch review · {plan.fabrication.tees.length} tees · {plan.fabrication.kitchenSleeves.length} kitchen sleeve checks</summary>
       <p>Gold circles mark tee candidates. Confirm flow before assigning run in, run out and branch sizes. Sleeve positions require the riser diagram.</p>
       {plan.fabrication.tees.map(t=><p key={t.fitting}>{t.fitting} · Run {t.run.join(' + ')} · Branch {t.branch}</p>)}
-      {plan.fabrication.kitchenSleeves.map(k=><p key={k.fixture}>Kitchen {k.fixture} · {k.hold}</p>)}
+      <p>WPR kitchen reference only · {plan.fabrication.kitchenBasis.fixtureUnits} FU · {plan.fabrication.kitchenBasis.nominalInches} in nominal · {plan.fabrication.kitchenBasis.insulationMm} mm insulation up to 2 in · Preliminary offset {plan.fabrication.kitchenBasis.slabOffsetMm.join('–')} mm below slab. Verify calculator and ceiling coordination before sizing.</p>
+      {plan.fabrication.kitchenSleeves.map(k=><details key={k.fixture}>
+        <summary>Kitchen {k.fixture} · {k.candidate?'Branch candidate':'Check connection'} · {k.paths.length} paths</summary>
+        <p>{k.hold} Flow and diameter unassigned.</p>
+        {k.paths.map(p=><p key={p.spanIds[0]}>{p.spanIds.join(' → ')} · {p.spanMm.toFixed(2)} mm · {p.stop} {p.tee} {p.port} {p.wallHold?'· Wall hold':''}</p>)}
+      </details>)}
     </details>}
     {!simulate&&plan.fabrication&&<details>
       <summary>Fabrication review · {plan.fabrication.pipes.length} spans · {plan.fabrication.fittings.length} candidate fittings</summary>

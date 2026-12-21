@@ -53,7 +53,9 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
     }
     for(const item of fabrication.kitchenSleeves){
       const m=marks.find(v=>v.handle===item.fixture)!;
-      note(m.point,'KITCHEN '+m.handle+' / SLEEVE SET-OUT PENDING',3,'P-CW-SLEEVE-REVIEW');
+      const label='KITCHEN '+m.handle+' / '+(item.candidate?'BRANCH TO '+item.paths[0]!.tee:'CHECK CONNECTION')+' / SLEEVE SET-OUT PENDING';
+      note(m.point,label,3,'P-CW-SLEEVE-REVIEW');
+      teeSymbols+='<circle cx="'+m.point.x+'" cy="'+m.point.y+'" r="8" fill="none" stroke="#16796d" stroke-width="1.6"><title>'+escapeXml(label)+'</title></circle>';
     }
   }
   const checks=connectionChecks(g,routing);

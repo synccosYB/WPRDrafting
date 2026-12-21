@@ -15,6 +15,24 @@ spec.loader.exec_module(renderer)
 
 
 class TradePlanTests(unittest.TestCase):
+    def test_elevator_jamb_seams_separate_adjacent_rooms_without_extending_walls(self):
+        doc=ezdxf.new()
+        doc.header["$INSUNITS"]=4
+        model=doc.modelspace()
+        for a,b in [((0,0),(6000,0)),((6000,0),(6000,4000)),((6000,4000),(0,4000)),
+                    ((0,4000),(0,0)),((3000,0),(3000,1800)),((3000,1850),(3000,4000))]:
+            model.add_line(a,b,dxfattribs={"layer":"A-WALL"})
+        door=doc.blocks.new("ELEVATOR_DOORS1")
+        door.add_line((0,0),(100,1000))
+        model.add_blockref(door.name,(2950,1400),dxfattribs={"layer":"A-DOOR"})
+        project=lambda p:dict(x=p.x,y=p.y)
+        locate=renderer.floor_regions(doc,lambda e:True,project)
+        a=locate(renderer.Vec2(1000,1000))
+        b=locate(renderer.Vec2(5000,1000))
+        self.assertIsNot(a,b)
+        self.assertAlmostEqual(a['area'],12)
+        self.assertEqual(len(model.query("LINE")),6)
+
     def test_visible_blocks_only_and_no_accessory_substitution(self):
         doc=ezdxf.new()
         model=doc.modelspace()

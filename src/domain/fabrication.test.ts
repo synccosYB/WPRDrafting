@@ -58,3 +58,20 @@ test('fittings link back to matching pipe ends without manufactured catalogue da
     }
   }
 });
+
+test('wall terminal review retains exact origin and maps the affected copper spans',()=>{
+  const r=proposeRoutes({...g,walls:[[{x:0,y:0.1},{x:10,y:0.1}]]},'P');
+  assert.deepEqual(r.branches[0]!.points[0],g.marks[0]!.point);
+  const terminal=copperReview(r,10).wallTerminals[0]!;
+  assert.equal(terminal.handle,'F0');
+  assert.equal(terminal.verified,false);
+  assert.ok(terminal.spanIds.length);
+});
+test('a refuse head is served without carrying through branches',()=>{
+  const marks=['REFUSE','FOYER','BEDROOM'].map((source,i)=>({
+    source,point:{x:[10,0,20][i]!,y:10},handle:String(i),mode:'concept' as const,code:'SP',trade:'FP'
+  }));
+  const result=proposeRoutes({...g,marks,walls:[]},'FP');
+  assert.equal(result.branches.length,2);
+  assert.equal(result.branches.filter(b=>b.from==='0'||b.to==='0').length,1);
+});

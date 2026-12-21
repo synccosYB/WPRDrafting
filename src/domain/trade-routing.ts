@@ -2,7 +2,7 @@ import {gridToleranceMm} from './grid-alignment.ts';
 import type {Geometry,XY} from './trade-drawing.ts';
 
 type Terminal=Geometry['marks'][number];
-type Branch={from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number};
+type Branch={from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number;wallEnds?:string[];interiorHold?:boolean};
 const systems:Record<string,{name:string;codes:string[];supply:string;root?:string}>={
   P:{name:'Cold water',codes:['SK','WC','TB','SH'],supply:'water service'},
   M:{name:'Supply air',codes:['SA'],root:'AH',supply:'air handler'},
@@ -165,11 +165,44 @@ function proximity(points:XY[],g:Geometry){
   return nearest<=band?nearest*g.mmPerPoint:undefined;
 }
 
+// Keep the insertion point on hold. Try a short perpendicular approach
+// rather than tracing a wall face. Offsets are search steps, not fittings.
+function approach(p:XY,q:XY,g:Geometry){
+  const near=g.walls.filter(w=>proximity([p,p],{...g,walls:[w]})!==undefined);
+  if(!near.length)return null;
+  for(const [a,b] of near.slice(0,2)){
+    if(a.x!==b.x&&a.y!==b.y&&Math.min(Math.abs(a.x-b.x),Math.abs(a.y-b.y))*g.mmPerPoint>0.01)continue;
+    for(const offset of [150,-150,300,-300]){
+      const d=offset/g.mmPerPoint;
+      const z=Math.abs(a.x-b.x)<Math.abs(a.y-b.y)?{x:p.x+d,y:p.y}:{x:p.x,y:p.y+d};
+      if(inspect([p,z],g.walls)?.length!==0||proximity([z,z],g)!==undefined)continue;
+      for(const pitch of [100,50]){
+        const rest=detour(z,q,g,pitch)??detour(z,q,g,pitch,true);
+        if(!rest||proximity(rest,g)!==undefined)continue;
+        const pts=[p,...rest];
+        const n=pts.slice(1).reduce((sum,v,i)=>sum+distance(pts[i]!,v),0);
+        if(n>distance(p,q)*5)continue;
+        const next=rest[1]!;
+        if(cross(p,z,next)===0){
+          if(distance(p,next)<distance(p,z)+distance(z,next)-1e-8)continue;
+          pts.splice(1,1);
+        }
+        return pts;
+      }
+    }
+  }
+  return null;
+}
+
 // Minimum rectilinear span sketch. An unrooted tree shows adjacency only.
 export function proposeRoutes(g:Geometry,trade:string){
   const system=systems[trade]!;
   const marks=g.marks.filter(m=>m.trade===trade);
   const targets=marks.filter(m=>system.codes.includes(m.code)).sort((a,b)=>a.handle.localeCompare(b.handle));
+  // Avoid making a refuse room a transit hub just because its tag sorts first.
+  // Still account for the head and its unresolved service entry.
+  const leaf=(m:Terminal)=>trade==='FP'&&m.mode==='concept'&&/^REFUSE$/i.test(m.source.trim());
+  targets.sort((a,b)=>Number(leaf(a))-Number(leaf(b)));
   const roots=marks.filter(m=>m.mode==='block'&&m.code===system.root);
   const branches:Branch[]=[];
   const holds=[roots.length?'Verify '+system.supply+' assignments.':'Missing '+system.supply+'. Branches are unconnected to a source.'];
@@ -193,9 +226,28 @@ export function proposeRoutes(g:Geometry,trade:string){
       remaining.delete(edge.b);
       const branch=connect(edge.a,edge.b,g);
       if(!branch)continue;
-      if(!branch.crossings.length)branch.nearWallMm=proximity(branch.points,g);
+      if(!branch.crossings.length){
+        branch.nearWallMm=proximity(branch.points,g);
+        if(branch.nearWallMm!==undefined){
+          const p=branch.points[0]!,q=branch.points.at(-1)!;
+          branch.wallEnds=[];
+          if(proximity([p,p],g)!==undefined)branch.wallEnds.push(branch.from);
+          if(proximity([q,q],g)!==undefined)branch.wallEnds.push(branch.to);
+          if(branch.wallEnds.length===1&&branch.points.slice(1,-1).some(v=>proximity([v,v],g)!==undefined)){
+            const reverse=branch.wallEnds[0]===branch.to;
+            const terminal=reverse?q:p,other=reverse?p:q;
+            const direction=approach(terminal,other,g);
+            if(direction){
+              branch.points=reverse?direction.reverse():direction;
+              branch.nearWallMm=proximity(branch.points,g);
+            }
+          }
+          // Diagnose further near-wall bends without moving either endpoint.
+          branch.interiorHold=branch.points.slice(1,-1).some(v=>proximity([v,v],g)!==undefined);
+        }
+      }
       branches.push(branch);
-      if(trade!=='E')tree.push(edge.b);
+      if(trade!=='E'&&!leaf(edge.b))tree.push(edge.b);
     }
   }
   const used=new Set(branches.flatMap(b=>[b.from,b.to]));

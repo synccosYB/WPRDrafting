@@ -379,6 +379,110 @@ def room_finder(drawing, visible, project):
     return search
 
 
+def floor_regions(drawing, visible, project):
+    """Trace native wall faces in millimetres. Door bridges are hypotheses only."""
+    from shapely import LineString, Point, STRtree, get_parts, polygonize, union_all
+    from ezdxf import bbox
+    mm = MM_PER_UNIT.get(drawing.header.get("$INSUNITS"))
+    if not mm:
+        return lambda p: None
+    edges, handles, arcs, doors, straight = [], [], set(), [], [[], []]
+
+    def xy(p):
+        return (p[0]*mm, p[1]*mm)
+
+    def add(e,h):
+        if e.dxftype()=="LINE":
+            a,b=xy(e.dxf.start),xy(e.dxf.end)
+            if math.dist(a,b)<.01:
+                return
+            edges.append(LineString([a,b]))
+            for axis in (0,1):
+                if abs(a[axis]-b[axis])<.001:
+                    lo,hi=sorted([a[1-axis],b[1-axis]])
+                    straight[axis].append((a[axis],lo,hi))
+        elif e.dxftype() in ("ARC","CIRCLE"):
+            if not 0<e.dxf.radius*mm<1e7:
+                return
+            coords=[xy(p) for p in e.flattening(.2/mm)]
+            if len(coords)<2:
+                return
+            if e.dxftype()=="CIRCLE":
+                coords[-1]=coords[0]
+            arcs.add(len(edges))
+            edges.append(LineString(coords))
+        else:
+            return
+        handles.append(h)
+
+    for e in drawing.modelspace().query("LINE ARC CIRCLE LWPOLYLINE INSERT"):
+        if not visible(e):
+            continue
+        layer=e.dxf.layer.upper()
+        if e.dxftype()=="INSERT":
+            if re.fullmatch(r"A-DOOR(?:-HDLN|-GLAZ)?",layer):
+                box=bbox.extents([e],fast=True)
+                if box.has_data:
+                    doors.append((e.dxf.handle,xy(box.extmin),xy(box.extmax)))
+            continue
+        if not re.fullmatch(r"(?:A|I)-WALL(?:-FULL|-EXTR|-INTR)?",layer):
+            continue
+        for part in e.virtual_entities() if e.dxftype()=="LWPOLYLINE" else [e]:
+            add(part,e.dxf.handle)
+        if len(edges)>30000:
+            raise ValueError("Split the wall geometry into smaller sheets.")
+    if not edges:
+        return lambda p: None
+    bridges={}
+    # Require opposing wall ends and a single visible door block spanning the gap.
+    for axis,spans in enumerate(straight):
+        rows={}
+        for x,lo,hi in spans:
+            rows.setdefault(round(x,2),[]).append((lo,hi))
+        for x,row in rows.items():
+            end=None
+            for lo,hi in sorted(row):
+                if end is not None and 450<=lo-end<=2600:
+                    matches=[h for h,a,b in doors if a[axis]-60<=x<=b[axis]+60
+                             and a[1-axis]-80<=end and b[1-axis]+80>=lo
+                             and b[1-axis]-a[1-axis]<=lo-end+650]
+                    if len(matches)==1:
+                        pts=[(x,y) if axis==0 else (y,x) for y in (end,lo)]
+                        bridges[len(edges)]=dict(handle=matches[0],width=lo-end)
+                        edges.append(LineString(pts))
+                        handles.append(matches[0])
+                end=hi if end is None else max(end,hi)
+    edge_index=STRtree(edges)
+    network=union_all(edges,grid_size=.01)
+    polygons=[p for p in get_parts(polygonize(get_parts(network))) if p.area>=200000 and p.is_valid]
+    index=STRtree(polygons)
+    cache={}
+    def locate(p):
+        ids=index.query(Point(xy(p)),predicate="within")
+        if len(ids)!=1:
+            return None
+        key=int(ids[0])
+        if key in cache:
+            return cache[key]
+        poly=polygons[key]
+        rings=[]
+        for line in [poly.exterior,*poly.interiors]:
+            pts=[project(Vec2(x/mm,y/mm)) for x,y in line.coords[:-1]]
+            if None in pts or len(pts)>4096:
+                return None
+            rings.append(pts)
+        border=poly.boundary.buffer(.02)
+        used=[int(i) for i in edge_index.query(poly) if edges[i].intersection(border).length>1]
+        if not used:
+            return None
+        result=dict(rings=rings,area=poly.area/1e6,curved=any(i in arcs for i in used),
+                    doors=[bridges[i] for i in used if i in bridges],
+                    walls=sorted(set(handles[i] for i in used if i not in bridges)))
+        cache[key]=result
+        return result
+    return locate
+
+
 def architecture_scan(drawing):
     # Label insertion points in plotted points, never survey or outlet locations.
     hits = []
@@ -413,6 +517,7 @@ def architecture_scan(drawing):
             return dict(x=(pos.x-bounds[0])*unit, y=(bounds[3]-pos.y)*unit)
 
         locate = room_finder(drawing, visible, project)
+        trace = floor_regions(drawing, visible, project)
 
         def record(entity, handle):
             if not re.search(r"(?:^|-)(?:AREA|ROOM|RM|SPACE)(?:-|$)", entity.dxf.layer, re.I):
@@ -427,7 +532,7 @@ def architecture_scan(drawing):
                 return
             room = locate(Vec2(entity.dxf.insert)) if re.match("[a-zA-Z]",label) and not label.startswith("REQ") else None
             hits.append(dict(layout=layout.name, handle=handle, kind="label", point=point,
-                             reason=label, check=None, method="CAD text", room=room))
+                             reason=label, check=None, method="CAD text", room=room, region=trace(Vec2(entity.dxf.insert)) if re.match("[a-zA-Z]",label) and not label.startswith("REQ") else None))
             if len(hits)>10000:
                 raise ValueError("Too many labels. Split the architectural file.")
 

@@ -1,6 +1,11 @@
 import {gridToleranceMm} from './grid-alignment.ts';
 import type {Geometry,XY} from './trade-drawing.ts';
 
+export type Decision={xMm:number;yMm:number;zMm:number;reference:string};
+export type Answers=Record<string,Decision>;
+export const inletKey=(trade:string,h:string)=>trade+'/inlet/'+h;
+export const entryKey=(trade:string,a:string,b:string)=>trade+'/entry/'+a+'/'+b;
+export const atPoint=(d:Decision,g:Geometry)=>({x:d.xMm/g.mmPerPoint,y:-d.yMm/g.mmPerPoint});
 type Terminal=Geometry['marks'][number];
 type Branch={from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number;wallEnds?:string[];interiorHold?:boolean};
 const systems:Record<string,{name:string;codes:string[];supply:string;root?:string}>={
@@ -227,7 +232,14 @@ function approach(p:XY,q:XY,g:Geometry){
 }
 
 // Minimum rectilinear span sketch. An unrooted tree shows adjacency only.
-export function proposeRoutes(g:Geometry,trade:string){
+export function proposeRoutes(g:Geometry,trade:string,answers:Answers={}){
+  const applied=new Set<string>();
+  const adjusted=(m:Terminal)=>{
+    const k=inletKey(trade,m.handle),d=answers[k];
+    if(!d)return m;
+    applied.add(k);
+    return {...m,point:atPoint(d,g)};
+  };
   const system=systems[trade]!;
   const marks=g.marks.filter(m=>m.trade===trade);
   const targets=marks.filter(m=>system.codes.includes(m.code)).sort((a,b)=>a.handle.localeCompare(b.handle));
@@ -256,8 +268,24 @@ export function proposeRoutes(g:Geometry,trade:string){
       }
       if(!edge)break;
       remaining.delete(edge.b);
-      const branch=connect(edge.a,edge.b,g);
-      if(!branch)continue;
+      const a=adjusted(edge.a),b=adjusted(edge.b);
+      const key=entryKey(trade,a.handle,b.handle),entry=answers[key];
+      let branch:Branch|null=null;
+      if(entry){
+        applied.add(key);
+        const via={...b,point:atPoint(entry,g)};
+        const left=connect(a,via,g),right=connect(via,b,g);
+        if(left&&right){
+          const points=[...left.points,...right.points.slice(1)];
+          const crossings=inspect(points,g.walls);
+          if(crossings)branch={from:a.handle,to:b.handle,points,crossings:crossings.filter((p,i)=>crossings.findIndex(v=>distance(p,v)<1e-8)===i)};
+        }
+      }else branch=connect(a,b,g);
+      if(!branch){
+        holds.push(a.handle+' to '+b.handle+' cannot be routed. Verify the endpoint geometry.');
+        if(trade!=='E'&&!leaf(edge.b))tree.push(edge.b);
+        continue;
+      }
       if(!branch.crossings.length){
         branch.nearWallMm=proximity(branch.points,g);
         if(branch.nearWallMm!==undefined){
@@ -265,7 +293,7 @@ export function proposeRoutes(g:Geometry,trade:string){
           branch.wallEnds=[];
           if(proximity([p,p],g)!==undefined)branch.wallEnds.push(branch.from);
           if(proximity([q,q],g)!==undefined)branch.wallEnds.push(branch.to);
-          if(branch.wallEnds.length===1&&branch.points.slice(1,-1).some(v=>proximity([v,v],g)!==undefined)){
+          if(!entry&&branch.wallEnds.length===1&&branch.points.slice(1,-1).some(v=>proximity([v,v],g)!==undefined)){
             const reverse=branch.wallEnds[0]===branch.to;
             const terminal=reverse?q:p,other=reverse?p:q;
             const direction=approach(terminal,other,g);
@@ -289,5 +317,6 @@ export function proposeRoutes(g:Geometry,trade:string){
   if(near)holds.push(near+' paths within the wall uncertainty band.');
   if(conflicts)holds.push(conflicts+' wall contacts require review.');
   if(omitted.length)holds.push(omitted.length+' unrouted terminals.');
-  return {name:system.name,branches,holds,skipped,omitted,conflicts,approved:false as const};
+  if(applied.size)holds.push("Reviewer inputs applied. Check elevations and independent 2 mm controls before sign-off.");
+  return {applied:[...applied],name:system.name,branches,holds,skipped,omitted,conflicts,approved:false as const};
 }

@@ -1,0 +1,55 @@
+import type {Geometry,XY} from './trade-drawing.ts';
+import type {Answers,Decision} from './trade-routing.ts';
+import {atPoint,inletKey,entryKey,proposeRoutes} from './trade-routing.ts';
+import {gridToleranceMm} from './grid-alignment.ts';
+
+export type Register={source:string;version:number;answers:Answers;canEdit:boolean};
+export type Question={key:string;trade:string;title:string;origin:XY;paths:string[];walls:string[]};
+export function questions(g:Geometry){
+  const result=new Map<string,Question>();
+  for(const trade of ['P','M','E','FP']){
+    const route=proposeRoutes(g,trade);
+    for(const b of route.branches){
+      const path=b.from+' → '+b.to;
+      for(const handle of b.wallEnds??[]){
+        const mark=g.marks.find(m=>m.handle===handle&&m.trade===trade);
+        if(!mark||mark.mode!=='block')continue;
+        const key=inletKey(trade,handle);
+        const label=mark.code==='SH'?'shower':mark.code==='WC'?'toilet':mark.code;
+        const row:Question=result.get(key)??{key,trade,title:'Where is the '+label+' inlet for '+handle+'?',origin:mark.point,paths:[],walls:[]};
+        row.paths.push(path);
+        result.set(key,row);
+      }
+      if(!b.crossings.length)continue;
+      const key=entryKey(trade,b.from,b.to);
+      const terminal=g.marks.find(m=>m.trade===trade&&m.handle===b.to);
+      const name=trade==='FP'?'sprinkler':trade==='E'?'electrical':trade;
+      const walls=new Set<string>();
+      for(const point of b.crossings)g.walls.forEach(([a,z],i)=>{
+        if(g.wallHandles?.[i]&&gap(point,a,z)*g.mmPerPoint<0.001)walls.add(g.wallHandles[i]!);
+      });
+      result.set(key,{key,trade,title:'Where is the approved '+name+' entry for '+(terminal?.mode==='concept'?terminal.source+' ':'')+path+'?',origin:b.crossings[0]!,paths:[path],walls:[...walls]});
+    }
+  }
+  return [...result.values()];
+}
+function gap(p:XY,a:XY,b:XY){
+  const x=b.x-a.x,y=b.y-a.y;
+  const t=Math.min(1,Math.max(0,((p.x-a.x)*x+(p.y-a.y)*y)/(x*x+y*y||1)));
+  return Math.hypot(p.x-a.x-t*x,p.y-a.y-t*y);
+}
+export function validateDecision(q:Question,d:Decision,g:Geometry){
+  if(![d.xMm,d.yMm,d.zMm].every(Number.isFinite)||!d.reference.trim())return 'Provide finite coordinates and a source reference.';
+  const p=atPoint(d,g);
+  if(q.key.includes('/entry/')){
+    if(!g.walls.some(([a,b],i)=>q.walls.includes(g.wallHandles?.[i]??'')&&gap(p,a,b)*g.mmPerPoint<=gridToleranceMm))
+      return 'The entry must be within the 2 mm tolerance of a listed source wall.';
+  }else{
+    const pts=g.walls.flat().concat(g.marks.map(m=>m.point));
+    for(const axis of ['x','y'] as const){
+      const values=pts.map(v=>v[axis]);
+      if(p[axis]<Math.min(...values)||p[axis]>Math.max(...values))return 'The point is outside the source drawing.';
+    }
+  }
+  return null;
+}

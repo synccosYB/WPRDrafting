@@ -38,3 +38,27 @@ assert room(0)["width"]==4000 and room(0)["depth"]==3000
 assert room(900)["gap"]==900
 assert room(1800) is None
 assert room(900)["edgeGaps"]==[0,0,900,0]
+
+trace=architecture_scan.__globals__["floor_regions"]
+def region(kind):
+    d=ezdxf.new("R2010")
+    d.header["$INSUNITS"]=4
+    m=d.modelspace()
+    wall={"layer":"A-WALL"}
+    if kind=="arc":
+        m.add_arc((0,0),1000,0,180,dxfattribs=wall)
+        m.add_line((-1000,0),(1000,0),dxfattribs=wall)
+    elif kind=="irregular":
+        m.add_lwpolyline([(0,0),(3000,0),(3000,1000),(1000,1000),(1000,3000),(0,3000)],close=True,dxfattribs=wall)
+    else:
+        m.add_lwpolyline([(1000,0),(0,0),(0,3000),(3000,3000),(3000,0),(1900,0)],dxfattribs=wall)
+        if kind=="door":
+            block=d.blocks.new("Door")
+            block.add_line((0,0),(900,0))
+            m.add_blockref("Door",(1000,0),dxfattribs={"layer":"A-DOOR"})
+    return trace(d,lambda e:True,lambda p:dict(x=p.x,y=p.y))(Vec2(500,500))
+assert region("open") is None
+assert region("door")["doors"][0]["width"]==900
+assert region("irregular")["area"]==5
+arc=region("arc")
+assert arc["curved"] and abs(arc["area"]-1.570796)<.001

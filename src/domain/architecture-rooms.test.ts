@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { registeredOutline,overlaps,compareRooms,assess,type Grid,type Assessment } from './architecture.ts';
+import { areaReview,spaces,registeredOutline,overlaps,compareRooms,assess,type Grid,type Assessment } from './architecture.ts';
 
 const grid:Grid={name:'1',floorId:'1',root:1,calibration:1,transform:{origin:{x:0,y:0},rotation:0,scale:1,handedness:1,status:'confirmed',sourcePageId:'a',sourceVersion:1}};
 const points=[{x:0,y:0},{x:4000,y:0},{x:4000,y:3000},{x:0,y:3000}];
@@ -29,4 +29,29 @@ test('an opening excludes the outline and its affected edge, keeping intact wall
   const comparison=compareRooms(a,b)[0]!;
   assert.equal(comparison.matches.length,0);
   assert.match(comparison.walls[0]!,/3 aligned/);
+});
+
+test('shaft matching respects 2 mm and excludes machine rooms',()=>{
+  const a=sample(grid), b=sample({...grid,floorId:'2',transform:{...grid.transform,origin:{x:2,y:0}}});
+  a.areas[0]!.evidence[0]!.reason='ELEVATOR';
+  b.areas[0]!.evidence[0]!.reason='ELEV.';
+  assert.match(compareRooms(a,b)[0]!.shafts[0]!,/Within 2 mm/);
+  b.grids[0]!.transform={...grid.transform,origin:{x:2.001,y:0}};
+  assert.match(compareRooms(a,b)[0]!.shafts[0]!,/Exceeds/);
+  b.areas[0]!.evidence[0]!.reason='ELEV. CONTROL RM';
+  assert.match(compareRooms(a,b)[0]!.shafts[0]!,/ambiguous/);
+});
+test('open tags have no area, shared outlines count once',()=>{
+  const a=sample(grid), evidence=a.areas[0]!.evidence;
+  assert.equal(spaces(a).unresolved.length,1);
+  evidence[0]!.region={printed:[],rings:[points],area:12,curved:false,walls:[],doors:[]};
+  evidence.push({...evidence[0]!,handle:'FB'});
+  assert.equal(spaces(a).regions.length,1);
+  assert.equal(spaces(a).regions[0]!.names.length,2);
+});
+
+test('retain printed area evidence without assigning a shared outline to one room',()=>{
+  const r={printed:[{handle:'AC',sqft:100}],area:9.290304,rings:[points],walls:[],doors:[],curved:false};
+  assert.match(areaReview(r,['Hall']),/100 ft²/);
+  assert.match(areaReview(r,['Hall','Lobby']),/No individual/);
 });

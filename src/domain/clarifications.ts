@@ -1,9 +1,9 @@
 import type {Geometry,XY} from './trade-drawing.ts';
 import type {Answers,Decision,PreviewPoints} from './trade-routing.ts';
-import {atPoint,inletKey,entryKey,proposeRoutes} from './trade-routing.ts';
+import {contactPoint,openingRoute,atPoint,inletKey,entryKey,proposeRoutes} from './trade-routing.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
 
-export type Register={source:string;version:number;answers:Answers;canEdit:boolean};
+export type Register={actorId?:string;source:string;version:number;answers:Answers;canEdit:boolean};
 export type Question={key:string;trade:string;title:string;origin:XY;paths:string[];walls:string[]};
 export function questions(g:Geometry){
   const result=new Map<string,Question>();
@@ -62,7 +62,7 @@ export function suggestPoint(q:Question,g:Geometry){
   if(!p)return null;
   const wall=entry?g.walls.findIndex(([a,b],i)=>q.walls.includes(g.wallHandles?.[i]??'')&&gap(p,a,b)*g.mmPerPoint<0.001):-1;
   if(entry&&wall<0)return null;
-  const xMm=Number((p.x*g.mmPerPoint).toFixed(4)),yMm=Number((-p.y*g.mmPerPoint).toFixed(4));
+  const {xMm,yMm}=contactPoint(p,g);
   const basis=entry?'First route contact with wall '+g.wallHandles![wall]+'. No sleeve or penetration approval inferred.':
     'Center of the line bounds for block '+fixture!.handle+'. Confirm the inlet offset against a fixture detail.';
   if(validateDecision(q,{xMm,yMm,zMm:0,reference:basis},g))return null;
@@ -77,4 +77,26 @@ export function previewPoints(g:Geometry,prompts:Question[],trade:string,answers
     if(point)points[q.key]={xMm:point.xMm,yMm:point.yMm};
   }
   return points;
+}
+
+export type OpeningAction=
+  |{action:'submit';wall:string;xMm:number;yMm:number;zMm:number;reference:string}
+  |{action:'approve'|'reject';engineer:string;reason:string};
+
+export function openingDecision(q:Question,g:Geometry,prior:Decision|undefined,actor:string,command:OpeningAction):Decision|string{
+  const candidate=openingRoute(g,q.trade,q.key);
+  if(!candidate||!q.walls.includes(candidate.wall))return 'No matching source opening. Rescan the DWG.';
+  const {wall,xMm,yMm}=candidate;
+  if(command.action==='submit'){
+    if(prior)return 'Reopen the existing answer before submitting.';
+    if(wall!==command.wall||command.xMm!==xMm||command.yMm!==yMm)return 'The proposed crossing changed. Rescan the DWG.';
+    const next:Decision={xMm,yMm,zMm:command.zMm,reference:command.reference.trim(),opening:{wall,submittedBy:actor,state:'pending'}};
+    return validateDecision(q,next,g)??next;
+  }
+  if(!prior?.opening||prior.opening.state!=='pending')return 'A pending submission is required.';
+  if(prior.opening.submittedBy===actor)return 'A different drawing reviewer must record the decision.';
+  if(!command.engineer.trim()||!command.reason.trim())return 'Provide the engineer and decision reference.';
+  if(prior.opening.wall!==wall||prior.xMm!==xMm||prior.yMm!==yMm||validateDecision(q,prior,g))return 'The crossing changed. Reopen and resubmit.';
+  return {...prior,opening:{...prior.opening,state:command.action==='approve'?'approved':'rejected',
+    reviewedBy:actor,engineer:command.engineer.trim(),reason:command.reason.trim()}};
 }

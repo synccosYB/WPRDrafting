@@ -33,7 +33,10 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   const annotations=routing.applied.map((key,i)=>{
     const answer=answers[key]!;
     const point={x:answer.xMm/g.mmPerPoint,y:-answer.yMm/g.mmPerPoint};
-    const text='Q'+(i+1)+' '+key+' Z '+answer.zMm+' mm / review '+revision;
+    const review=answer.opening;
+    const approved=routing.branches.some(b=>b.approvedOpening&&trade+'/entry/'+b.from+'/'+b.to===key);
+    const status=review?' / WALL '+review.wall+' / '+(approved?'OPENING APPROVED':review.state==='approved'?'RECHECK REQUIRED':review.state.toUpperCase()):'';
+    const text='Q'+(i+1)+' '+key+' Z '+answer.zMm+' mm / review '+revision+status;
     note(point,text,5,trade+'-REVIEW');
     return '<g><title>'+escapeXml(text)+'</title><circle cx="'+point.x+'" cy="'+point.y+'" r="8" fill="none" stroke="#6b28ad" stroke-width="2"/><text x="'+(point.x+9)+'" y="'+(point.y+9)+'" font-size="6">'+escapeXml(text)+'</text></g>';
   }).join('');
@@ -46,7 +49,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   const routeTitle=routing.name+' / schematic only / '+routing.holds.join(' ');
   note({x:left,y:top-10},routeTitle,6,'QA');
   const routes=routing.branches.map(b=>{
-    const layer=trade+(b.crossings.length?'-ROUTE-CONFLICT':b.nearWallMm!==undefined?'-ROUTE-HOLD':'-ROUTE-QA');
+    const layer=trade+(b.approvedOpening?'-ROUTE-OPENING-REVIEW':b.crossings.length?'-ROUTE-CONFLICT':b.nearWallMm!==undefined?'-ROUTE-HOLD':'-ROUTE-QA');
     const path=b.points.slice(1).map((p,i)=>line(b.points[i]!,p,layer)).join('');
     const flags=b.crossings.map(p=>{
       const x=line({x:p.x-3,y:p.y-3},{x:p.x+3,y:p.y+3},trade+'-CHECK')+

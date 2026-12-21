@@ -1,4 +1,4 @@
-import {questions,validateDecision} from '../../../src/domain/clarifications.ts';
+import {openingDecision,questions,validateDecision} from '../../../src/domain/clarifications.ts';
 import type {Answers} from '../../../src/domain/trade-routing.ts';
 import {clarifications} from './schema.ts';
 import { architectural, assess } from '../../../src/domain/architecture.ts';
@@ -109,39 +109,58 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const scope=and(eq(clarifications.projectId,projectId),eq(clarifications.sheetId,sheetId),eq(clarifications.source,source));
     return {actor,canEdit,sheet,geometry,hits,source,scope,prompts,projectId,sheetId};
   }
-  function register(rows:(typeof clarifications.$inferSelect)[],canEdit:boolean,source:string){
+  function register(rows:(typeof clarifications.$inferSelect)[],canEdit:boolean,source:string,actorId:string){
     const answers:Answers={};
     for(const row of rows){
       if(row.decision)answers[row.question]=row.decision;
       else delete answers[row.question];
     }
-    return {version:rows.at(-1)?.version??0,answers,canEdit,source};
+    return {version:rows.at(-1)?.version??0,answers,canEdit,source,actorId};
   }
   app.get('/api/projects/:projectId/architecture/:sheetId',async request=>{
-    const {sheet,hits,geometry,prompts,scope,source,canEdit,projectId,sheetId}=await loadArchitecture(request);
+    const {actor,sheet,hits,geometry,prompts,scope,source,canEdit,projectId,sheetId}=await loadArchitecture(request);
     const rows=await db.select().from(clarifications).where(scope).orderBy(asc(clarifications.version));
-    return {...assess(sheet,hits),geometry,prompts,register:register(rows,canEdit,source),
+    return {...assess(sheet,hits),geometry,prompts,register:register(rows,canEdit,source,actor.id),
       grids:await db.transaction(tx=>roomGrids(tx,projectId,sheetId))};
   });
   app.post('/api/projects/:projectId/architecture/:sheetId/clarifications',async request=>{
     const mm=z.number().finite().min(-100000000).max(100000000);
     const input=writeInput(requestSchema.extend({source:z.string().length(64),version:z.number().int().nonnegative(),
-      question:z.string().min(1).max(256),decision:z.object({xMm:mm,yMm:mm,zMm:mm,reference:z.string().trim().min(1).max(500)}).nullable()}),request);
+      question:z.string().min(1).max(256),
+      review:z.union([
+        z.object({action:z.literal('submit'),wall:z.string().min(1).max(128),xMm:mm,yMm:mm,zMm:mm,reference:z.string().trim().min(1).max(500)}).strict(),
+        z.object({action:z.enum(['approve','reject']),engineer:z.string().trim().min(1).max(160),reason:z.string().trim().min(1).max(500)}).strict(),
+      ]).optional(),
+      decision:z.object({xMm:mm,yMm:mm,zMm:mm,reference:z.string().trim().min(1).max(500)}).strict().nullable()}),request);
     const {actor,canEdit,geometry,scope,source,prompts,projectId,sheetId}=await loadArchitecture(request,true);
     const prompt=prompts.find(p=>p.key===input.question);
     if(!geometry||source!==input.source||!prompt)throw new RequestError(409,'Source changed. Rescan the DWG.');
+    if(input.review&&input.decision)throw new RequestError(422,'Use one decision action at a time.');
     const error=input.decision&&validateDecision(prompt,input.decision,geometry);
     if(error)throw new RequestError(422,error);
     return db.transaction(async tx=>{
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${sheetId+':clarification'},0))`);
       const rows=await tx.select().from(clarifications).where(scope).orderBy(asc(clarifications.version));
-      const current=register(rows,canEdit,source);
+      const current=register(rows,canEdit,source,actor.id);
       const prior=rows.find(r=>r.actorId===actor.id&&r.requestId===input.requestId);
-      if(prior&&prior.question===input.question&&prior.version===input.version+1&&hashText(JSON.stringify([prior.decision?.xMm,prior.decision?.yMm,prior.decision?.zMm,prior.decision?.reference]))===hashText(JSON.stringify([input.decision?.xMm,input.decision?.yMm,input.decision?.zMm,input.decision?.reference])))return current;
-      if(prior||input.version!==current.version)throw new RequestError(409,'Another reviewer saved changes. Rescan before editing.');
+      if(prior||input.version!==current.version){
+        if(prior&&prior.question===input.question&&prior.version===input.version+1){
+          const d=prior.decision,r=input.review;
+          const same=r?(r.action==='submit'
+            ? d?.opening?.state==='pending'&&d.opening.wall===r.wall&&d.xMm===r.xMm&&d.yMm===r.yMm&&d.zMm===r.zMm&&d.reference===r.reference
+            : d?.opening?.state===(r.action==='approve'?'approved':'rejected')&&d.opening.engineer===r.engineer&&d.opening.reason===r.reason)
+            : !d?.opening&&d?.xMm===input.decision?.xMm&&d?.yMm===input.decision?.yMm&&d?.zMm===input.decision?.zMm&&d?.reference===input.decision?.reference;
+          if(same)return current;
+        }
+        throw new RequestError(409,'Another reviewer saved changes. Rescan before editing.');
+      }
+      const existing=current.answers[input.question];
+      if(existing?.opening&&input.decision)throw new RequestError(409,'Reopen the crossing before changing it.');
+      const decision=input.review?openingDecision(prompt,geometry,existing,actor.id,input.review):input.decision;
+      if(typeof decision==='string')throw new RequestError(422,decision);
       const [saved]=await tx.insert(clarifications).values({projectId,sheetId,source,question:input.question,
-        decision:input.decision,version:current.version+1,actorId:actor.id,requestId:input.requestId}).returning();
-      return register([...rows,saved!],canEdit,source);
+        decision,version:current.version+1,actorId:actor.id,requestId:input.requestId}).returning();
+      return register([...rows,saved!],canEdit,source,actor.id);
     });
   });
 
@@ -405,3 +424,4 @@ const sheetFields = {
   sheetNumber: planSheets.sheetNumber, title: planSheets.title, purpose: planSheets.purpose, floorRange: planSheets.floorRange,
   excludedFromDrafting: planSheets.excludedFromDrafting, readFromPlan: planSheets.readFromPlan, reviewedAt: planSheets.reviewedAt, reviewVersion: planSheets.reviewVersion,
 };
+

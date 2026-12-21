@@ -1,4 +1,4 @@
-import { rooms,compareRooms,spaces } from '../../../src/domain/architecture.ts';
+import { rooms,compareRooms,spaces,areaReview } from '../../../src/domain/architecture.ts';
 import { useState } from 'react';
 import type { Assessment, Sheet } from '../../../src/domain/architecture.ts';
 import { useLoad } from './api.ts';
@@ -49,7 +49,7 @@ function Review({path,sheets}:{path:string;sheets:Sheet[]}){
                 fill="#e5f2fa" fillRule="evenodd" stroke="#18557b" vectorEffect="non-scaling-stroke" strokeDasharray={r.doors.length?'4 3':undefined}/>
             </svg>
             <p><strong>{names.join(' / ')}</strong> · {(r.area/0.09290304).toFixed(1)} ft² · {r.area.toFixed(2)} m²
-              {r.curved?' · Curved wall':''}{names.length>1?' · Shared outline, verify partitions':''}
+              {r.curved?' · Curved wall':''}<br/>{areaReview(r,names)}
               {r.doors.map((d,j)=><span key={j}> · Possible doorway {d.handle}, {d.width.toFixed(1)} mm</span>)}</p>
           </div>;
         })}
@@ -98,7 +98,7 @@ function Comparison({a,path,trade}:{a:Assessment;path:string;trade:number}){
   if(!pairs.length)return <p role="status">Comparison blocked. Confirm both floor mappings on the same current XY grid.</p>;
   return <div style={{maxHeight:'26vh',overflowY:'auto'}}>
     <p>{['Review stack and drain continuity','Review ducts and vertical shafts','Review conduit and feeder paths','Review risers and floor penetrations'][trade]}. XY overlaps only. Heights and clearances remain unresolved.</p>
-    {pairs.map((p,i)=><details key={i}><summary>{p.name} · {p.walls.length} pairs with aligned walls · {p.matches.length} overlaps · {p.blocked} outlines excluded from area checks</summary>
+    {pairs.map((p,i)=><details key={i}><summary>{p.name} · {p.walls.length} wall pairs · {p.matches.length} rectangular overlaps · {p.blocked} outlines excluded from area checks</summary>
       {p.shafts.map((m,j)=><p key={'shaft'+j}>{m}</p>)}
       {p.walls.map((m,j)=><p key={'wall'+j}>{m}</p>)}
       {p.matches.map((m,j)=><p key={j}>{m}</p>)}

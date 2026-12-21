@@ -475,7 +475,7 @@ def floor_regions(drawing, visible, project):
         used=[int(i) for i in edge_index.query(poly) if edges[i].intersection(border).length>1]
         if not used:
             return None
-        result=dict(rings=rings,area=poly.area/1e6,curved=any(i in arcs for i in used),
+        result=dict(rings=rings,printed=[],area=poly.area/1e6,curved=any(i in arcs for i in used),
                     doors=[bridges[i] for i in used if i in bridges],
                     walls=sorted(set(handles[i] for i in used if i not in bridges)))
         cache[key]=result
@@ -531,6 +531,11 @@ def architecture_scan(drawing):
             if point is None:
                 return
             room = locate(Vec2(entity.dxf.insert)) if re.match("[a-zA-Z]",label) and not label.startswith("REQ") else None
+            printed = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(?:SF|SQ\.?\s*FT\.?)",label,re.I)
+            if printed:
+                region = trace(Vec2(entity.dxf.insert))
+                if region is not None:
+                    region["printed"].append(dict(handle=handle,sqft=float(printed.group(1))))
             hits.append(dict(layout=layout.name, handle=handle, kind="label", point=point,
                              reason=label, check=None, method="CAD text", room=room, region=trace(Vec2(entity.dxf.insert)) if re.match("[a-zA-Z]",label) and not label.startswith("REQ") else None))
             if len(hits)>10000:

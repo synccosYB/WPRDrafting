@@ -76,7 +76,7 @@ export function architectural(number:string|null,name:string,sha:string|null,pur
     && /(?:\bARCH(?:ITECTURAL)?\b|\bA-?\d{2,4}\b)/i.test(name)
     && !/\b(?:PLUMBING|MECHANICAL|ELECTRICAL|SPRINKLER|MEP|[MPES]-?\d{2,4})\b/i.test(name);
 }
-export type Region={rings:Point[][];area:number;curved:boolean;doors:{handle:string;width:number}[];walls:string[]};
+export type Region={printed:{handle:string;sqft:number}[];rings:Point[][];area:number;curved:boolean;doors:{handle:string;width:number}[];walls:string[]};
 export type Label = {region?:Region|null;room?:Envelope|null;layout:string;handle:string;reason:string;point:{x:number;y:number}};
 export function assess(sheet:Sheet,labels:Label[]){
   const areas=rules.map(([name,pattern,tasks])=>{
@@ -153,6 +153,13 @@ export function compareRooms(a:Assessment,b:Assessment){
 
 function tags(a:Assessment){
   return [...new Map(a.areas.flatMap(group=>group.evidence.map(e=>[JSON.stringify([e.handle,e.point,e.reason]),e] as const))).values()];
+}
+export function areaReview(region:Region,names:string[]){
+  if(names.length!==1||region.printed.length>1)return 'Shared or ambiguous outline. No individual area assigned.';
+  const printed=region.printed[0];
+  if(!printed)return 'No printed area inside this outline.';
+  const delta=region.area/0.09290304-printed.sqft;
+  return 'DWG '+printed.handle+' · '+printed.sqft+' ft² · difference '+(delta>0?'+':'')+delta.toFixed(2)+' ft² · verify tag and boundary';
 }
 export function spaces(a:Assessment){
   const regions=new Map<string,{region:Region;names:string[]}>();

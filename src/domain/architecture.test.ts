@@ -28,3 +28,10 @@ test('four disciplines use the same layout evidence without approving geometry',
   assert.equal(assess(sheet,[]).hold,true);
   assert.equal(assess(sheet,[]).areas.length,0);
 });
+test('architectural use tags prompt reviews without relying on engineered symbols',()=>{
+  const observed=['REFUSE RM.','DETENTION TANK','MEP SPACE','ELEV.','BALCONY','BIKE STORAGE'];
+  const a=assess(sheet,observed.map((reason,i)=>({reason,layout:sheet.layout,handle:String(i),point:{x:i,y:i}})));
+  assert.equal(a.unmatched,0);
+  assert.equal(a.areas.length,6);
+  assert.equal(a.hold,true);
+});

@@ -28,22 +28,37 @@ const rules: [string,RegExp,Tasks][] = [
     'Confirm cooking equipment, hood and replacement air',
     'Review appliance loads and counter circuits',
     'Check cooking hazards and hood coordination']],
-  ['Circulation',/\b(STAIR(?:S|WELL)?|LOBBY|HALLWAY|CORRIDOR|ELEVATOR)\b/,[
+  ['Circulation',/\b(STAIR(?:S|WELL)?|LOBBY|HALLWAY|CORRIDOR|FOYER|ELEVATOR|ELEV)\b/,[
     'Review pit drainage, riser access and cleanout locations',
     'Review smoke control and shaft pressure boundaries',
     'Review exit signs, egress lighting and elevator power',
     'Review landing, shaft and lobby protection']],
-  ['Occupied area',/\b(BEDROOM|LIVING|OFFICE|GYM|LOUNGE|RETAIL|COMMERCIAL|AMENITY)\b/,[
+  ['Occupied area',/\b(BEDROOM|LIVING|OFFICE|GYM|LOUNGE|RETAIL|RECREATION|COMMERCIAL|AMENITY)\b/,[
     'Check occupant demand and fixture access',
     'Determine occupancy, heating, cooling and ventilation inputs',
     'Review receptacles, lighting and connected loads',
     'Check occupancy hazard and partition coverage']],
+  ['Water detention',/\bDETENTION TANK\b/,[
+    'Confirm storm storage, controlled discharge, overflow and maintenance access',
+    'Review enclosure ventilation and access',
+    'Check monitoring, pump loads and controls if applicable',
+    'Review access and separation from fire water storage']],
+  ['Storage',/\b(STORAGE|MAIL ROOM)\b/,[
+    'Check drainage exposure and overhead piping restrictions',
+    'Check ventilation and stored materials',
+    'Review lighting and any charging equipment',
+    'Identify commodities and storage heights']],
+  ['Exterior space',/\b(BALCONY|TERRACE)\b/,[
+    'Review drainage, overflow and discharge below',
+    'Check intake and exhaust clearances',
+    'Check exterior lighting and weather exposure',
+    'Check projections, construction and coverage']],
   ['Roof',/\bROOF\b/,[
     'Identify catchments, primary and overflow drains and storm leaders',
     'Check air intake and discharge separation',
     'Review rooftop equipment power and service access',
     'Check rooftop enclosures and freeze risk']],
-  ['Service space',/\b(SHAFT|MECH(?:ANICAL)?|ELECTRICAL|BOILER|UTILITY|CELLAR)\b/,[
+  ['Service space',/\b(SHAFT|MECH(?:ANICAL)?|ELECTRICAL|MEP|HWH|IT CL|BOILER|UTILITY|CELLAR)\b/,[
     'Review equipment drains, risers, valves and service clearances',
     'Check equipment access, combustion air and penetrations',
     'Check distribution, clearances and equipment feeds',

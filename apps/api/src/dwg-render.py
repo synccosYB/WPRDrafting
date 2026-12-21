@@ -120,6 +120,16 @@ def cad_dimensions(drawing, viewport, bounds, paper_mm, model_mm):
     return result
 
 
+def model_views(layout):
+    overview = layout.dxf_layout.dxf.get("viewport_handle", "0")
+    def is_paper_view(viewport):
+        v = viewport.dxf
+        return v.handle == overview and (v.status == 1 or v.id == 1 or
+            Vec2(v.center).isclose(Vec2(v.view_center_point)))
+
+    return [v for v in layout.viewports() if v.dxf.status > 0 and not is_paper_view(v)]
+
+
 def render(drawing, output_path, source_hash):
     if any(b.block.is_xref or b.block.is_xref_overlay for b in drawing.blocks):
         raise ValueError("Bind the DWG external references before importing.")
@@ -137,13 +147,7 @@ def render(drawing, output_path, source_hash):
             limits = [(bounds[2]-bounds[0])*paper_mm/25.4, (bounds[3]-bounds[1])*paper_mm/25.4]
             if any(not 1 <= v <= 120 for v in limits):
                 raise ValueError("This DWG paper size is outside the supported range.")
-            overview = layout.dxf_layout.dxf.get("viewport_handle", "0")
-            def is_paper_view(viewport):
-                v = viewport.dxf
-                return v.handle == overview and (v.status == 1 or v.id == 1 or
-                    Vec2(v.center).isclose(Vec2(v.view_center_point)))
-
-            viewports = [v for v in layout.viewports() if v.dxf.status > 0 and not is_paper_view(v)]
+            viewports = model_views(layout)
             if not viewports or any(not v.is_top_view or v.dxf.height <= 0 or v.dxf.view_height <= 0
                                     for v in viewports):
                 raise ValueError("Import requires plotted top-view DWG viewports.")
@@ -306,10 +310,7 @@ def architecture_scan(drawing):
     for layout in drawing.layouts:
         if layout.name == "Model" or not len(layout):
             continue
-        views = [view for view in layout.viewports() if view.dxf.status > 0
-                 and view.is_top_view and view.dxf.view_height > 0 and view.dxf.height > 0
-                 and view.dxf.handle != layout.dxf_layout.dxf.get("viewport_handle", "0")
-                 and view.dxf.get("id", 0) != 1]
+        views = [v for v in model_views(layout) if v.is_top_view and v.dxf.view_height > 0 and v.dxf.height > 0]
         if not views:
             continue
         view = max(views, key=lambda item: item.dxf.width * item.dxf.height)
@@ -330,6 +331,8 @@ def architecture_scan(drawing):
             return True
 
         def record(entity, handle):
+            if not re.search(r"(?:^|-)(?:AREA|ROOM|RM|SPACE)(?:-|$)", entity.dxf.layer, re.I):
+                return
             if not visible(entity):
                 return
             label = " ".join(text(entity).split())

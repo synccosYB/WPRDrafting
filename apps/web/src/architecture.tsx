@@ -35,9 +35,9 @@ function Review({path,sheets}:{path:string;sheets:Sheet[]}){
     <p><strong>On hold · Review only</strong> — {sheet.layout} · page {sheet.page} · {areas.length} use categories · {unmatched} unclassified labels</p>
     <p>{found.length} candidate wall outlines. Check doors, missing spaces and shared boundaries. Dimensions are provisional. The 2 mm checks and engineering review remain required.</p>
     <details>
-      <summary>Traced areas · {traced.regions.length} outlines · {traced.unresolved.length} tags without closure</summary>
+      <summary>Area review · {traced.regions.length} outlines · {traced.unresolved.length} open tags</summary>
       <div style={{maxHeight:'32vh',overflowY:'auto',overflowWrap:'anywhere'}}>
-        <p>Provisional plan areas exclude holes. Check shared spaces, door thresholds and curved edges before use.</p>
+        <p>All areas are on hold. Supplemental outlines may use slab edges, railings or property lines. Verify actual room boundaries independently.</p>
         {traced.regions.map(({region:r,names},i)=>{
           const points=r.rings[0]!;
           const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
@@ -48,8 +48,8 @@ function Review({path,sheets}:{path:string;sheets:Sheet[]}){
               <path d={r.rings.map(ring=>'M'+ring.map(p=>p.x+','+p.y).join(' L')+' Z').join(' ')}
                 fill="#e5f2fa" fillRule="evenodd" stroke="#18557b" vectorEffect="non-scaling-stroke" strokeDasharray={r.doors.length?'4 3':undefined}/>
             </svg>
-            <p><strong>{names.join(' / ')}</strong> · {(r.area/0.09290304).toFixed(1)} ft² · {r.area.toFixed(2)} m²
-              {r.curved?' · Curved wall':''}<br/>{areaReview(r,names)}
+            <p><strong>{names.join(' / ')}</strong> · {names.length>1||r.printed.length>1?'Combined outline only · ':''}{(r.area/0.09290304).toFixed(1)} ft² · {r.area.toFixed(2)} m²
+              {r.curved?' · Curved wall':''}<br/>{areaReview(r,names)}<br/><small>{r.supplemental?'Supplemental · ':''}{r.layers?.join(', ')}</small>
               {r.doors.map((d,j)=><span key={j}> · Possible doorway {d.handle}, {d.width.toFixed(1)} mm</span>)}</p>
           </div>;
         })}

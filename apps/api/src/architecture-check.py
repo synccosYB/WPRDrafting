@@ -62,3 +62,16 @@ assert region("door")["doors"][0]["width"]==900
 assert region("irregular")["area"]==5
 arc=region("arc")
 assert arc["curved"] and abs(arc["area"]-1.570796)<.001
+
+def boundary_gap(gap,layer="A-WALL",exterior=False):
+    d=ezdxf.new("R2010")
+    d.header["$INSUNITS"]=4
+    m=d.modelspace()
+    m.add_lwpolyline([(0,gap),(0,3000),(3000,3000),(3000,0)],dxfattribs={"layer":"A-WALL"})
+    m.add_line((3000,0),(0,0),dxfattribs={"layer":layer})
+    return trace(d,lambda e:True,lambda p:dict(x=p.x,y=p.y),exterior)(Vec2(500,500))
+assert boundary_gap(1)["area"]==9
+assert boundary_gap(2.01) is None
+assert boundary_gap(0,"A-AREA")["area"]==9
+assert boundary_gap(0,"A-FLOR") is None
+assert boundary_gap(0,"A-FLOR",True)["supplemental"]

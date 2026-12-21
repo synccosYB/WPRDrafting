@@ -55,3 +55,9 @@ test('retain printed area evidence without assigning a shared outline to one roo
   assert.match(areaReview(r,['Hall']),/100 ft²/);
   assert.match(areaReview(r,['Hall','Lobby']),/No individual/);
 });
+
+test('flag area discrepancies and supplemental traces even with a matching number',()=>{
+  const r={printed:[{handle:'AC',sqft:100}],area:9.290304,rings:[points],walls:[],doors:[],curved:false};
+  assert.match(areaReview({...r,area:14},['Hall']),/discrepancy/);
+  assert.match(areaReview({...r,supplemental:true},['Hall']),/hold/);
+});

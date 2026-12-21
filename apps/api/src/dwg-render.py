@@ -524,7 +524,99 @@ def floor_regions(drawing, visible, project, exterior=False):
     return locate
 
 
+
+# Visible block references and traced rooms are separate evidence classes.
+# Only drawing proposals use these records. They never enter approved placements.
+def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
+    from shapely.geometry import Polygon
+    from shapely.ops import polylabel
+    rules = [
+        ("P", "HY", r"\bWALL HYDRANT\b"),
+        ("P", "SG", r"\bSTEAM GENERATOR\b"),
+        ("P", "HS", r"\bHAND ?SHOWER\b"),
+        ("P", "WC", r"\b(?:TOILET|WC|WATER CLOSET)\b"),
+        ("P", "SK", r"\b(?:SINK|LAVATORY|LAV)\b"),
+        ("P", "DR", r"\b(?:DRAIN|FD)\b"),
+        ("P", "TB", r"\b(?:TUB|BATHTUB)\b"),
+        ("P", "SH", r"\bSHOWER ?HEAD\b"),
+        ("M", "DB", r"\bDRYER BOX\b"),
+        ("M", "AH", r"\b(?:AHU|AIR HANDLING UNIT)\b"),
+        ("M", "SA", r"\b(?:DIFFUSER|SUPPLY GRILLE)\b"),
+        ("E", "IT", r"\b(?:NID|DATA PANEL)\b"),
+        ("E", "PN", r"\b(?:ELECTRICAL PANEL|PANELBOARD|PANEL)\b"),
+        ("E", "RE", r"\b(?:RECEPTACLE|OUTLET)\b"),
+        ("E", "LT", r"\b(?:LIGHT FIXTURE|LUMINAIRE)\b"),
+        ("FP", "SP", r"\bSPRINKLER(?: HEAD)?\b"),
+    ]
+    walls, marks, groups = [], [], {}
+    def mark(trade, code, point, handle, source, mode):
+        marks.append(dict(trade=trade, code=code, point=point, handle=handle,
+                          source=source[:240], mode=mode))
+        if len(marks)>5000:
+            raise ValueError("Too many trade symbols in this layout.")
+
+    for e in drawing.modelspace().query("LINE INSERT"):
+        if not visible(e):
+            continue
+        layer = e.dxf.layer.upper()
+        if e.dxftype()=="LINE":
+            if layer in ("I-WALL","A-WALL","S-COLS","A-GLAZ"):
+                a,b = project(Vec2(e.dxf.start)),project(Vec2(e.dxf.end))
+                if a and b:
+                    walls.append([a,b])
+                    if len(walls)>30000:
+                        raise ValueError("Too many wall segments in this layout.")
+            continue
+        if not re.match(r"^(P|M|E|FP|F|A|I)[-_]",layer) or e.mcount>1:
+            continue
+        point=project(Vec2(e.dxf.insert))
+        if not point:
+            continue
+        name=re.sub("[^A-Z0-9]+"," ",e.dxf.name.upper())
+        if re.search(r"\b(?:HOLDER|ACCESSORY|CONTROLS?|CABINETS?|SCREEN|PAPER|TAG|CLEARANCE|SIGN|LEGEND|NOTE|COVER|DETAIL|FAUCET|VALVE|SWITCH|PIPING|PIPE)\b",name):
+            continue
+        for trade,code,pattern in rules:
+            if layer.split("-")[0].split("_")[0] not in (trade,"A","I","F" if trade=="FP" else trade):
+                continue
+            if re.search(pattern,name) and not (code=="PN" and layer[0]!="E"):
+                mark(trade,code,point,e.dxf.handle,e.dxf.name,"block")
+                break
+
+    for hit in labels:
+        r=hit.get("region")
+        if not r or r["supplemental"]:
+            continue
+        groups.setdefault(id(r),[]).append(hit)
+    skipped=0
+    for group in groups.values():
+        tags=[h for h in group if re.fullmatch(
+            r"(?:(?:PRIMARY )?BEDROOM|BATH(?:ROOM)?|KITCHEN|FOYER|CORRIDOR|REFUSE|UTILITY ROOM|LIVING(?:/FAMILY)?|STUDY|POWDER|WIC|GALLERY|VESTIBULE)(?: \d+)?",h["reason"].upper())]
+        if not tags:
+            continue
+        if len(tags)!=1:
+            skipped+=1
+            continue
+        h=tags[0]
+        rings=[[(p["x"],p["y"]) for p in ring] for ring in h["region"]["rings"]]
+        poly=Polygon(rings[0],rings[1:])
+        if not poly.is_valid or poly.is_empty or len(rings[0])>4096:
+            skipped+=1
+            continue
+        center=polylabel(poly,tolerance=max(0.1,50/mm_per_point))
+        if center.distance(poly.boundary)*mm_per_point<300:
+            skipped+=1
+            continue
+        for trade,code in [("E","LT"),("FP","SP"),("M","EX" if re.search("BATH|REFUSE|POWDER",h["reason"],re.I) else "SA")]:
+            if trade=="M" and h["reason"].upper() in ("WIC","VESTIBULE","GALLERY","FOYER","CORRIDOR","UTILITY ROOM","KITCHEN"):
+                continue
+            from shapely.geometry import Point
+            if any(m["trade"]==trade and m["code"]==code and poly.covers(Point(m["point"]["x"],m["point"]["y"])) for m in marks):
+                continue
+            mark(trade,code,dict(x=center.x,y=center.y),h["handle"],h["reason"],"concept")
+    return dict(layout=layout.name,mmPerPoint=mm_per_point,walls=walls,marks=marks,skipped=skipped)
+
 def architecture_scan(drawing):
+    drawings = []
     # Label insertion points in plotted points, never survey or outlet locations.
     hits = []
     for layout in drawing.layouts:
@@ -605,7 +697,11 @@ def architecture_scan(drawing):
                 for child in item.virtual_entities():
                     if child.dxftype() in ("TEXT","MTEXT"):
                         record(child, item.dxf.handle)
-    return dict(hits=hits, dimensions=[])
+        mm=MM_PER_UNIT.get(drawing.header.get("$INSUNITS"))
+        if mm and ratio>0:
+            drawings.append(trade_geometry(drawing,layout,visible,project,
+                [h for h in hits if h["layout"]==layout.name],mm/(ratio*unit)))
+    return dict(hits=hits, dimensions=[],drawings=drawings)
 
 
 def plumbing_scan(drawing):

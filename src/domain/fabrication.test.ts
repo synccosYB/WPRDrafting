@@ -39,3 +39,22 @@ test('shared spans count once and a branch vertex produces one tee',()=>{
   assert.equal(result.fittings[0]?.kind,'Tee');
   assert.ok(result.pipes[0]?.wallHold);
 });
+test('sub-tolerance misses remain held across routing and fabrication',()=>{
+  const near=proposeRoutes({...g,walls:[[{x:40,y:0.1},{x:60,y:0.1}]]},'P');
+  assert.equal(near.branches[0]!.nearWallMm,1);
+  assert.ok(copperReview(near,10).pipes.every(p=>p.wallHold));
+  const clear=proposeRoutes({...g,walls:[[{x:40,y:0.21},{x:60,y:0.21}]]},'P');
+  assert.equal(clear.branches[0]!.nearWallMm,undefined);
+});
+test('fittings link back to matching pipe ends without manufactured catalogue data',()=>{
+  const review=copperReview(proposeRoutes(g,'P'),10);
+  assert.ok(review.fittings.length);
+  for(const f of review.fittings){
+    assert.equal(f.catalogueId,null);
+    assert.equal(f.spanIds.length,2);
+    for(const id of f.spanIds){
+      const p=review.pipes.find(x=>x.id===id)!;
+      assert.ok(p.startFitting===f.id||p.endFitting===f.id);
+    }
+  }
+});

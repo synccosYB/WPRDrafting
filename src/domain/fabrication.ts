@@ -1,4 +1,4 @@
-import type {XY} from './trade-drawing.ts';
+import type {Geometry,XY} from './trade-drawing.ts';
 import type {proposeRoutes} from './trade-routing.ts';
 
 // WPR Drafting Manual, domestic water 1a–2c and underground piping 2a–2d.
@@ -22,7 +22,7 @@ export function splitRun(kind:keyof typeof services,planMm:number){
 
 type Pipe={a:XY;b:XY;refs:string[];wallHold:boolean;spanMm:number};
 const key=(p:XY)=>p.x+','+p.y;
-export function copperReview(route:ReturnType<typeof proposeRoutes>,scale:number){
+export function copperReview(route:ReturnType<typeof proposeRoutes>,scale:number,marks:Geometry["marks"]=[]){
   if(route.name!=='Cold water'||!Number.isFinite(scale)||scale<=0)throw Error('Expected domestic water geometry');
   const runs=route.branches.flatMap(b=>b.points.slice(1).map((q,i)=>({
     a:b.points[i]!,b:q,ref:b.from+'-'+b.to,wallHold:b.crossings.length>0||b.nearWallMm!==undefined
@@ -78,9 +78,14 @@ export function copperReview(route:ReturnType<typeof proposeRoutes>,scale:number
     return {handle,paths,spanIds,verified:false as const,
       evidenceNeeded:'Confirm actual water connection, wall face and mounting offset independently of the block origin.'};
   });
+  const reserveSleeves=marks.filter(m=>m.trade==='P'&&m.mode==='block'&&m.code==='WC'&&
+    /\bWALL\s*HUNG\b/i.test(m.source.replace(/[^a-z0-9]+/gi,' '))).map(m=>({
+      fixture:m.handle,source:m.source,required:true,locationMm:null,diameterMm:null,
+      hold:'Confirm wall-hung type and spare riser set-out before sleeve placement.'
+    }));
   const requirements=['Confirm domestic water supply and pressure zone','Confirm apartment sub-metering and riser allocation',
     'Confirm heater layout and hot supply / return scope','Verify cold water sizes from WPR sizing sheet',
     'Confirm insulation, elevation and sleeves','Check fitting codes and insertion depths'];
-  return {profile:services.cold,wallTerminals,pipes:review,fittings:schedule,requirements,approved:false as const,
+  return {profile:services.cold,reserveSleeves,wallTerminals,pipes:review,fittings:schedule,requirements,approved:false as const,
     hold:'No cutting or ordering. Spans under one inch flagged for QA. Verify source, diameters, ceiling heights, clearances, connection points and fitting catalogue with takeoffs.'};
 }

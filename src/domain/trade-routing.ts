@@ -142,6 +142,38 @@ function connect(a:Terminal,b:Terminal,g:Geometry):Branch|null{
   if(best?.crossings.length){
     const points=detour(p,q,g,100)??detour(p,q,g,50)??detour(p,q,g,25)??detour(p,q,g,100,true)??detour(p,q,g,50,true)??detour(p,q,g,75,true)??detour(p,q,g,150,true)??detour(p,q,g,25,true)??detour(p,q,g,50,true,true)??detour(p,q,g,25,true,true);
     if(points)return {...best,points,crossings:[]};
+    // If no clear path exists, minimize mapped contacts without accepting
+    // penetrations. Limit extra work on large sheets.
+    if(g.walls.length<=5000&&g.marks.length<=150&&best.crossings.length>1){
+      const walls=g.walls.flat();
+      const xs=walls.map(v=>v.x),ys=walls.map(v=>v.y);
+      const loX=Math.min(...xs),hiX=Math.max(...xs),loY=Math.min(...ys),hiY=Math.max(...ys);
+      let span=distance(p,q);
+      for(const offset of [450,600,750,900,1050,1200,1500,1800]){
+        for(const dir of [-1,1]){
+          const delta=dir*offset/g.mmPerPoint;
+          const x=(dir<0?Math.min(p.x,q.x):Math.max(p.x,q.x))+delta;
+          const y=(dir<0?Math.min(p.y,q.y):Math.max(p.y,q.y))+delta;
+          const length=distance(p,q)+2*Math.abs(delta);
+          if(length>distance(p,q)*1.5)continue;
+          const trials=[[p,{x,y:p.y},{x,y:q.y},q],[p,{x:p.x,y},{x:q.x,y},q]];
+          for(const t of [0.15,0.25,0.4,0.5,0.6,0.75,0.85]){
+            const u=p.x+(q.x-p.x)*t,v=p.y+(q.y-p.y)*t;
+            trials.push([p,{x,y:p.y},{x,y:v},{x:q.x,y:v},q],[p,{x:p.x,y},{x:u,y},{x:u,y:q.y},q]);
+          }
+          for(const path of trials){
+            if(path.slice(1,-1).some(v=>v.x<loX||v.x>hiX||v.y<loY||v.y>hiY))continue;
+            if(path.some((v,i)=>i>0&&!distance(v,path[i-1]!)))continue;
+            const hits=inspect(path,g.walls);
+            if(!hits||hits.length>best.crossings.length||
+              (hits.length===best.crossings.length&&length>=span))continue;
+            if(path.slice(1,-1).some(v=>proximity([v,v],g)!==undefined))continue;
+            best={from:a.handle,to:b.handle,points:path,crossings:hits};
+            span=length;
+          }
+        }
+      }
+    }
   }
   return best;
 }

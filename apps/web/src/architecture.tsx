@@ -122,10 +122,19 @@ function TradeDraft({geometry,sheet,index}:{geometry:Geometry;sheet:Sheet;index:
     <strong>{plan.routing.name} · {plan.routing.branches.length} schematic paths · On hold</strong>
     <p>Dashed lines show unverified routes. Red paths contact mapped walls. Purple paths fall within the 2 mm uncertainty band and remain on hold. Crosses mark contacts. No elevations or penetrations verified.</p>
     <p>{plan.routing.holds.join(' ')} {plan.routing.skipped.length} symbols outside this routing scope. Independent 2 mm checks required.</p>
+    {!!plan.checks.length&&<details><summary>Held paths · {plan.checks.length}</summary>
+      <p>Source wall handles and local sheet millimetres. These are review points only.</p>
+      {plan.checks.map(c=><p key={c.from+'-'+c.to}>{c.from} → {c.to} · {c.need} {c.interiorHold?'Check intermediate bends. ':''}
+        {[...c.ends,...c.contacts].map((p,i)=><span key={i}> Wall {p.wall??'unidentified'} ({p.xMm.toFixed(2)}, {p.yMm.toFixed(2)}) </span>)}</p>)}
+      <a download={file+'-holds.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({sheet,trade:plan.trade,checks:plan.checks}))}>Download source checks</a>
+    </details>}
     {plan.fabrication&&<details>
       <summary>Fabrication review · {plan.fabrication.pipes.length} spans · {plan.fabrication.fittings.length} candidate fittings</summary>
       <p>{plan.fabrication.profile.service} · {plan.fabrication.profile.palette} · {plan.fabrication.profile.material} · Level in ceiling void</p>
       <p>{plan.fabrication.hold}</p>
+      <details><summary>Reserve sleeve checks · {plan.fabrication.reserveSleeves.length} wall-hung toilet candidates</summary>
+        {plan.fabrication.reserveSleeves.map(s=><p key={s.fixture}>{s.fixture} · {s.source} · {s.hold}</p>)}
+      </details>
       <details><summary>Wall connection checks · {plan.fabrication.wallTerminals.length} source blocks</summary>
         {plan.fabrication.wallTerminals.map(t=><p key={t.handle}>{t.handle} · {plan.marks.find(m=>m.handle===t.handle)?.source} · {t.paths.length} paths · {t.spanIds.length} affected spans. {t.evidenceNeeded}</p>)}
       </details>

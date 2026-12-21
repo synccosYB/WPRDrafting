@@ -4,7 +4,6 @@ import type {proposeRoutes} from './trade-routing.ts';
 type Network=ReturnType<typeof proposeRoutes>;
 type Path=Network['branches'][number];
 const same=(a:XY,b:XY)=>a.x===b.x&&a.y===b.y;
-const size=(a:XY,b:XY)=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y);
 function clean(points:XY[]){
   const out:XY[]=[];
   for(const c of points){

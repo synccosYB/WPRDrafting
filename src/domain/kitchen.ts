@@ -22,15 +22,7 @@ export function kitchenBranches(network:Network,g:Geometry,clear:(points:XY[])=>
   if(network.branches.length>128||g.walls.length>5000||!(g.mmPerPoint>0))return;
   let budget=256;
   const review=(branches:Path[])=>copperReview({...network,branches},g.mmPerPoint,g.marks);
-  function crossings(pipes:ReturnType<typeof review>['pipes']){
-    const result=new Set<string>();
-    const vertical=pipes.filter(p=>p.a.x===p.b.x);
-    for(const h of pipes)if(h.a.y===h.b.y)for(const v of vertical){
-      if(h.a.x<v.a.x&&v.a.x<h.b.x&&v.a.y<h.a.y&&h.a.y<v.b.y)result.add(v.a.x+','+h.a.y);
-    }
-    return result;
-  }
-  const rank=(pipes:ReturnType<typeof review>["pipes"])=>pipes.length-new Set(pipes.flatMap(p=>[p.a,p.b].map(v=>v.x+","+v.y))).size;
+  const crossings=(f:ReturnType<typeof review>)=>new Set(f.topology.crossings.map(c=>c.point.x+','+c.point.y));
   let current=review(network.branches);
   const todo=current.kitchenSleeves.filter(k=>!k.candidate);
   for(const item of todo){
@@ -40,7 +32,7 @@ export function kitchenBranches(network:Network,g:Geometry,clear:(points:XY[])=>
     if(!incident.length||incident.length>3||incident.some(b=>b.approvedOpening||b.interiorHold||b.points.length<2||b.crossings.length||b.nearWallMm!==undefined))continue;
     const oriented=incident.map(b=>b.from===h?b.points:[...b.points].reverse());
     const origin=oriented[0]![0]!;
-    const previous=crossings(current.pipes);
+    const previous=crossings(current);
     function attempt(paths:XY[][]){
       if(--budget<0)return false;
       const changes=new Map<Path,Path>();
@@ -52,7 +44,7 @@ export function kitchenBranches(network:Network,g:Geometry,clear:(points:XY[])=>
       }
       const next=network.branches.map(b=>changes.get(b)??b);
       const check=review(next);
-      if(rank(check.pipes)>rank(current.pipes)||[...crossings(check.pipes)].some(k=>!previous.has(k))||!check.kitchenSleeves.find(k=>k.fixture===h)?.candidate||
+      if(check.topology.loops>current.topology.loops||[...crossings(check)].some(k=>!previous.has(k))||!check.kitchenSleeves.find(k=>k.fixture===h)?.candidate||
          current.kitchenSleeves.some(k=>k.candidate&&!check.kitchenSleeves.find(j=>j.fixture===k.fixture)?.candidate)||
          check.fittings.some(f=>f.kind==='Review intersection')||
          check.pipes.filter(p=>p.shortReview).length>current.pipes.filter(p=>p.shortReview).length)return false;
@@ -97,5 +89,44 @@ export function kitchenBranches(network:Network,g:Geometry,clear:(points:XY[])=>
         }
       }
     }
+  }
+
+  // Reuse an existing path up to a shared run. Never join at a bare crossing.
+  let trials=64;
+  while(current.topology.loops&&trials>0){
+    const before=crossings(current);
+    const safe=network.branches.filter(b=>!b.approvedOpening&&!b.crossings.length&&b.nearWallMm===undefined&&!b.interiorHold);
+    let improved=false;
+    search:for(const b of safe)for(const donor of safe){
+      if(b===donor)continue;
+      const start=[b.from,b.to].find(h=>h===donor.from||h===donor.to);
+      if(!start)continue;
+      const path=b.from===start?b.points:[...b.points].reverse();
+      const source=donor.from===start?donor.points:[...donor.points].reverse();
+      if(!same(path[0]!,source[0]!))continue;
+      const shared=current.pipes.filter(p=>p.refs.includes(b.from+'-'+b.to)&&p.refs.includes(donor.from+'-'+donor.to));
+      for(let i=path.length-2;i>0;i--){
+        const join=path[i]!;
+        if(!shared.some(p=>same(p.a,join)||same(p.b,join)))continue;
+        for(let j=1;j<source.length;j++){
+          const a=source[j-1]!,z=source[j]!;
+          if((join.x-a.x)*(join.x-z.x)>0||(join.y-a.y)*(join.y-z.y)>0)continue;
+          const points=clean([...source.slice(0,j),...path.slice(i)]);
+          if(!points||(points.length===path.length&&points.every((p,k)=>same(p,path[k]!)))||!clear(points))continue;
+          if(--trials<0)break search;
+          const next=network.branches.map(p=>p===b?{...b,points:b.from===start?points:points.reverse(),alternative:'Shared copper run'}:p);
+          const check=review(next);
+          if(check.topology.loops>=current.topology.loops||[...crossings(check)].some(k=>!before.has(k))||
+             check.fittings.some(f=>f.kind==='Review intersection')||
+             check.pipes.filter(p=>p.shortReview).length>current.pipes.filter(p=>p.shortReview).length||
+             current.kitchenSleeves.some(k=>k.candidate&&!check.kitchenSleeves.some(t=>t.fixture===k.fixture&&t.candidate)))continue;
+          network.branches=next;
+          current=check;
+          improved=true;
+          break search;
+        }
+      }
+    }
+    if(!improved)break;
   }
 }

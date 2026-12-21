@@ -145,7 +145,34 @@ export function copperReview(route:ReturnType<typeof proposeRoutes>,scale:number
   const requirements=['Confirm domestic water supply and pressure zone','Confirm apartment sub-metering and riser allocation',
     'Confirm heater layout and hot supply / return scope','Verify cold water sizes from WPR sizing sheet',
     'Confirm insulation, elevation and sleeves','Check fitting codes and insertion depths'];
-  return {profile:services.cold,tees,kitchenBasis,kitchenSleeves,reserveSleeves,wallTerminals,pipes:review,fittings:schedule,requirements,approved:false as const,
+  return {topology:topology(pipes),profile:services.cold,tees,kitchenBasis,kitchenSleeves,reserveSleeves,wallTerminals,pipes:review,fittings:schedule,requirements,approved:false as const,
     hold:'No cutting or ordering. Spans under one inch flagged for QA. Verify source, diameters, ceiling heights, clearances, connection points and fitting catalogue with takeoffs.'};
 }
 
+
+// Only authored span endpoints connect. Interior plan crossings require Z evidence.
+function topology(pipes:(Pipe & {id:string})[]){
+  const parent=new Map<string,string>();
+  function root(k:string){
+    while(parent.has(k))k=parent.get(k)!;
+    return k;
+  }
+  let loops=0;
+  const crossings=[];
+  const vertical=pipes.filter(p=>p.a.x===p.b.x);
+  for(const h of pipes){
+    const a=root(key(h.a)),b=root(key(h.b));
+    if(a===b)loops++;
+    else parent.set(a,b);
+    if(h.a.y!==h.b.y)continue;
+    for(const v of vertical){
+      const x=v.a.x,y=h.a.y;
+      if(h.a.x<x&&x<h.b.x&&v.a.y<y&&y<v.b.y){
+        const handles=h.refs.flatMap(r=>r.split('-'));
+        const related=v.refs.some(r=>r.split('-').some(t=>handles.includes(t)));
+        crossings.push({point:{x,y},horizontal:h.id,vertical:v.id,related});
+      }
+    }
+  }
+  return {loops,crossings};
+}

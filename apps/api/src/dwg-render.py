@@ -603,6 +603,19 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
                 continue
             if re.search(pattern,name) and not (code=="PN" and layer[0]!="E"):
                 mark(trade,code,point,e.dxf.handle,e.dxf.name,"block")
+                # Project visible symbol strokes only. Never substitute for the insert.
+                if trade=="P" and code in ("SH","WC"):
+                    strokes=[]
+                    for part in e.virtual_entities():
+                        if part.dxftype()=="LINE" and visible(part):
+                            strokes.extend((Vec2(part.dxf.start),Vec2(part.dxf.end)))
+                        if len(strokes)>512:
+                            break
+                    if 4<=len(strokes)<=512:
+                        xs,ys=zip(*strokes)
+                        center=project(Vec2((min(xs)+max(xs))/2,(min(ys)+max(ys))/2))
+                        if center:
+                            marks[-1]["strokeCenter"]=center
                 break
 
     for hit in labels:
@@ -833,4 +846,3 @@ if __name__ == "__main__":
     except ValueError as error:
         print(str(error), file=sys.stderr)
         sys.exit(2)
-

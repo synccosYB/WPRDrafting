@@ -1,3 +1,4 @@
+import { rooms,compareRooms } from '../../../src/domain/architecture.ts';
 import { useState } from 'react';
 import type { Assessment, Sheet } from '../../../src/domain/architecture.ts';
 import { useLoad } from './api.ts';
@@ -17,19 +18,34 @@ export function Architecture({projectId}:{projectId:string}){
           {list.data.map(s=><option key={s.id} value={s.id}>{s.number} · {s.floor} · {s.sha.slice(0,8)}</option>)}
         </select>
       </label>}
-    {selected&&<Review key={id} path={path+'/'+id}/>}
+    {selected&&<Review sheets={list.data??[]} key={id} path={path+'/'+id}/>}
   </section>;
 }
 
-function Review({path}:{path:string}){
+function Review({path,sheets}:{path:string;sheets:Sheet[]}){
   const state=useLoad<Assessment>(path);
+  const [other,setOther]=useState('');
   const [trade,choose]=useState(0);
   if(state.error)return <div role="alert">{state.error.message} <button onClick={state.reload}>Retry</button></div>;
   if(!state.data)return <p role="status">Scanning original DWG labels…</p>;
+  const found=rooms(state.data);
   const {sheet,areas,common,disciplines,unmatched}=state.data;
   return <>
     <p><strong>On hold · Review only</strong> — {sheet.layout} · page {sheet.page} · {areas.length} use categories · {unmatched} unclassified labels</p>
-    <p>Labels suggest uses. Confirm room boundaries and missing spaces. No position is verified. The 2 mm check and engineering review remain required.</p>
+    <p>{found.length} candidate wall outlines. Check doors, missing spaces and shared boundaries. Dimensions are provisional. The 2 mm checks and engineering review remain required.</p>
+    <details>
+      <summary>Room boundaries and dimensions · {found.length}</summary>
+      <div style={{maxHeight:'30vh',overflowY:'auto'}}>
+      {found.map((r,i)=><div key={i} style={{display:'flex',alignItems:'center',gap:10}}>
+        <svg width="72" height="54" style={{flexShrink:0}} viewBox={'0 0 '+r.room.width+' '+r.room.depth} aria-label={r.name+' wall envelope'}>
+          <rect width={r.room.width} height={r.room.depth} fill="#e5f2fa" stroke="#18557b" strokeWidth="4" vectorEffect="non-scaling-stroke" strokeDasharray={r.room.gap>0?'4 3':undefined}/>
+        </svg>
+        <p style={{overflowWrap:'anywhere'}}><strong>{r.name}</strong> · {r.room.width.toFixed(1)} × {r.room.depth.toFixed(1)} mm<br/>
+        {r.room.gap>0?'Largest gap '+r.room.gap.toFixed(1)+' mm':'Continuous wall faces'} · CAD {r.room.walls.join(', ')}</p>
+      </div>)}
+      {!found.length&&<p>No supported rectangular enclosure. Review open, curved or irregular spaces manually.</p>}
+      </div>
+    </details>
     <div className="actions" style={{flexWrap:'wrap'}}>{disciplines.map((name,i)=>
       <button type="button" key={name} className={trade===i?'primary':'secondary'} aria-pressed={trade===i} onClick={()=>choose(i)}>{name}</button>)}</div>
     <p><strong>Inputs needed</strong> · {common[trade]}</p>
@@ -40,6 +56,28 @@ function Review({path}:{path:string}){
         {a.evidence.map((e,i)=><p key={i}>{e.reason} · CAD {e.handle} · sheet X {e.point.x.toFixed(1)} Y {e.point.y.toFixed(1)} pt</p>)}
       </details>)}
     </div>
+    <label className="form-field">Compare floor footprints
+      <select value={other} onChange={e=>setOther(e.target.value)}>
+        <option value="">Select a second DWG</option>
+        {sheets.filter(s=>s.id!==sheet.id).map(s=><option key={s.id} value={s.id}>{s.number} · {s.floor}</option>)}
+      </select>
+    </label>
+    {other&&<Comparison a={state.data} path={path.slice(0,path.lastIndexOf('/')+1)+other} trade={trade}/>}
     <button className="secondary" onClick={state.reload}>Rescan source</button>
   </>;
+}
+
+function Comparison({a,path,trade}:{a:Assessment;path:string;trade:number}){
+  const b=useLoad<Assessment>(path);
+  if(b.error)return <p role="alert">{b.error.message}</p>;
+  if(!b.data)return <p role="status">Checking shared floor grid…</p>;
+  const pairs=compareRooms(a,b.data);
+  if(!pairs.length)return <p role="status">Comparison blocked. Confirm both floor mappings on the same current XY grid.</p>;
+  return <div style={{maxHeight:'26vh',overflowY:'auto'}}>
+    <p>{['Review stack and drain continuity','Review ducts and vertical shafts','Review conduit and feeder paths','Review risers and floor penetrations'][trade]}. XY overlaps only. Heights and clearances remain unresolved.</p>
+    {pairs.map((p,i)=><details key={i}><summary>{p.name} · {p.matches.length} overlaps · {p.blocked} outlines excluded</summary>
+      {p.matches.map((m,j)=><p key={j}>{m}</p>)}
+      {!p.matches.length&&<p>No overlap established. This does not confirm clearance.</p>}
+    </details>)}
+  </div>;
 }

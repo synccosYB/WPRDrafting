@@ -1,6 +1,6 @@
 import { architectural, assess } from '../../../src/domain/architecture.ts';
 import { scanFixtures, scanArchitecture } from './plan-dwg.ts';
-import { snapshot, hashText } from './building-model.ts';
+import { roomGrids, snapshot, hashText } from './building-model.ts';
 import { floorCalibrations, plumbingStudies } from './schema.ts';
 import { proposePlumbing, locateFixtures, verifyStudy } from '../../../src/domain/plumbing-study.ts';
 import { sheetToWorldRaw } from '../../../src/domain/calibration.ts';
@@ -98,7 +98,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const bytes=await requireStorage().read(`plans/projects/${projectId}/cad/${sheet.sha}.dwg`);
     if(!bytes||digest(bytes)!==sheet.sha)throw new RequestError(409,'DWG checksum mismatch.');
     const {hits}=await scanArchitecture(bytes,sheet.sha);
-    return assess(sheet,hits);
+    return {...assess(sheet,hits),grids:await db.transaction(tx=>roomGrids(tx,projectId,sheetId))};
   });
 
   function setFile(projectId: string, setId: string) {

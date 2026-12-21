@@ -304,6 +304,67 @@ def laundry_labels(drawing,bbox):
     return {h:ids[0] for h,ids in matches.items() if len(ids)==1 and len(owners[ids[0]])==1}
 
 
+def room_finder(drawing, visible, project):
+    """Infer rectangular wall-face envelopes. Never close an opening silently."""
+    mm = MM_PER_UNIT.get(drawing.header.get("$INSUNITS"))
+    walls = [[], []]
+    if not mm:
+        return lambda p: None
+
+    def add(p, q, handle):
+        a, b = Vec2(p), Vec2(q)
+        for axis in (0, 1):
+            lo, hi = sorted((a[1-axis], b[1-axis]))
+            if abs(a[axis]-b[axis])*mm < .001 and (hi-lo)*mm > 1:
+                walls[axis].append((a[axis], lo, hi, handle))
+
+    for entity in drawing.modelspace().query("LINE LWPOLYLINE"):
+        if not visible(entity) or not re.fullmatch(r"(?:A|I)-WALL(?:-FULL|-EXTR|-INTR)?",entity.dxf.layer,re.I):
+            continue
+        if entity.dxftype()=="LINE":
+            add(entity.dxf.start,entity.dxf.end,entity.dxf.handle)
+        else:
+            for part in entity.virtual_entities():
+                if part.dxftype()=="LINE":
+                    add(part.dxf.start,part.dxf.end,entity.dxf.handle)
+
+    def find(p):
+        bounds = []
+        for axis in (0, 1):
+            faces = [x for x,a,b,_ in walls[axis] if a<=p[1-axis]<=b]
+            left = max((x for x in faces if x<p[axis]),default=None)
+            right = min((x for x in faces if x>p[axis]),default=None)
+            if left is None or right is None or (right-left)*mm < 450:
+                return None
+            bounds.append((left,right))
+        handles = set()
+        gap = 0
+        for axis in (0,1):
+            low,high = bounds[axis]
+            lo,hi = bounds[1-axis]
+            for x,a,b,_ in walls[axis]:
+                if low < x < high and min(hi,b)-max(lo,a) > (hi-lo)*.25:
+                    return None
+            for face in (low,high):
+                spans = sorted((max(lo,a),min(hi,b),h) for x,a,b,h in walls[axis]
+                               if abs(x-face)*mm < .001 and b>lo and a<hi)
+                end, covered = lo, 0
+                for a,b,h in spans:
+                    handles.add(h)
+                    gap = max(gap,(a-end)*mm)
+                    covered += max(0,b-max(a,end))
+                    end = max(end,b)
+                gap = max(gap,(hi-end)*mm)
+                if covered < (hi-lo)*.55 or gap>1300:
+                    return None
+        (x,X),(y,Y)=bounds
+        points=[project(Vec2(u,v)) for u,v in [(x,y),(X,y),(X,Y),(x,Y)]]
+        if None in points:
+            return None
+        return dict(points=points,width=(X-x)*mm,depth=(Y-y)*mm,gap=gap,walls=sorted(handles))
+    return find
+
+
 def architecture_scan(drawing):
     # Label insertion points in plotted points, never survey or outlet locations.
     hits = []
@@ -330,6 +391,15 @@ def architecture_scan(drawing):
                     return False
             return True
 
+        def project(p):
+            rel = (p-Vec2(v.view_center_point)).rotate(v.view_twist_angle)*ratio
+            if abs(rel.x)>v.width/2 or abs(rel.y)>v.height/2:
+                return None
+            pos = Vec2(v.center)+rel
+            return dict(x=(pos.x-bounds[0])*unit, y=(bounds[3]-pos.y)*unit)
+
+        locate = room_finder(drawing, visible, project)
+
         def record(entity, handle):
             if not re.search(r"(?:^|-)(?:AREA|ROOM|RM|SPACE)(?:-|$)", entity.dxf.layer, re.I):
                 return
@@ -338,13 +408,12 @@ def architecture_scan(drawing):
             label = " ".join(text(entity).split())
             if not label or len(label) > 68 or not re.search("[a-zA-Z]", label):
                 return
-            rel = (Vec2(entity.dxf.insert)-Vec2(v.view_center_point)).rotate(v.view_twist_angle)*ratio
-            if abs(rel.x)>v.width/2 or abs(rel.y)>v.height/2:
+            point = project(Vec2(entity.dxf.insert))
+            if point is None:
                 return
-            pos = Vec2(v.center)+rel
-            point = dict(x=(pos.x-bounds[0])*unit, y=(bounds[3]-pos.y)*unit)
+            room = locate(Vec2(entity.dxf.insert)) if re.match("[a-zA-Z]",label) and not label.startswith("REQ") else None
             hits.append(dict(layout=layout.name, handle=handle, kind="label", point=point,
-                             reason=label, check=None, method="CAD text"))
+                             reason=label, check=None, method="CAD text", room=room))
             if len(hits)>10000:
                 raise ValueError("Too many labels. Split the architectural file.")
 

@@ -12,7 +12,7 @@ export type Geometry={
 export const trades=['P','M','E','FP'] as const;
 const names:Record<string,string>={WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[]){
+export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[],supply?:XY){
   const trade=trades[index];
   if(!trade||sheet.layout!==g.layout||!Number.isFinite(g.mmPerPoint)||g.mmPerPoint<=0)throw Error('Invalid drawing frame');
   const marks=g.marks.filter(m=>m.trade===trade);
@@ -46,9 +46,18 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   const fabrication=trade==='P'?copperReview(routing,g.mmPerPoint,marks):null;
   const vertical=fabrication?verticalPlan(fabrication,g.mmPerPoint,envelope):[];
   const domestic=fabrication?domesticPlan(fabrication,vertical,g.layout,labels,envelope.slab):null;
-  const demand=fabrication&&domestic?demandReview(domestic,fabrication,marks):null;
+  const demand=fabrication&&domestic?demandReview(domestic,fabrication,marks,routing.suggested.length?{
+    terminals:routing.branches.flatMap(b=>[b.points[0]!,b.points.at(-1)!]),...(supply?{point:supply}:{})
+  }:undefined):null;
   let teeSymbols="";
   if(demand){
+    if(demand.selected){
+      const {point,id}=demand.selected;
+      const label=id+' / TRIAL SUPPLY - UNCONNECTED';
+      note(point,label,5,'P-CW-SUPPLY-TRIAL');
+      cad.push('0','CIRCLE','8','P-CW-SUPPLY-TRIAL','10',mm(point.x),'20',mm(-point.y),'40',mm(9));
+      teeSymbols+='<circle cx="'+point.x+'" cy="'+point.y+'" r="9" fill="none" stroke="#ae3600" stroke-width="3"><title>'+label+'</title></circle>';
+    }
     const summaryPoint={x:left,y:top+height-16};
     note(summaryPoint,demand.summary,5,'P-CW-DEMAND');
     teeSymbols+='<text x="'+left+'" y="'+summaryPoint.y+'" font-size="5">'+escapeXml(demand.summary)+'</text>';
@@ -141,8 +150,9 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   }).join('');
   cad.push('0','ENDSEC','0','EOF');
   const legend=[...new Set(marks.map(m=>m.code+' '+names[m.code]))].join('   /   ');
-  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[left-20,top-55,width,height+55].join(' ')+'" font-family="sans-serif"><rect x="'+(left-20)+'" y="'+(top-55)+'" width="'+width+'" height="'+(height+55)+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+teeSymbols+annotations+'</svg>';
-  return {checks,...(fabrication?{vertical,domestic,demand}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
+  const frame=[left-20,top-55,width,height+55] as const;
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+frame.join(' ')+'" font-family="sans-serif"><rect x="'+(left-20)+'" y="'+(top-55)+'" width="'+width+'" height="'+(height+55)+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+teeSymbols+annotations+'</svg>';
+  return {checks,...(fabrication?{vertical,domestic,demand,frame}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
 }
 
 // Every hold references the selected drawing's handles and local sheet frame.

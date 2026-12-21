@@ -120,6 +120,16 @@ def cad_dimensions(drawing, viewport, bounds, paper_mm, model_mm):
     return result
 
 
+def model_views(layout):
+    overview = layout.dxf_layout.dxf.get("viewport_handle", "0")
+    def is_paper_view(viewport):
+        v = viewport.dxf
+        return v.handle == overview and (v.status == 1 or v.id == 1 or
+            Vec2(v.center).isclose(Vec2(v.view_center_point)))
+
+    return [v for v in layout.viewports() if v.dxf.status > 0 and not is_paper_view(v)]
+
+
 def render(drawing, output_path, source_hash):
     if any(b.block.is_xref or b.block.is_xref_overlay for b in drawing.blocks):
         raise ValueError("Bind the DWG external references before importing.")
@@ -137,13 +147,7 @@ def render(drawing, output_path, source_hash):
             limits = [(bounds[2]-bounds[0])*paper_mm/25.4, (bounds[3]-bounds[1])*paper_mm/25.4]
             if any(not 1 <= v <= 120 for v in limits):
                 raise ValueError("This DWG paper size is outside the supported range.")
-            overview = layout.dxf_layout.dxf.get("viewport_handle", "0")
-            def is_paper_view(viewport):
-                v = viewport.dxf
-                return v.handle == overview and (v.status == 1 or v.id == 1 or
-                    Vec2(v.center).isclose(Vec2(v.view_center_point)))
-
-            viewports = [v for v in layout.viewports() if v.dxf.status > 0 and not is_paper_view(v)]
+            viewports = model_views(layout)
             if not viewports or any(not v.is_top_view or v.dxf.height <= 0 or v.dxf.view_height <= 0
                                     for v in viewports):
                 raise ValueError("Import requires plotted top-view DWG viewports.")
@@ -300,6 +304,67 @@ def laundry_labels(drawing,bbox):
     return {h:ids[0] for h,ids in matches.items() if len(ids)==1 and len(owners[ids[0]])==1}
 
 
+def architecture_scan(drawing):
+    # Label insertion points in plotted points, never survey or outlet locations.
+    hits = []
+    for layout in drawing.layouts:
+        if layout.name == "Model" or not len(layout):
+            continue
+        views = [v for v in model_views(layout) if v.is_top_view and v.dxf.view_height > 0 and v.dxf.height > 0]
+        if not views:
+            continue
+        view = max(views, key=lambda item: item.dxf.width * item.dxf.height)
+        v = view.dxf
+        bounds = paper_bounds(layout)
+        ratio = v.height / v.view_height
+        unit = 72 if layout.dxf_layout.dxf.plot_paper_units == 0 else 72 / 25.4
+        frozen = {layer.upper() for layer in view.frozen_layers}
+
+        def visible(entity):
+            layer = entity.dxf.layer
+            if layer.upper() in frozen or entity.dxf.get("invisible", 0):
+                return False
+            if layer in drawing.layers:
+                record = drawing.layers.get(layer)
+                if record.is_off() or record.is_frozen():
+                    return False
+            return True
+
+        def record(entity, handle):
+            if not re.search(r"(?:^|-)(?:AREA|ROOM|RM|SPACE)(?:-|$)", entity.dxf.layer, re.I):
+                return
+            if not visible(entity):
+                return
+            label = " ".join(text(entity).split())
+            if not label or len(label) > 68 or not re.search("[a-zA-Z]", label):
+                return
+            rel = (Vec2(entity.dxf.insert)-Vec2(v.view_center_point)).rotate(v.view_twist_angle)*ratio
+            if abs(rel.x)>v.width/2 or abs(rel.y)>v.height/2:
+                return
+            pos = Vec2(v.center)+rel
+            point = dict(x=(pos.x-bounds[0])*unit, y=(bounds[3]-pos.y)*unit)
+            hits.append(dict(layout=layout.name, handle=handle, kind="label", point=point,
+                             reason=label, check=None, method="CAD text"))
+            if len(hits)>10000:
+                raise ValueError("Too many labels. Split the architectural file.")
+
+        for item in drawing.modelspace().query("TEXT MTEXT INSERT"):
+            if not visible(item):
+                continue
+            if item.dxftype() != "INSERT":
+                record(item, item.dxf.handle)
+                continue
+            for attr in item.attribs:
+                if not attr.is_invisible:
+                    record(attr, attr.dxf.handle)
+            block = item.block()
+            if block is not None and any(e.dxftype() in ("TEXT","MTEXT") for e in block):
+                for child in item.virtual_entities():
+                    if child.dxftype() in ("TEXT","MTEXT"):
+                        record(child, item.dxf.handle)
+    return dict(hits=hits, dimensions=[])
+
+
 def plumbing_scan(drawing):
     # Recognize the architectural symbol family from its geometry in model inches.
     if drawing.header.get("$INSUNITS") != 1:
@@ -400,7 +465,7 @@ def plumbing_scan(drawing):
 if __name__ == "__main__":
     try:
         drawing = ezdxf.readfile(sys.argv[1])
-        result = plumbing_scan(drawing) if sys.argv[-1]=='--fixtures' else render(drawing, sys.argv[2], sys.argv[4])
+        result = architecture_scan(drawing) if sys.argv[-1]=='--architecture' else plumbing_scan(drawing) if sys.argv[-1]=='--fixtures' else render(drawing, sys.argv[2], sys.argv[4])
         with open(sys.argv[3], "w", encoding="utf-8") as metadata:
             json.dump(result,metadata,allow_nan=False)
     except ValueError as error:

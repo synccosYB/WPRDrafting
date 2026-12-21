@@ -154,7 +154,7 @@ function TradeDraft({geometry,sheet,index,register,prompts}:{prompts:Question[];
         <summary>Pipe crossings · verify elevations and clearance</summary>
         <p>Red rings indicate plan crossings without a junction. Confirm elevations and outside diameters including insulation before release.</p>
         {plan.fabrication.topology.crossings.map((c,i)=><p key={c.horizontal+'-'+c.vertical}>PX-{i+1} · {c.horizontal} × {c.vertical} · {c.related?'Shared terminal':'Separate routes'} · Hold</p>)}
-      </details>
+      </details>}
       <p>Gold circles mark tee candidates. Confirm flow before assigning run in, run out and branch sizes. Sleeve positions require the riser diagram.</p>
       {plan.fabrication.tees.map(t=><p key={t.fitting}>{t.fitting} · Run {t.run.join(' + ')} · Branch {t.branch}</p>)}
       <p>WPR kitchen reference only · {plan.fabrication.kitchenBasis.fixtureUnits} FU · {plan.fabrication.kitchenBasis.nominalInches} in nominal · {plan.fabrication.kitchenBasis.insulationMm} mm insulation up to 2 in · Preliminary offset {plan.fabrication.kitchenBasis.slabOffsetMm.join('–')} mm below slab. Verify calculator and ceiling coordination before sizing.</p>

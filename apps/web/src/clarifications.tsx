@@ -84,7 +84,7 @@ function PointPicker({g,q,answers,disabled}:{g:Geometry;q:Question;answers:Regis
       <small>View height ≥ {span} mm</small>
     </div>
     <svg aria-label={q.title+' Select location'} width="100%" height="320"
-      style={{display:'block',background:'#f4f7fa',cursor:disabled?'default':'crosshair',touchAction:'manipulation'}}
+      style={{display:'block',width:'100%',height:320,minHeight:320,maxWidth:'100%',background:'#f4f7fa',cursor:disabled?'default':'crosshair',touchAction:'manipulation'}}
       viewBox={[center.x-radius,center.y-radius,2*radius,2*radius].join(' ')}
       onClick={e=>pick(e.currentTarget,e.clientX,e.clientY)}>
       <g fill="none">

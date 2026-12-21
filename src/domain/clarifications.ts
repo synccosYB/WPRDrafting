@@ -53,3 +53,18 @@ export function validateDecision(q:Question,d:Decision,g:Geometry){
   }
   return null;
 }
+
+// Derived on demand, outside the signed prompt list and the answer register.
+export function suggestPoint(q:Question,g:Geometry){
+  const entry=q.key.includes('/entry/');
+  const fixture=entry?undefined:g.marks.find(m=>m.mode==='block'&&inletKey(m.trade,m.handle)===q.key);
+  const p=entry?q.origin:fixture?.strokeCenter;
+  if(!p)return null;
+  const wall=entry?g.walls.findIndex(([a,b],i)=>q.walls.includes(g.wallHandles?.[i]??'')&&gap(p,a,b)*g.mmPerPoint<0.001):-1;
+  if(entry&&wall<0)return null;
+  const xMm=Number((p.x*g.mmPerPoint).toFixed(4)),yMm=Number((-p.y*g.mmPerPoint).toFixed(4));
+  const basis=entry?'First route contact with wall '+g.wallHandles![wall]+'. No sleeve or penetration approval inferred.':
+    'Center of the line bounds for block '+fixture!.handle+'. Confirm the inlet offset against a fixture detail.';
+  if(validateDecision(q,{xMm,yMm,zMm:0,reference:basis},g))return null;
+  return {xMm,yMm,basis};
+}

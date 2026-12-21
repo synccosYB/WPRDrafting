@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import type {Geometry} from './trade-drawing.ts';
 import {drawTrade} from './trade-drawing.ts';
-import {questions,validateDecision} from './clarifications.ts';
+import {questions,validateDecision,suggestPoint} from './clarifications.ts';
 
 const sheet={number:'A',layout:'L',sha:'test'};
 const g:Geometry={layout:'L',skipped:0,mmPerPoint:10,
@@ -37,4 +37,17 @@ test('entry evidence is bound to the correct wall within 2 mm and preserves the 
   assert.ok(result.routing.branches[0]!.points.some(p=>p.x===50&&p.y===4));
   assert.equal(result.routing.approved,false);
   assert.ok(result.checks.length);
+});
+
+test('suggestions require geometry, preserve prompt identity and never supply evidence or elevation',()=>{
+  const q=questions(g)[0]!;
+  assert.equal(suggestPoint(q,g),null);
+  const model:Geometry={...g,marks:g.marks.map(m=>({...m,strokeCenter:{x:3,y:0.1}}))};
+  assert.deepEqual(questions(model),questions(g));
+  const point=suggestPoint(q,model)!;
+  assert.deepEqual([point.xMm,point.yMm],[30,-1]);
+  assert.ok(!('zMm' in point)&&!('reference' in point));
+  const entry={...q,key:'FP/entry/a/b',origin:{x:4,y:0.1},walls:['W']};
+  assert.equal(suggestPoint(entry,model)?.xMm,40);
+  assert.equal(suggestPoint({...entry,walls:['other']},model),null);
 });

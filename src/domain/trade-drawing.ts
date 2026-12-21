@@ -4,7 +4,7 @@ import {proposeRoutes} from './trade-routing.ts';
 export type XY={x:number;y:number};
 export type Geometry={
   layout:string;mmPerPoint:number;wallHandles?:string[];walls:[XY,XY][];skipped:number;
-  marks:{trade:string;code:string;point:XY;handle:string;source:string;mode:'block'|'concept'}[];
+  marks:{trade:string;code:string;point:XY;strokeCenter?:XY;handle:string;source:string;mode:'block'|'concept'}[];
 };
 export const trades=['P','M','E','FP'] as const;
 const names:Record<string,string>={HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};

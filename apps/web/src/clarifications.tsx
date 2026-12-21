@@ -2,7 +2,7 @@ import {useMemo,useState} from 'react';
 import type {Geometry,XY} from '../../../src/domain/trade-drawing.ts';
 import type {Question,Register} from '../../../src/domain/clarifications.ts';
 import type {Decision} from '../../../src/domain/trade-routing.ts';
-import {validateDecision} from '../../../src/domain/clarifications.ts';
+import {validateDecision,suggestPoint} from '../../../src/domain/clarifications.ts';
 import {useWrite} from './api.ts';
 import {proposeRoutes} from '../../../src/domain/trade-routing.ts';
 
@@ -56,6 +56,7 @@ export function Clarifications({path,g,prompts,register,onSave}:{path:string;g:G
 
 function PointPicker({g,q,answers,disabled}:{g:Geometry;q:Question;answers:Register['answers'];disabled:boolean}){
   const saved=answers[q.key];
+  const suggestion=useMemo(()=>suggestPoint(q,g),[q,g]);
   const [x,setX]=useState(saved?String(saved.xMm):'');
   const [y,setY]=useState(saved?String(saved.yMm):'');
   const [center,move]=useState(saved?{x:saved.xMm/g.mmPerPoint,y:-saved.yMm/g.mmPerPoint}:q.origin);
@@ -76,6 +77,14 @@ function PointPicker({g,q,answers,disabled}:{g:Geometry;q:Question;answers:Regis
     setY((-p.y*mm).toFixed(4));
   }
   return <>
+    {suggestion&&!saved&&<div style={{background:'#ecf6ff',padding:10,borderRadius:6}}>
+      <strong>DWG suggestion · Review only</strong> · X {suggestion.xMm} · Y {suggestion.yMm} mm
+      <p>{suggestion.basis} Verify X, Y and height independently. The 2 mm check still applies.</p>
+      {!disabled&&<button type="button" onClick={()=>{
+        setX(String(suggestion.xMm));setY(String(suggestion.yMm));
+        move({x:suggestion.xMm/mm,y:-suggestion.yMm/mm});zoom(1200);
+      }}>Preview suggested point</button>}
+    </div>}
     <p>Tap the drawing to set X and Y. Blue marks the original location, purple the affected routes and green your selection. {entry&&'Select on an orange wall.'} Zoom in centers on your selection. Partial DWG wall reference.</p>
     <div style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:6}}>
       <button type="button" disabled={span<=75} onClick={()=>{move(point??center);zoom(span/2);}}>Zoom in</button>
@@ -94,6 +103,7 @@ function PointPicker({g,q,answers,disabled}:{g:Geometry;q:Question;answers:Regis
           <path key={i} d={path([a,b])} stroke="#c45308" strokeWidth={radius/55}/>)}
         {g.marks.filter(m=>m.trade===q.trade).map((m,i)=><circle key={i} cx={m.point.x} cy={m.point.y} r={radius/55} stroke="#51648c" strokeWidth={radius/100}/>)}
         <circle cx={q.origin.x} cy={q.origin.y} r={radius/17} stroke="#1464d2" strokeWidth={radius/60}/>
+        {suggestion&&!saved&&!point&&<circle cx={suggestion.xMm/mm} cy={-suggestion.yMm/mm} r={radius/28} stroke="#007354" strokeWidth={radius/64} strokeDasharray={radius/48}/>}
         {point&&<g transform={'translate('+point.x+' '+point.y+') scale('+radius/160+')'} stroke={issue?'#bd2525':'#007354'} strokeWidth="2">
           <circle r="6"/><path d="M-12 0H12M0 -12V12"/>
         </g>}

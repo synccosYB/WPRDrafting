@@ -38,7 +38,10 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
   if (accounts) {
     if (planStorage && ai) {
       const stop = startAiWorker(accounts.db, planStorage, ai, () => app.log.warn('The AI worker could not process its queue.'));
-      const stopValidation = startRuleValidationWorker(accounts.db, planStorage, ai, () => app.log.warn('The validation worker could not process its queue.'));
+      const stopValidation = startRuleValidationWorker(accounts.db, planStorage, ai, event => {
+        if(event.code==='RECOVERED')app.log.info({event},'Validation worker recovered');
+        else app.log.warn({event},'Validation worker will retry');
+      });
       app.addHook('onClose', async () => { stop(); stopValidation(); });
     }
     app.register(async (api) => {

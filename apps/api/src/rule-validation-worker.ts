@@ -1,3 +1,4 @@
+import {validationPoll,type PollEvent} from './validation-poll.ts';
 import { measuredPrompt, refineCenters } from './fixture-centers.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
@@ -127,18 +128,22 @@ export async function runRuleValidation(db: Database, storage: PlanStorage, runt
   await db.update(wprValidations).set({ outcomes, status, attempts: 0, leaseUntil: null, fencingToken: null }).where(fence);
 }
 
-export function startRuleValidationWorker(db: Database, storage: PlanStorage, runtime: AiRuntime, onError: () => void) {
-  // Revoke activations on a model change so switching back still requires reactivation.
-  void db.delete(wprRuleActivations).where(sql`exists (
-    select 1 from wpr_validations prior
-    where prior.id = ${wprRuleActivations.validationId} and prior.model <> ${runtime.provider.model}
-  )`).catch(onError);
-  let running = false;
-  const timer = setInterval(() => {
-    if (running) return;
-    running = true;
-    void runRuleValidation(db, storage, runtime).catch(onError).finally(() => { running = false; });
-  }, 2500);
-  timer.unref();
-  return () => clearInterval(timer);
+export function startRuleValidationWorker(db: Database, storage: PlanStorage, runtime: AiRuntime, report: (event:PollEvent) => void) {
+  let stopped=false;
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  const poll=validationPoll(async()=>{
+    await db.delete(wprRuleActivations).where(sql`exists (
+      select 1 from wpr_validations prior
+      where prior.id = ${wprRuleActivations.validationId} and prior.model <> ${runtime.provider.model}
+    )`);
+  },async()=>{if(!stopped)await runRuleValidation(db,storage,runtime);},report);
+  async function tick(){
+    const delay=await poll();
+    if(!stopped){
+      timer=setTimeout(tick,delay);
+      timer.unref();
+    }
+  }
+  void tick();
+  return ()=>{stopped=true;clearTimeout(timer);};
 }

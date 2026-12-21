@@ -75,7 +75,8 @@ function Comparison({a,path,trade}:{a:Assessment;path:string;trade:number}){
   if(!pairs.length)return <p role="status">Comparison blocked. Confirm both floor mappings on the same current XY grid.</p>;
   return <div style={{maxHeight:'26vh',overflowY:'auto'}}>
     <p>{['Review stack and drain continuity','Review ducts and vertical shafts','Review conduit and feeder paths','Review risers and floor penetrations'][trade]}. XY overlaps only. Heights and clearances remain unresolved.</p>
-    {pairs.map((p,i)=><details key={i}><summary>{p.name} · {p.matches.length} overlaps · {p.blocked} outlines excluded</summary>
+    {pairs.map((p,i)=><details key={i}><summary>{p.name} · {p.walls.length} pairs with aligned walls · {p.matches.length} overlaps · {p.blocked} outlines excluded from area checks</summary>
+      {p.walls.map((m,j)=><p key={'wall'+j}>{m}</p>)}
       {p.matches.map((m,j)=><p key={j}>{m}</p>)}
       {!p.matches.length&&<p>No overlap established. This does not confirm clearance.</p>}
     </details>)}

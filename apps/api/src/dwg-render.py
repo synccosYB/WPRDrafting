@@ -328,7 +328,7 @@ def room_finder(drawing, visible, project):
                 if part.dxftype()=="LINE":
                     add(part.dxf.start,part.dxf.end,entity.dxf.handle)
 
-    def find(p):
+    def find(p, anchor=None):
         bounds = []
         for axis in (0, 1):
             faces = [x for x,a,b,_ in walls[axis] if a<=p[1-axis]<=b]
@@ -338,7 +338,7 @@ def room_finder(drawing, visible, project):
                 return None
             bounds.append((left,right))
         handles = set()
-        gap = 0
+        gaps = []
         for axis in (0,1):
             low,high = bounds[axis]
             lo,hi = bounds[1-axis]
@@ -348,21 +348,35 @@ def room_finder(drawing, visible, project):
             for face in (low,high):
                 spans = sorted((max(lo,a),min(hi,b),h) for x,a,b,h in walls[axis]
                                if abs(x-face)*mm < .001 and b>lo and a<hi)
-                end, covered = lo, 0
+                end, covered, gap = lo, 0, 0
                 for a,b,h in spans:
                     handles.add(h)
                     gap = max(gap,(a-end)*mm)
                     covered += max(0,b-max(a,end))
                     end = max(end,b)
                 gap = max(gap,(hi-end)*mm)
+                gaps.append(gap)
                 if covered < (hi-lo)*.55 or gap>1300:
                     return None
         (x,X),(y,Y)=bounds
+        if anchor is not None and not (x < anchor.x < X and y < anchor.y < Y):
+            return None
         points=[project(Vec2(u,v)) for u,v in [(x,y),(X,y),(X,Y),(x,Y)]]
         if None in points:
             return None
-        return dict(points=points,width=(X-x)*mm,depth=(Y-y)*mm,gap=gap,walls=sorted(handles))
-    return find
+        return dict(points=points,width=(X-x)*mm,depth=(Y-y)*mm,gap=max(gaps),edgeGaps=[gaps[i] for i in (2,1,3,0)],walls=sorted(handles))
+    def search(p):
+        direct = find(p)
+        if direct:
+            return direct
+        # An opening may interrupt a ray. Never move the label or snap a wall.
+        options = {}
+        for dx,dy in [(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)]:
+            candidate = find(p + Vec2(dx,dy)*(550/mm), p)
+            if candidate:
+                options[str(candidate["points"])] = candidate
+        return next(iter(options.values())) if len(options)==1 else None
+    return search
 
 
 def architecture_scan(drawing):

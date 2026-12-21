@@ -1,7 +1,7 @@
 import type { Point,Calibration } from './calibration.ts';
 import { sheetToWorldRaw } from './calibration.ts';
 import { gridToleranceMm } from './grid-alignment.ts';
-export type Envelope={points:Point[];width:number;depth:number;gap:number;walls:string[]};
+export type Envelope={points:Point[];width:number;depth:number;gap:number;edgeGaps:number[];walls:string[]};
 export type Grid={name:string;floorId:string;root:number;calibration:number;transform:Calibration};
 // Advisory prompts only. No object placement, code determination or approval.
 export const disciplines = ['Plumbing','Mechanical','Electrical','Sprinkler'] as const;
@@ -95,12 +95,12 @@ export function rooms(a:Assessment){
     const key=JSON.stringify(e.room.points);
     if(seen.has(key))return [];
     seen.add(key);
-    return [{name:e.reason,room:e.room,category:group.name}];
+    return [{name:e.reason+' · '+e.handle,room:e.room,category:group.name}];
   }));
 }
 
-export function registeredOutline(room:Envelope,grid:Grid){
-  if(room.points.length!==4||room.gap>gridToleranceMm||grid.transform.status!=='confirmed')return null;
+function projected(room:Envelope,grid:Grid){
+  if(room.points.length!==4||grid.transform.status!=='confirmed')return null;
   const p=room.points.map(v=>sheetToWorldRaw(v,grid.transform));
   for(let i=0;i<4;i++){
     const a=p[i]!, b=p[(i+1)%4]!;
@@ -109,6 +109,17 @@ export function registeredOutline(room:Envelope,grid:Grid){
   }
   return p;
 }
+
+export function registeredOutline(room:Envelope,grid:Grid){
+  return room.gap>gridToleranceMm?null:projected(room,grid);
+}
+
+function faces(room:Envelope,grid:Grid){
+  const points=projected(room,grid);
+  if(!points)return [];
+  return points.flatMap((start,i)=>room.edgeGaps[i]!<=gridToleranceMm?[{start,end:points[(i+1)%4]!}]:[]);
+}
+const close=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y)<=gridToleranceMm;
 
 // Separating axes of both rectangles. Edge contact alone is not shared floor area.
 export function overlaps(a:Point[],b:Point[]){
@@ -128,7 +139,13 @@ export function compareRooms(a:Assessment,b:Assessment){
     const left=rooms(a).map(r=>({...r,xy:registeredOutline(r.room,g)}));
     const right=rooms(b).map(r=>({...r,xy:registeredOutline(r.room,h)}));
     const matches=left.flatMap(r=>right.flatMap(s=>r.xy&&s.xy&&overlaps(r.xy,s.xy)?[r.name+' ↔ '+s.name]:[]));
-    pairs.push({name:g.name+' ↔ '+h.name,matches,blocked:[...left,...right].filter(r=>!r.xy).length});
+    const walls=left.flatMap(r=>right.flatMap(s=>{
+      const other=faces(s.room,h);
+      const count=faces(r.room,g).filter(x=>other.some(y=>
+        (close(x.start,y.start)&&close(x.end,y.end))||(close(x.start,y.end)&&close(x.end,y.start)))).length;
+      return count?[r.name+' ↔ '+s.name+' · '+count+' aligned wall faces']:[];
+    }));
+    pairs.push({walls,name:g.name+' ↔ '+h.name,matches,blocked:[...left,...right].filter(r=>!r.xy).length});
   }
   return pairs;
 }

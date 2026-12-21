@@ -37,3 +37,4 @@ def room(gap):
 assert room(0)["width"]==4000 and room(0)["depth"]==3000
 assert room(900)["gap"]==900
 assert room(1800) is None
+assert room(900)["edgeGaps"]==[0,0,900,0]

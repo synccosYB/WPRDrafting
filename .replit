@@ -3,7 +3,7 @@ run = 'npm run setup:cad && npm run build && WPR_CAD_PYTHON="$PWD/.cad-venv/bin/
 
 [deployment]
 deploymentTarget = "autoscale"
-build = ["sh", "-c", "npm ci --include=dev && npm run setup:cad && npm run build"]
+build = ["sh", "-c", "npm ci --include=dev && python3 -m venv --clear .cad-venv && npm run setup:cad && npm run build"]
 run = ["sh", "-c", 'npm run db:migrate && export WPR_CAD_PYTHON="$PWD/.cad-venv/bin/python" && exec node dist/apps/api/src/main.js']
 
 [deployment.database]

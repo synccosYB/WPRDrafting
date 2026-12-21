@@ -379,7 +379,7 @@ def room_finder(drawing, visible, project):
     return search
 
 
-def floor_regions(drawing, visible, project):
+def floor_regions(drawing, visible, project, exterior=False):
     """Trace native wall faces in millimetres. Door bridges are hypotheses only."""
     from shapely import LineString, Point, STRtree, get_parts, polygonize, union_all
     from ezdxf import bbox
@@ -415,20 +415,38 @@ def floor_regions(drawing, visible, project):
             return
         handles.append(h)
 
-    for e in drawing.modelspace().query("LINE ARC CIRCLE LWPOLYLINE INSERT"):
+    from ezdxf.path import from_hatch
+    from shapely.ops import nearest_points
+    sources={}
+    for e in drawing.modelspace().query("LINE ARC CIRCLE LWPOLYLINE INSERT HATCH"):
         if not visible(e):
             continue
         layer=e.dxf.layer.upper()
+        if not exterior and layer in ("A-FLOR","A-FLOR-HRAL","A-FLOR-PATT","A-FLOR-OTLN","C-PROP-LINE"):
+            continue
+        handle=e.dxf.handle
+        sources[handle]=layer
         if e.dxftype()=="INSERT":
             if re.fullmatch(r"A-DOOR(?:-HDLN|-GLAZ)?",layer):
                 box=bbox.extents([e],fast=True)
                 if box.has_data:
-                    doors.append((e.dxf.handle,xy(box.extmin),xy(box.extmax)))
-            continue
-        if not re.fullmatch(r"(?:A|I)-WALL(?:-FULL|-EXTR|-INTR)?",layer):
-            continue
-        for part in e.virtual_entities() if e.dxftype()=="LWPOLYLINE" else [e]:
-            add(part,e.dxf.handle)
+                    doors.append((handle,xy(box.extmin),xy(box.extmax)))
+            elif layer in ("A-WALL","I-WALL","A-GLAZ","A-GLAZ-CURT","A-GLAZ-CWMG","S-COLS","A-FLOR-HRAL","C-PROP-LINE"):
+                for child in e.virtual_entities():
+                    if child.dxf.layer!="0" and not visible(child):
+                        continue
+                    for part in child.virtual_entities() if child.dxftype()=="LWPOLYLINE" else [child]:
+                        add(part,handle)
+        elif e.dxftype()=="HATCH":
+            if layer in ("A-FLOR-PATT","A-FLOR","A-WALL","I-WALL","A-WALL-PATT"):
+                for outline in from_hatch(e):
+                    coords=[xy(p) for p in outline.flattening(.2/mm)]
+                    if len(coords)>2 and math.dist(coords[0],coords[-1])<.01:
+                        edges.append(LineString(coords))
+                        handles.append(handle)
+        elif re.fullmatch(r"A-FLOR|A-FLOR-OTLN|A-AREA|S-COLS|(?:A|I)-WALL(?:-FULL|-EXTR|-INTR)?",layer):
+            for part in e.virtual_entities() if e.dxftype()=="LWPOLYLINE" else [e]:
+                add(part,handle)
         if len(edges)>30000:
             raise ValueError("Split the wall geometry into smaller sheets.")
     if not edges:
@@ -446,6 +464,11 @@ def floor_regions(drawing, visible, project):
                     matches=[h for h,a,b in doors if a[axis]-60<=x<=b[axis]+60
                              and a[1-axis]-80<=end and b[1-axis]+80>=lo
                              and b[1-axis]-a[1-axis]<=lo-end+650]
+                    if not matches and 600<=lo-end<=1300:
+                        # Wide door families may include the entire swing. Require
+                        # one candidate at the opening; do not move either jamb.
+                        matches=[h for h,a,b in doors if a[axis]-100<=x<=b[axis]+100
+                                 and a[1-axis]-150<=(lo+end)/2<=b[1-axis]+150]
                     if len(matches)==1:
                         pts=[(x,y) if axis==0 else (y,x) for y in (end,lo)]
                         bridges[len(edges)]=dict(handle=matches[0],width=lo-end)
@@ -453,7 +476,25 @@ def floor_regions(drawing, visible, project):
                         handles.append(matches[0])
                 end=hi if end is None else max(end,hi)
     edge_index=STRtree(edges)
-    network=union_all(edges,grid_size=.01)
+    # Leave room for rounding on the 0.01 mm topology grid.
+    links=set()
+    endpoints=set()
+    for i,edge in enumerate(edges):
+        for end in [edge.coords[0],edge.coords[-1]]:
+            if end in endpoints:continue
+            endpoints.add(end)
+            pt=Point(end)
+            for j in edge_index.query(pt,predicate="dwithin",distance=1.99):
+                if j==i:continue
+                length=pt.distance(edges[j])
+                if .001<length<=1.99:
+                    if len(links)>60000:raise ValueError("Too many boundary junctions.")
+                    target=nearest_points(pt,edges[j])[1].coords[0]
+                    links.add(tuple(sorted((end,target))))
+    # Revit exports may repeat the same face thousands of times.
+    # Keep provenance on the original edge index, deduplicate only topology.
+    unique={tuple(edge.coords):edge for edge in edges}
+    network=union_all([*unique.values(),*(LineString(pair) for pair in sorted(links))],grid_size=.01)
     polygons=[p for p in get_parts(polygonize(get_parts(network))) if p.area>=200000 and p.is_valid]
     index=STRtree(polygons)
     cache={}
@@ -472,10 +513,10 @@ def floor_regions(drawing, visible, project):
                 return None
             rings.append(pts)
         border=poly.boundary.buffer(.02)
-        used=[int(i) for i in edge_index.query(poly) if edges[i].intersection(border).length>1]
+        used=[int(i) for i in edge_index.query(border,predicate="intersects") if edges[i].intersection(border).length>1]
         if not used:
             return None
-        result=dict(rings=rings,printed=[],area=poly.area/1e6,curved=any(i in arcs for i in used),
+        result=dict(rings=rings,supplemental=exterior,layers=sorted({sources.get(handles[i],"") for i in used}),printed=[],area=poly.area/1e6,curved=any(i in arcs for i in used),
                     doors=[bridges[i] for i in used if i in bridges],
                     walls=sorted(set(handles[i] for i in used if i not in bridges)))
         cache[key]=result
@@ -518,6 +559,15 @@ def architecture_scan(drawing):
 
         locate = room_finder(drawing, visible, project)
         trace = floor_regions(drawing, visible, project)
+        supplemental = None
+        def boundary(p):
+            nonlocal supplemental
+            core = trace(p)
+            if core is not None:
+                return core
+            if supplemental is None:
+                supplemental = floor_regions(drawing, visible, project, True)
+            return supplemental(p)
 
         def record(entity, handle):
             if not re.search(r"(?:^|-)(?:AREA|ROOM|RM|SPACE)(?:-|$)", entity.dxf.layer, re.I):
@@ -533,11 +583,11 @@ def architecture_scan(drawing):
             room = locate(Vec2(entity.dxf.insert)) if re.match("[a-zA-Z]",label) and not label.startswith("REQ") else None
             printed = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(?:SF|SQ\.?\s*FT\.?)",label,re.I)
             if printed:
-                region = trace(Vec2(entity.dxf.insert))
+                region = boundary(Vec2(entity.dxf.insert))
                 if region is not None:
                     region["printed"].append(dict(handle=handle,sqft=float(printed.group(1))))
             hits.append(dict(layout=layout.name, handle=handle, kind="label", point=point,
-                             reason=label, check=None, method="CAD text", room=room, region=trace(Vec2(entity.dxf.insert)) if re.match("[a-zA-Z]",label) and not label.startswith("REQ") else None))
+                             reason=label, check=None, method="CAD text", room=room, region=boundary(Vec2(entity.dxf.insert)) if re.match("[a-zA-Z]",label) and not label.startswith("REQ") else None))
             if len(hits)>10000:
                 raise ValueError("Too many labels. Split the architectural file.")
 

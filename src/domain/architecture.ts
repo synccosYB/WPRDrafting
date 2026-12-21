@@ -76,7 +76,8 @@ export function architectural(number:string|null,name:string,sha:string|null,pur
     && /(?:\bARCH(?:ITECTURAL)?\b|\bA-?\d{2,4}\b)/i.test(name)
     && !/\b(?:PLUMBING|MECHANICAL|ELECTRICAL|SPRINKLER|MEP|[MPES]-?\d{2,4})\b/i.test(name);
 }
-export type Label = {room?:Envelope|null;layout:string;handle:string;reason:string;point:{x:number;y:number}};
+export type Region={printed:{handle:string;sqft:number}[];rings:Point[][];area:number;curved:boolean;doors:{handle:string;width:number}[];walls:string[]};
+export type Label = {region?:Region|null;room?:Envelope|null;layout:string;handle:string;reason:string;point:{x:number;y:number}};
 export function assess(sheet:Sheet,labels:Label[]){
   const areas=rules.map(([name,pattern,tasks])=>{
     const evidence=labels.filter(l=>l.layout===sheet.layout && pattern.test(l.reason.toUpperCase().replace(/[_-]/g,' ')));
@@ -145,7 +146,59 @@ export function compareRooms(a:Assessment,b:Assessment){
         (close(x.start,y.start)&&close(x.end,y.end))||(close(x.start,y.end)&&close(x.end,y.start)))).length;
       return count?[r.name+' ↔ '+s.name+' · '+count+' aligned wall faces']:[];
     }));
-    pairs.push({walls,name:g.name+' ↔ '+h.name,matches,blocked:[...left,...right].filter(r=>!r.xy).length});
+    pairs.push({shafts:shaftChecks(a,b,g,h),walls,name:g.name+' ↔ '+h.name,matches,blocked:[...left,...right].filter(r=>!r.xy).length});
   }
   return pairs;
+}
+
+function tags(a:Assessment){
+  return [...new Map(a.areas.flatMap(group=>group.evidence.map(e=>[JSON.stringify([e.handle,e.point,e.reason]),e] as const))).values()];
+}
+export function areaReview(region:Region,names:string[]){
+  if(names.length!==1||region.printed.length>1)return 'Shared or ambiguous outline. No individual area assigned.';
+  const printed=region.printed[0];
+  if(!printed)return 'No printed area inside this outline.';
+  const delta=region.area/0.09290304-printed.sqft;
+  return 'DWG '+printed.handle+' · '+printed.sqft+' ft² · difference '+(delta>0?'+':'')+delta.toFixed(2)+' ft² · verify tag and boundary';
+}
+export function spaces(a:Assessment){
+  const regions=new Map<string,{region:Region;names:string[]}>();
+  const unresolved:string[]=[];
+  for(const e of tags(a)){
+    const name=e.reason+' · '+e.handle;
+    if(!e.region){unresolved.push(name);continue;}
+    const key=JSON.stringify(e.region.rings);
+    const entry=regions.get(key)??{region:e.region,names:[] as string[]};
+    entry.names.push(name);
+    regions.set(key,entry);
+  }
+  return {regions:[...regions.values()],unresolved};
+}
+
+function shaftType(label:string){
+  if(/\b(CONTROL|LOBBY|MACHINE|EQUIPMENT|RM|ROOM)\b/i.test(label))return '';
+  if(/\bELEV(?:ATOR)?\b/i.test(label))return 'Elevator';
+  return /\bSHAFT\b/i.test(label)?'Shaft':'';
+}
+
+export function shaftChecks(a:Assessment,b:Assessment,g:Grid,h:Grid){
+  if(g.root!==h.root||g.floorId===h.floorId)return [];
+  const result:string[]=[];
+  for(const type of ['Elevator','Shaft']){
+    const x=tags(a).filter(e=>shaftType(e.reason)===type);
+    const y=tags(b).filter(e=>shaftType(e.reason)===type);
+    if(!x.length&&!y.length)continue;
+    if(x.length!==1||y.length!==1){
+      result.push(type+' · '+x.length+' ↔ '+y.length+' tags. Missing or ambiguous pairing.');continue;
+    }
+    const l=x[0]!.room,r=y[0]!.room;
+    const p=l&&projected(l,g),q=r&&projected(r,h);
+    if(!p||!q){result.push(type+' · Insufficient registered wall evidence.');continue;}
+    const errors=p.map(v=>Math.min(...q.map(w=>Math.hypot(v.x-w.x,v.y-w.y))));
+    const worst=Math.max(...errors,...q.map(v=>Math.min(...p.map(w=>Math.hypot(v.x-w.x,v.y-w.y)))));
+    const status=worst>gridToleranceMm?'Exceeds 2 mm':l!.gap>gridToleranceMm||r!.gap>gridToleranceMm?'Opening unresolved':'Within 2 mm · review required';
+    result.push(type+' · '+x[0]!.handle+' ↔ '+y[0]!.handle+' · max XY corner difference '+worst.toFixed(3)+' mm · '+status);
+  }
+  if(!result.length)result.push('No shaft tags identified. Verify shaft locations.');
+  return result;
 }

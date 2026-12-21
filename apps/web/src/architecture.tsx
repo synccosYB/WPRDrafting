@@ -1,4 +1,4 @@
-import { rooms,compareRooms } from '../../../src/domain/architecture.ts';
+import { rooms,compareRooms,spaces,areaReview } from '../../../src/domain/architecture.ts';
 import { useState } from 'react';
 import type { Assessment, Sheet } from '../../../src/domain/architecture.ts';
 import { useLoad } from './api.ts';
@@ -29,12 +29,35 @@ function Review({path,sheets}:{path:string;sheets:Sheet[]}){
   if(state.error)return <div role="alert">{state.error.message} <button onClick={state.reload}>Retry</button></div>;
   if(!state.data)return <p role="status">Scanning original DWG labels…</p>;
   const found=rooms(state.data);
+  const traced=spaces(state.data);
   const {sheet,areas,common,disciplines,unmatched}=state.data;
   return <>
     <p><strong>On hold · Review only</strong> — {sheet.layout} · page {sheet.page} · {areas.length} use categories · {unmatched} unclassified labels</p>
     <p>{found.length} candidate wall outlines. Check doors, missing spaces and shared boundaries. Dimensions are provisional. The 2 mm checks and engineering review remain required.</p>
     <details>
-      <summary>Room boundaries and dimensions · {found.length}</summary>
+      <summary>Traced areas · {traced.regions.length} outlines · {traced.unresolved.length} tags without closure</summary>
+      <div style={{maxHeight:'32vh',overflowY:'auto',overflowWrap:'anywhere'}}>
+        <p>Provisional plan areas exclude holes. Check shared spaces, door thresholds and curved edges before use.</p>
+        {traced.regions.map(({region:r,names},i)=>{
+          const points=r.rings[0]!;
+          const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
+          const x=Math.min(...xs),y=Math.min(...ys);
+          return <div key={i} style={{display:'flex',gap:10,alignItems:'center'}}>
+            <svg width="84" height="62" style={{flexShrink:0}} aria-label={'Outline '+names.join(', ')}
+              viewBox={[x-1,y-1,Math.max(...xs)-x+2,Math.max(...ys)-y+2].join(' ')}>
+              <path d={r.rings.map(ring=>'M'+ring.map(p=>p.x+','+p.y).join(' L')+' Z').join(' ')}
+                fill="#e5f2fa" fillRule="evenodd" stroke="#18557b" vectorEffect="non-scaling-stroke" strokeDasharray={r.doors.length?'4 3':undefined}/>
+            </svg>
+            <p><strong>{names.join(' / ')}</strong> · {(r.area/0.09290304).toFixed(1)} ft² · {r.area.toFixed(2)} m²
+              {r.curved?' · Curved wall':''}<br/>{areaReview(r,names)}
+              {r.doors.map((d,j)=><span key={j}> · Possible doorway {d.handle}, {d.width.toFixed(1)} mm</span>)}</p>
+          </div>;
+        })}
+        {!!traced.unresolved.length&&<p>Open or unresolved · {traced.unresolved.join(', ')}. No area assigned.</p>}
+      </div>
+    </details>
+    <details>
+      <summary>Rectangular wall estimates · {found.length}</summary>
       <div style={{maxHeight:'30vh',overflowY:'auto'}}>
       {found.map((r,i)=><div key={i} style={{display:'flex',alignItems:'center',gap:10}}>
         <svg width="72" height="54" style={{flexShrink:0}} viewBox={'0 0 '+r.room.width+' '+r.room.depth} aria-label={r.name+' wall envelope'}>
@@ -75,7 +98,8 @@ function Comparison({a,path,trade}:{a:Assessment;path:string;trade:number}){
   if(!pairs.length)return <p role="status">Comparison blocked. Confirm both floor mappings on the same current XY grid.</p>;
   return <div style={{maxHeight:'26vh',overflowY:'auto'}}>
     <p>{['Review stack and drain continuity','Review ducts and vertical shafts','Review conduit and feeder paths','Review risers and floor penetrations'][trade]}. XY overlaps only. Heights and clearances remain unresolved.</p>
-    {pairs.map((p,i)=><details key={i}><summary>{p.name} · {p.walls.length} pairs with aligned walls · {p.matches.length} overlaps · {p.blocked} outlines excluded from area checks</summary>
+    {pairs.map((p,i)=><details key={i}><summary>{p.name} · {p.walls.length} wall pairs · {p.matches.length} rectangular overlaps · {p.blocked} outlines excluded from area checks</summary>
+      {p.shafts.map((m,j)=><p key={'shaft'+j}>{m}</p>)}
       {p.walls.map((m,j)=><p key={'wall'+j}>{m}</p>)}
       {p.matches.map((m,j)=><p key={j}>{m}</p>)}
       {!p.matches.length&&<p>No overlap established. This does not confirm clearance.</p>}

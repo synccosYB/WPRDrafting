@@ -80,13 +80,53 @@ export function copperReview(route:ReturnType<typeof proposeRoutes>,scale:number
     return {fitting:f.id,run,branch,runIn:null,runOut:null,
       hold:'Confirm flow, then size run in, run out and branch in that order.'};
   });
-  // Rule 3f. The fixture is a reference only, never a sleeve coordinate.
-  const kitchenSleeves=marks.filter(m=>m.trade==='P'&&m.mode==='block'&&m.code==='SK'&&
-    /\b(?:KIT|KITCHEN) SINK\b/i.test(m.source.replace(/[^a-z0-9]+/gi,' '))).map(m=>({
-      fixture:m.handle,locationMm:null,diameterMm:null,
-      hold:'Verify riser diagram and combined or separate hot and cold sleeves.'
-    }));
   const byNode=new Map(schedule.map(f=>[key(f.point),f.id]));
+  const byTee=new Map(tees.map(t=>[t.fitting,t]));
+  // Trace each incident arm independently. A fixture used as a transit
+  // node cannot establish supply direction, even when one arm reaches a tee.
+  const terminals=new Map<string,Set<string>>();
+  for(const b of route.branches){
+    for(const [name,p] of [[b.from,b.points[0]!],[b.to,b.points.at(-1)!]] as const){
+      const names=terminals.get(key(p))??new Set<string>();
+      names.add(name);terminals.set(key(p),names);
+    }
+  }
+  function trace(origin:string,first:string){
+    let at=origin,id=first,spanMm=0,wallHold=false;
+    const seen=new Set<string>();
+    const finish=(stop:string,tee:string|null=null,port:string|null=null)=>({
+      spanIds:[...seen],spanMm,wallHold,stop,tee,port
+    });
+    while(!seen.has(id)){
+      seen.add(id);
+      const pipe=bySpan.get(id)!;
+      spanMm+=pipe.spanMm;
+      wallHold||=pipe.wallHold;
+      at=key(pipe.a)===at?key(pipe.b):key(pipe.a);
+      if(at===origin)return finish('Loop');
+      const fitting=byNode.get(at);
+      const tee=fitting&&byTee.get(fitting);
+      const fixtures=terminals.get(at);
+      if(tee)return finish(fixtures?'Tee at fixture '+[...fixtures].join(', '):'Tee',tee.fitting,tee.branch===id?'branch':'run');
+      if(fixtures)return finish('Fixture '+[...fixtures].join(', '));
+      const next=links.get(at)!.filter(v=>v!==id);
+      if(next.length!==1)return finish(next.length?'Unresolved intersection':'Open end');
+      id=next[0]!;
+    }
+    return finish('Loop');
+  }
+  // Domestic Water 3f and 7a–7i. These are review references only.
+  const kitchenBasis={fixtureUnits:1.4,nominalInches:0.5,insulationMm:25.4,
+    slabOffsetMm:[127,152.4],approved:false as const};
+  const kitchenSleeves=marks.filter(m=>m.trade==='P'&&m.mode==='block'&&m.code==='SK'&&
+    /\b(?:KIT|KITCHEN) SINK\b/i.test(m.source.replace(/[^a-z0-9]+/gi,' '))).map(m=>{
+      const at=key(m.point);
+      const paths=terminals.get(at)?.has(m.handle)?(links.get(at)??[]).map(id=>trace(at,id)):[];
+      const path=paths.length===1?paths[0]:undefined;
+      const candidate=!!path&&path.stop==='Tee'&&path.port==='branch'&&!path.wallHold&&terminals.get(at)?.size===1;
+      return {fixture:m.handle,locationMm:null,diameterMm:null,paths,candidate,
+        hold:'Verify riser diagram and combined or separate hot and cold sleeves.'};
+    });
   const review=pipes.map(p=>({...p,
     startFitting:byNode.get(key(p.a))??null,endFitting:byNode.get(key(p.b))??null,
     holdReasons:[...(p.wallHold?['Wall review']:[]),...(p.shortReview?['Short span']:[]),
@@ -105,7 +145,7 @@ export function copperReview(route:ReturnType<typeof proposeRoutes>,scale:number
   const requirements=['Confirm domestic water supply and pressure zone','Confirm apartment sub-metering and riser allocation',
     'Confirm heater layout and hot supply / return scope','Verify cold water sizes from WPR sizing sheet',
     'Confirm insulation, elevation and sleeves','Check fitting codes and insertion depths'];
-  return {profile:services.cold,tees,kitchenSleeves,reserveSleeves,wallTerminals,pipes:review,fittings:schedule,requirements,approved:false as const,
+  return {profile:services.cold,tees,kitchenBasis,kitchenSleeves,reserveSleeves,wallTerminals,pipes:review,fittings:schedule,requirements,approved:false as const,
     hold:'No cutting or ordering. Spans under one inch flagged for QA. Verify source, diameters, ceiling heights, clearances, connection points and fitting catalogue with takeoffs.'};
 }
 

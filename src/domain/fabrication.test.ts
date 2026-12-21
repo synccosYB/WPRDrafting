@@ -107,3 +107,22 @@ test('tee arms are geometric, kitchen sleeve checks require explicit DWG evidenc
   assert.match(plan.dxf,/FLOW TBD/);
   assert.match(plan.svg,/FLOW TBD/);
 });
+test('only a dedicated branch arm is a candidate and no sleeve or size is inferred',()=>{
+  const marks:Geometry['marks']=[[0,0],[10,0],[20,0],[10,10]].map(([x,y],i)=>({
+    point:{x:x!,y:y!},source:i===1?'sink':'KIT-SINK',mode:'block',trade:'P',code:'SK',handle:'K'+i}));
+  const model={...g,marks,walls:[]};
+  const route=proposeRoutes(model,'P');
+  // A fixture placed at the tee makes its assignment ambiguous.
+  const review=copperReview(route,10,marks);
+  assert.ok(review.kitchenSleeves.every(k=>!k.candidate));
+  const branch={...route,branches:[
+    {from:'K0',to:'K2',points:[marks[0]!.point,marks[2]!.point],crossings:[]},
+    {from:'K3',to:'K2',points:[marks[3]!.point,marks[1]!.point,marks[2]!.point],crossings:[]}
+  ]};
+  const traced=copperReview(branch,10,marks);
+  assert.deepEqual(traced.kitchenSleeves.filter(k=>k.candidate).map(k=>k.fixture),['K3']);
+  assert.equal(traced.kitchenSleeves[2]!.paths[0]!.spanMm,100);
+  assert.ok(traced.kitchenSleeves.every(k=>k.diameterMm===null&&k.locationMm===null));
+  const held=copperReview({...branch,branches:branch.branches.map(b=>({...b,nearWallMm:1.9}))},10,marks);
+  assert.ok(held.kitchenSleeves.every(k=>!k.candidate));
+});

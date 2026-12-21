@@ -15,7 +15,7 @@ export const atPoint=(d:Pick<Decision,'xMm'|'yMm'>,g:Geometry)=>({x:d.xMm/g.mmPe
 type Terminal=Geometry['marks'][number];
 type Branch={approvedOpening?:{point:XY;wall:string};alternative?:string;from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number;wallEnds?:string[];interiorHold?:boolean};
 const systems:Record<string,{name:string;codes:string[];supply:string;root?:string}>={
-  P:{name:'Cold water',codes:['SK','WC','TB','SH'],supply:'water service'},
+  P:{name:'Cold water',root:'WS',codes:['SK','WC','TB','SH'],supply:'water service'},
   M:{name:'Supply air',codes:['SA'],root:'AH',supply:'air handler'},
   E:{name:'Lighting',codes:['LT'],root:'PN',supply:'panel'},
   FP:{name:'Sprinkler branch',codes:['SP'],supply:'fire riser'}

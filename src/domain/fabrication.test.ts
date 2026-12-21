@@ -1,3 +1,4 @@
+import {demandReview} from './demand.ts';
 import {domesticPlan} from './domestic.ts';
 import {verticalPlan} from './vertical.ts';
 import {kitchenBranches} from "./kitchen.ts";
@@ -195,4 +196,27 @@ test('coordinated bridges share a level and never infer heights or clear a hold'
   assert.ok(rows.every(c=>c.upper===2279&&c.clear===29&&c.headroom===94&&!c.approved&&!c.holds.length));
   assert.ok(verticalPlan(review,10,{...trial,limit:2300,reach:160}).every(c=>c.holds.length===2));
   assert.ok(verticalPlan(review,10,{...trial,od:NaN}).every(c=>c.rise===null));
+});
+
+test('service direction follows the tree and downstream kitchen groups count once',()=>{
+  const marks:Geometry['marks']=[[0,0],[10,10],[20,10],[30,0]].map(([x,y],i)=>({
+    point:{x:x!,y:y!},source:i===0?'DCW supply inlet':i===3?'sink':'KIT-SINK',mode:'block',trade:'P',code:i===0?'WS':'SK',handle:'T'+i}));
+  const r=proposeRoutes({...g,marks,walls:[]},'P');
+  assert.equal(r.branches[0]!.from,'T0');
+  const point=(i:number)=>marks[i]!.point;
+  r.branches=[
+    {from:'T3',to:'T0',points:[point(3),point(0)],crossings:[]},
+    ...[1,2].map(i=>({from:'T'+i,to:'T3',points:[point(i),{x:i*10,y:0},point(3)],crossings:[]}))
+  ];
+  const w=copperReview(r,10,marks),plan=domesticPlan(w,[],'A',[]);
+  const d=demandReview(plan,w,marks);
+  assert.equal(d.traced,2.8);
+  assert.equal(d.unknown,0);
+  assert.equal(d.arrows.find(a=>a.from.x===0)?.combined,2.8);
+  assert.equal(d.arrows.find(a=>a.from.x===10&&a.to.x===20)?.combined,1.4);
+  for(const set of [marks.slice(1),[...marks,{...marks[0]!,handle:'WS2'}]]){
+    const trial=demandReview(plan,w,set);
+    assert.equal(trial.arrows.length,2);
+    assert.ok(trial.arrows.every(a=>a.basis==='branch'&&a.to.y===10));
+  }
 });

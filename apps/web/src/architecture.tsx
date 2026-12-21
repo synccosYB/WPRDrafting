@@ -154,6 +154,13 @@ function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomL
     </details>}
     {plan.fabrication&&<details>
       <summary>Copper branch review · {plan.fabrication.tees.length} tees · {plan.fabrication.kitchenSleeves.length} kitchen sleeve checks · {plan.fabrication.topology.loops} loops · {plan.fabrication.topology.crossings.length} crossing holds</summary>
+      {plan.demand&&<details>
+        <summary>Fixture units and supply · {plan.demand.potential} potential combined FU · {plan.demand.unknown} spans without direction</summary>
+        <p>{plan.demand.status}. Blue arrows show proposed directions only. All feeds remain on hold.</p>
+        <p>Kitchens {plan.demand.kitchen} combined FU ({plan.demand.traced} traced to tees). Bathroom labels {plan.demand.bath} combined FU or {plan.demand.single} for one service.</p>
+        <p>Assumes one group per bathroom label and a common cold and heater feed. Verify groups, other fixtures and supply zones. Unassigned loads are excluded from span totals. Do not size mains from this estimate.</p>
+        {plan.demand.arrows.map(a=><p key={a.id}>{a.id} · {a.basis} trial · {a.combined?a.combined+' combined kitchen FU downstream':'Demand unknown'}</p>)}
+      </details>}
       {plan.domestic&&<details>
         <summary>WPR first pass · {plan.domestic.kitchens.length} kitchen branches · {plan.domestic.bathrooms.length} bathroom labels · {plan.domestic.unsized} spans awaiting sizing</summary>
         <p>Domestic Water §7 · Trial centre lines {domesticRules.slabOffsetMm.join('–')} mm below slab. Lower crossing spans need a calculated drop. Confirm the slab datum, ceiling space and fitting clearance. No fabrication release.</p>

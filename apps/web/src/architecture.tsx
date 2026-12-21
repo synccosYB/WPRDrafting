@@ -134,12 +134,13 @@ function TradeDraft({geometry,sheet,index,register,prompts}:{prompts:Question[];
     {simulate&&<p role="status"><strong>Simulation only · {plan.routing.suggested.length} DWG suggestions · {plan.checks.length} held paths.</strong> Entry points may shift to avoid walls. Heights and openings are unverified. No answers saved.</p>}
     {plan.routing.branches.filter(b=>b.alternative).map(b=><p key={b.from+'-'+b.to}>
       {b.from} → {b.to} · {b.alternative}
+      {b.approvedOpening&&<span> · Wall {b.approvedOpening.wall} · Opening only</span>}
       {plan.checks.find(c=>c.from===b.from&&c.to===b.to)?.contacts.map((c,i)=><span key={i}> · Wall {c.wall} · X {c.xMm.toFixed(3)} Y {c.yMm.toFixed(3)} mm</span>)}
     </p>)}
     <strong>{blocks} CAD references · {plan.marks.length-blocks} proposed symbols</strong>
     <p>Blue shows block origins. Orange shows conceptual room placements. {geometry.skipped} regions withheld. Partial wall reference only. No sizing or coverage verification.</p>
     <strong>{plan.routing.name} · {plan.routing.branches.length} schematic paths · On hold</strong>
-    <p>Dashed lines show unverified routes. Red paths contact mapped walls. Purple paths fall within the 2 mm uncertainty band and remain on hold. Crosses mark contacts. No elevations or penetrations verified.</p>
+    <p>Dashed lines show unverified routes. Red paths contact mapped walls. Purple paths fall within the 2 mm uncertainty band and remain on hold. Crosses mark contacts. Only explicitly approved openings are released from wall review. All other checks remain required.</p>
     <p>{plan.routing.holds.join(' ')} {plan.routing.skipped.length} symbols outside this routing scope. Independent 2 mm checks required.</p>
     {!!plan.checks.length&&<details><summary>Held paths · {plan.checks.length}</summary>
       <p>Source wall handles and local sheet millimetres. These are review points only.</p>

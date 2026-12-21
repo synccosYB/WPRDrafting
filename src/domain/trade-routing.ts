@@ -1,14 +1,18 @@
 import {gridToleranceMm} from './grid-alignment.ts';
 import type {Geometry,XY} from './trade-drawing.ts';
 
-export type Decision={xMm:number;yMm:number;zMm:number;reference:string};
+export type Opening={
+  wall:string;submittedBy:string;state:'pending'|'approved'|'rejected';
+  reviewedBy?:string;engineer?:string;reason?:string;
+};
+export type Decision={opening?:Opening;xMm:number;yMm:number;zMm:number;reference:string};
 export type Answers=Record<string,Decision>;
 export const inletKey=(trade:string,h:string)=>trade+'/inlet/'+h;
 export const entryKey=(trade:string,a:string,b:string)=>trade+'/entry/'+a+'/'+b;
 export type PreviewPoints=Record<string,Pick<Decision,'xMm'|'yMm'>>;
 export const atPoint=(d:Pick<Decision,'xMm'|'yMm'>,g:Geometry)=>({x:d.xMm/g.mmPerPoint,y:-d.yMm/g.mmPerPoint});
 type Terminal=Geometry['marks'][number];
-type Branch={alternative?:string;from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number;wallEnds?:string[];interiorHold?:boolean};
+type Branch={approvedOpening?:{point:XY;wall:string};alternative?:string;from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number;wallEnds?:string[];interiorHold?:boolean};
 const systems:Record<string,{name:string;codes:string[];supply:string;root?:string}>={
   P:{name:'Cold water',codes:['SK','WC','TB','SH'],supply:'water service'},
   M:{name:'Supply air',codes:['SA'],root:'AH',supply:'air handler'},
@@ -280,8 +284,23 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
       const a=adjusted(edge.a),b=adjusted(edge.b);
       const key=entryKey(trade,a.handle,b.handle),entry=input(key);
       let branch:Branch|null=null;
-      if(entry){
-
+      const record=answers[key];
+      if(record?.opening){
+        const candidate=openingRoute(g,trade,key);
+        const decision=record.opening;
+        if(candidate&&decision.wall===candidate.wall&&
+          distance(candidate.branch.points[0]!,a.point)===0&&distance(candidate.branch.points.at(-1)!,b.point)===0&&
+          Math.hypot(record.xMm-candidate.xMm,record.yMm-candidate.yMm)<=gridToleranceMm){
+          branch=candidate.branch;
+          if(decision.state==='approved'&&decision.reviewedBy&&decision.reviewedBy!==decision.submittedBy&&
+             decision.engineer?.trim()&&decision.reason?.trim()&&record.reference.trim()&&Number.isFinite(record.zMm)){
+            branch={...branch,alternative:'Engineering opening approved',approvedOpening:{wall:candidate.wall,point:branch.crossings[0]!},crossings:[]};
+          }
+        }else{
+          holds.push('Opening geometry changed. Reopen and resubmit '+key+'.');
+          branch=connect(a,b,g);
+        }
+      }else if(entry){
         const via={...b,point:atPoint(entry,g)};
         const left=connect(a,via,g),right=connect(via,b,g);
         if(left&&right){
@@ -392,4 +411,26 @@ function perpendicular(branch:Branch,g:Geometry):Branch|null{
       return {from:branch.from,to:branch.to,points,crossings,alternative:'Perpendicular entry · opening approval required'};
   }
   return null;
+}
+
+// Rebuild from the original route and its suggested contact, never from
+// submitted coordinates. Neither pass includes decisions, so no recursion.
+export function openingRoute(g:Geometry,trade:string,key:string):{branch:Branch;wall:string;xMm:number;yMm:number}|null{
+  if(trade!=='E'&&trade!=='FP')return null;
+  const match=(b:Branch)=>entryKey(trade,b.from,b.to)===key;
+  const base=proposeRoutes(g,trade).branches.find(match);
+  const contact=base?.crossings[0];
+  if(!contact||!base||!g.marks.some(m=>m.handle===base.to&&m.trade===trade&&m.mode==='concept'&&/^REFUSE$/i.test(m.source.trim())))return null;
+  const preview={[key]:contactPoint(contact,g)};
+  const branch=proposeRoutes(g,trade,{},preview).branches.find(match);
+  if(!branch?.alternative||branch.crossings.length!==1)return null;
+  const hit=branch.crossings[0]!;
+  const index=g.walls.findIndex(w=>inspect(branch.points,[w])?.length===1);
+  const wall=g.wallHandles?.[index];
+  if(!wall)return null;
+  return {branch,wall,...contactPoint(hit,g)};
+}
+
+export function contactPoint(p:XY,g:Geometry){
+  return {xMm:Number((p.x*g.mmPerPoint).toFixed(4)),yMm:Number((-p.y*g.mmPerPoint).toFixed(4))};
 }

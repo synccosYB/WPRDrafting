@@ -1,10 +1,10 @@
 import {useMemo,useState} from 'react';
 import type {Geometry,XY} from '../../../src/domain/trade-drawing.ts';
-import type {Question,Register} from '../../../src/domain/clarifications.ts';
+import type {OpeningAction,Question,Register} from '../../../src/domain/clarifications.ts';
 import type {Decision} from '../../../src/domain/trade-routing.ts';
 import {validateDecision,suggestPoint} from '../../../src/domain/clarifications.ts';
 import {useWrite} from './api.ts';
-import {proposeRoutes} from '../../../src/domain/trade-routing.ts';
+import {openingRoute,proposeRoutes} from '../../../src/domain/trade-routing.ts';
 
 export function Clarifications({path,g,prompts,register,onSave}:{path:string;g:Geometry;prompts:Question[];register:Register;onSave:(r:Register,trade:string)=>void}){
   const writer=useWrite();
@@ -12,26 +12,37 @@ export function Clarifications({path,g,prompts,register,onSave}:{path:string;g:G
   const [message,notify]=useState('');
   const [error,fail]=useState('');
   const q=prompts.find(p=>p.key===selected)??prompts[0];
+  const candidate=useMemo(()=>q?.key.includes('/entry/')?openingRoute(g,q.trade,q.key):null,[q,g]);
   if(!q)return null;
   const answer=register.answers[q.key];
-  function submit(question:Question,decision:Decision|null){
+  const answered=prompts.filter(p=>{
+    const d=register.answers[p.key];
+    return d&&(!d.opening||d.opening.state==='approved');
+  }).length;
+  const pending=Object.values(register.answers).filter(d=>d.opening?.state==='pending').length;
+  function submit(question:Question,decision:Decision|null,review?:OpeningAction){
     notify('');fail('');
     const problem=decision&&validateDecision(question,decision,g);
     if(problem){fail(problem);return;}
-    void writer.run<Register>(path+'/clarifications',{source:register.source,version:register.version,question:question.key,decision},updated=>{
+    void writer.run<Register>(path+'/clarifications',{source:register.source,version:register.version,question:question.key,decision,review},updated=>{
       onSave(updated,question.trade);
       notify('Revision '+updated.version+' saved. '+question.trade+' drawing regenerated for review.');
     });
   }
   return <details>
-    <summary>Engineering clarifications · {prompts.filter(p=>register.answers[p.key]).length} of {prompts.length} answered</summary>
+    <summary>Engineering clarifications · {answered} of {prompts.length} answered{pending>0&&" · "+pending+" pending engineering review"}</summary>
     <p>Answers update review drawings only. Independent 2 mm checks and engineering approval remain required.</p>
     <label className="form-field">Question
       <select style={{maxWidth:"100%"}} value={q.key} disabled={writer.busy} onChange={e=>{setSelected(e.target.value);fail('');notify('');writer.clearError();}}>
-        {prompts.map(p=><option key={p.key} value={p.key}>{register.answers[p.key]?'Answered':'Open'} · {p.trade} · {p.title}</option>)}
+        {prompts.map(p=><option key={p.key} value={p.key}>{register.answers[p.key]?.opening?.state??(register.answers[p.key]?'Answered':'Open')} · {p.trade} · {p.title}</option>)}
       </select>
     </label>
     <p><strong>{q.title}</strong> {q.paths.length} affected paths · {q.paths.join(', ')}</p>
+    {(candidate||answer?.opening)&&<OpeningPanel key={register.source+q.key+register.version} candidate={candidate} g={g}
+      answer={answer} actor={register.actorId} disabled={!register.canEdit||writer.busy}
+      send={action=>submit(q,null,action)}/>}
+    {!answer?.opening&&<>
+    {candidate&&<p>Manual point selection below updates routing only. It cannot approve an opening.</p>}
     <p>{q.walls.length?'Wall handles '+q.walls.join(', ')+'. First contact':'Block origin'} · X {(q.origin.x*g.mmPerPoint).toFixed(3)} · Y {(-q.origin.y*g.mmPerPoint).toFixed(3)} mm.</p>
     <p>Use absolute sheet coordinates in mm from the upper left, X right and Y up. Z is the center height above the floor. Cite the detail or field measurement.</p>
     <form key={register.source+q.key+':'+register.version} onSubmit={e=>{
@@ -48,6 +59,7 @@ export function Clarifications({path,g,prompts,register,onSave}:{path:string;g:G
         {register.canEdit&&answer&&<button type="button" onClick={()=>submit(q,null)}>Reopen and regenerate</button>}
       </fieldset>
     </form>
+    </>}
     {!register.canEdit&&<p>Drawing reviewer access is required to answer.</p>}
     {(error||writer.error)&&<p role="alert">{error||writer.error}</p>}
     {message&&<p role="status">{message}</p>}
@@ -115,4 +127,63 @@ function PointPicker({g,q,answers,disabled}:{g:Geometry;q:Question;answers:Regis
       <label className="form-field">Y mm<input style={{minWidth:0,width:"100%",boxSizing:"border-box"}} name="y" required type="number" step="any" value={y} onChange={e=>setY(e.target.value)}/></label>
     </div>
   </>;
+}
+
+function OpeningPanel({candidate,g,answer,actor,disabled,send}:{
+  candidate:ReturnType<typeof openingRoute>;g:Geometry;answer:Decision|undefined;actor:string|undefined;
+  disabled:boolean;send:(action?:OpeningAction)=>void;
+}){
+  const review=answer?.opening;
+  const stale=review&&(!candidate||candidate.wall!==review.wall||candidate.xMm!==answer?.xMm||candidate.yMm!==answer?.yMm);
+  const eligible=review?.state==='pending'&&actor&&actor!==review.submittedBy;
+  const radius=550/g.mmPerPoint;
+  const hit=candidate?.branch.crossings[0];
+  const line=(points:XY[])=>'M'+points.map(p=>p.x+' '+p.y).join('L');
+  return <section aria-label="Engineering opening review" style={{background:'#eef5ff',padding:12,borderRadius:8,overflowWrap:'anywhere'}}>
+    <strong>REFUSE room · Engineering opening · {stale?'Recheck required':review?.state??'On hold'}</strong>
+    {candidate&&hit&&<>
+      <p>Alternative route · Wall {candidate.wall} · X {candidate.xMm} · Y {candidate.yMm} mm</p>
+      <svg aria-label="Proposed opening on alternative route" style={{width:'100%',height:200,display:'block',background:'white'}}
+        viewBox={[hit.x-radius,hit.y-radius,radius*2,radius*2].join(' ')}>
+        <g fill="none">
+          <path d={g.walls.map(line).join('')} stroke="#667587" strokeWidth={radius/70}/>
+          <path d={g.walls.filter((_,i)=>g.wallHandles?.[i]===candidate.wall).map(line).join('')} stroke="#c45308" strokeWidth={radius/35}/>
+          <path d={line(candidate.branch.points)} stroke="#5437a7" strokeWidth={radius/35}/>
+          <circle cx={hit.x} cy={hit.y} r={radius/10} stroke="#ae1834" strokeWidth={radius/40}/>
+        </g>
+      </svg>
+    </>}
+    <p>Approval covers this opening only. Verify elevation, sleeve, firestopping and service clearance. Independent 2 mm checks remain required.</p>
+    {answer&&<p>Submitted height {answer.zMm} mm · {answer.reference}</p>}
+    {review?.engineer&&<p>Engineer {review.engineer} · {review.reason}</p>}
+    {answer&&!review&&<p>Reopen the manual answer to submit the alternative crossing.</p>}
+    {review?.state==='pending'&&!eligible&&<p>Waiting for another authorized reviewer to record the engineering decision.</p>}
+    {candidate&&!stale&&(!answer||eligible)&&<form onSubmit={e=>{
+      e.preventDefault();
+      const data=new FormData(e.currentTarget);
+      if(!answer){
+        send({action:'submit',wall:candidate.wall,xMm:candidate.xMm,yMm:candidate.yMm,zMm:Number(data.get('height')),reference:String(data.get('basis')).trim()});
+      }else{
+        const action=data.get('action');
+        if(action==='approve'||action==='reject')send({action,engineer:String(data.get('engineer')).trim(),reason:String(data.get('reason')).trim()});
+      }
+    }}>
+      <fieldset disabled={disabled} style={{minWidth:0}}>
+        {!answer?<>
+          <label className="form-field">Opening center above floor (mm)<input type="number" name="height" required step="any"/></label>
+          <label className="form-field">Proposal reference<input name="basis" required maxLength={500}/></label>
+          <button type="submit">Submit opening for review</button>
+        </>:<>
+          <label className="form-field">Engineer name<input name="engineer" required maxLength={160}/></label>
+          <label className="form-field">Decision reference and conditions<input name="reason" required maxLength={500}/></label>
+          <label className="form-field">Engineering decision<select name="action" required defaultValue="">
+            <option value="">Choose decision</option><option value="approve">Approve opening</option><option value="reject">Reject opening</option>
+          </select></label>
+          <label><input type="checkbox" required/> I verified the engineering decision for this exact crossing and height.</label>
+          <button type="submit">Record decision and regenerate</button>
+        </>}
+      </fieldset>
+    </form>}
+    {review&&<button type="button" disabled={disabled} onClick={()=>send()}>Reopen opening and regenerate</button>}
+  </section>;
 }

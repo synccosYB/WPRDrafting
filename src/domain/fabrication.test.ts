@@ -146,3 +146,20 @@ test('kitchen transit becomes a dedicated branch only in simulation',()=>{
   assert.deepEqual(blocked,saved);
   assert.deepEqual(proposeRoutes(floor,'P'),saved);
 });
+
+test('shared run removes a cycle while a crossing without a node stays separate',()=>{
+  const route=proposeRoutes(g,'P');
+  const branch=(from:string,to:string,coords:[number,number][])=>({
+    from,to,points:coords.map(([x,y])=>({x,y})),crossings:[]});
+  route.branches=[
+    branch('A','B',[[0,0],[0,10],[10,10],[10,0],[20,0],[20,10]]),
+    branch('A','C',[[0,0],[20,0],[30,0]]),
+    branch('D','E',[[15,-5],[15,5]])];
+  const inspect=()=>copperReview(route,10).topology;
+  assert.equal(inspect().loops,1);
+  kitchenBranches(route,{...g,marks:[],walls:[]},()=>false);
+  assert.equal(inspect().loops,1);
+  kitchenBranches(route,{...g,marks:[],walls:[]},()=>true);
+  assert.equal(inspect().loops,0);
+  assert.deepEqual(inspect().crossings.map(c=>c.point),[{x:15,y:0}]);
+});

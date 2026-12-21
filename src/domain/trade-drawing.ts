@@ -44,6 +44,11 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   let teeSymbols="";
   if(fabrication){
     note({x:left,y:top+height-27},fabrication.profile.service+' / '+fabrication.profile.material+' / LEVEL / QA ONLY - NO CUTS',6,'P-CW-QA');
+    for(const [i,c] of fabrication.topology.crossings.entries()){
+      const label="PX-"+(i+1)+" / "+c.horizontal+" x "+c.vertical+" / "+(c.related?"SHARED TERMINAL":"SEPARATE ROUTES")+" / HOLD - VERIFY ELEVATIONS AND CLEARANCE";
+      note(c.point,label,3,"P-CW-CROSSING-REVIEW");
+      teeSymbols+='<circle cx="'+c.point.x+'" cy="'+c.point.y+'" r="4" fill="none" stroke="#be123c"><title>'+escapeXml(label)+'</title></circle>';
+    }
     const tees=new Map(fabrication.tees.map(t=>[t.fitting,t]));
     for(const f of fabrication.fittings){
       const t=tees.get(f.id);

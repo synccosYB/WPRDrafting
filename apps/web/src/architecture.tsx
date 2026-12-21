@@ -126,6 +126,9 @@ function TradeDraft({geometry,sheet,index}:{geometry:Geometry;sheet:Sheet;index:
       <summary>Fabrication review · {plan.fabrication.pipes.length} spans · {plan.fabrication.fittings.length} candidate fittings</summary>
       <p>{plan.fabrication.profile.service} · {plan.fabrication.profile.palette} · {plan.fabrication.profile.material} · Level in ceiling void</p>
       <p>{plan.fabrication.hold}</p>
+      <details><summary>Wall connection checks · {plan.fabrication.wallTerminals.length} source blocks</summary>
+        {plan.fabrication.wallTerminals.map(t=><p key={t.handle}>{t.handle} · {plan.marks.find(m=>m.handle===t.handle)?.source} · {t.paths.length} paths · {t.spanIds.length} affected spans. {t.evidenceNeeded}</p>)}
+      </details>
       <details><summary>Required confirmations</summary><ul>{plan.fabrication.requirements.map(item=><li key={item}>{item}</li>)}</ul></details>
       <details><summary>Fittings and connected spans</summary>
         {plan.fabrication.fittings.map(f=><p key={f.id}>{f.id} · {f.kind} · {f.spanIds.join(', ')}</p>)}
@@ -135,7 +138,7 @@ function TradeDraft({geometry,sheet,index}:{geometry:Geometry;sheet:Sheet;index:
       <tbody>{plan.fabrication.pipes.map(p=><tr key={p.id}><td>{p.id}</td><td>{p.refs.join(', ')}</td><td>{p.spanMm.toFixed(2)}{p.shortReview?' · Check fitting':''}</td><td>{p.wallHold?'Conflict on path':'Check clearance'}</td></tr>)}</tbody></table>
     </details>}
     <details><summary>Route review</summary>
-      {plan.routing.branches.map((b,i)=><p key={i}>{b.from} → {b.to} · {b.nearWallMm!==undefined?'Hold · '+b.nearWallMm.toFixed(3)+' mm to wall':b.crossings.length+' wall contacts'}</p>)}
+      {plan.routing.branches.map((b,i)=><p key={i}>{b.from} → {b.to} · {b.nearWallMm!==undefined?'Hold · '+b.nearWallMm.toFixed(3)+' mm to wall'+(b.wallEnds?.length?' · End '+b.wallEnds.join(', '):'')+(b.interiorHold?' · Check bends':''):b.crossings.length+' wall contacts'}</p>)}
       <p>Unrouted handles {plan.routing.omitted.join(', ')||'—'}</p>
       <p>Outside scope {plan.routing.skipped.join(', ')||'—'}</p>
     </details>

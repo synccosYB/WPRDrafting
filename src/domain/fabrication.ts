@@ -72,9 +72,15 @@ export function copperReview(route:ReturnType<typeof proposeRoutes>,scale:number
     startFitting:byNode.get(key(p.a))??null,endFitting:byNode.get(key(p.b))??null,
     holdReasons:[...(p.wallHold?['Wall review']:[]),...(p.shortReview?['Short span']:[]),
       'WPR calculator size','Approved end allowances','Ceiling elevation']}));
+  const wallTerminals=[...new Set(route.branches.flatMap(b=>b.wallEnds??[]))].map(handle=>{
+    const paths=route.branches.filter(b=>b.wallEnds?.includes(handle)).map(b=>b.from+'-'+b.to);
+    const spanIds=review.filter(p=>p.refs.some(ref=>paths.includes(ref))).map(p=>p.id);
+    return {handle,paths,spanIds,verified:false as const,
+      evidenceNeeded:'Confirm actual water connection, wall face and mounting offset independently of the block origin.'};
+  });
   const requirements=['Confirm domestic water supply and pressure zone','Confirm apartment sub-metering and riser allocation',
     'Confirm heater layout and hot supply / return scope','Verify cold water sizes from WPR sizing sheet',
     'Confirm insulation, elevation and sleeves','Check fitting codes and insertion depths'];
-  return {profile:services.cold,pipes:review,fittings:schedule,requirements,approved:false as const,
+  return {profile:services.cold,wallTerminals,pipes:review,fittings:schedule,requirements,approved:false as const,
     hold:'No cutting or ordering. Spans under one inch flagged for QA. Verify source, diameters, ceiling heights, clearances, connection points and fitting catalogue with takeoffs.'};
 }

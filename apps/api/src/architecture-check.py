@@ -25,3 +25,16 @@ with tempfile.TemporaryDirectory() as folder:
     doc.saveas(path)
     data=architecture_scan(ezdxf.readfile(path))
 assert sorted(h['reason'] for h in data['hits'])==['LOBBY','PARKING','REFUSE ROOM']
+finder=architecture_scan.__globals__["room_finder"]
+from ezdxf.math import Vec2
+def room(gap):
+    d=ezdxf.new("R2010")
+    d.header["$INSUNITS"]=4
+    d.layers.add("A-WALL")
+    for start,end in [((0,0),(4000,0)),((4000,0),(4000,3000)),((4000,3000),(gap,3000)),((0,3000),(0,0))]:
+        d.modelspace().add_line(start,end,dxfattribs={"layer":"A-WALL"})
+    return finder(d,lambda e:True,lambda p:dict(x=p.x,y=p.y))(Vec2(2000,1500))
+assert room(0)["width"]==4000 and room(0)["depth"]==3000
+assert room(900)["gap"]==900
+assert room(1800) is None
+assert room(900)["edgeGaps"]==[0,0,900,0]

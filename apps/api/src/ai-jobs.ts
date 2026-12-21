@@ -198,7 +198,8 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
     }
     const earlierFixtures = combineAiBatches(job.batches, offset)?.fixtures.map(({ type, room, point }) => ({ type, room, point }));
     const rules = job.pin.ruleVersions?.map(({ instruction }) => instruction);
-    const [baseline] = rules?.length && job.pin.baseRevision
+    const includeBaseline = job.pin.referenceMode !== 'source' && Boolean(rules?.length);
+    const [baseline] = includeBaseline && job.pin.baseRevision
       ? await db.select({ objects: floorRevisions.objects }).from(floorRevisions)
         .where(and(eq(floorRevisions.floorId, floor.id), eq(floorRevisions.number, job.pin.baseRevision))) : [];
     const registration=job.pin.registration;
@@ -209,7 +210,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
       '\nCross-sheet registration failed the 2 mm limit. Evidence review only. No coordinate transfer. Identify conflicts and missing anchors.';
     const response = await runtime.provider.detect({ image, references: [...inputs.values()], earlierFixtures,
       sheetContext: { floor: floor.name, title: plan.title, sourceName: plan.sourceName, range: plan.floorRange },
-      rules, baseline: rules?.length ? baseline?.objects ?? [] : undefined, prompt: measuredPrompt((job.pin.agent==='plan-analyst'?'Plan Analyst evidence review only. Identify visible fixture evidence and unresolved questions; do not claim approval or installation readiness. ':'')+job.prompt + alignmentContext + batchContext(job.pin, job.batches), rules, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale), signal: AbortSignal.timeout(120_000) });
+      rules, baseline: includeBaseline ? baseline?.objects ?? [] : undefined, prompt: measuredPrompt((job.pin.agent==='plan-analyst'?'Plan Analyst evidence review only. Identify visible fixture evidence and unresolved questions; do not claim approval or installation readiness. ':'')+job.prompt + alignmentContext + batchContext(job.pin, job.batches), rules, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale), signal: AbortSignal.timeout(120_000) });
     const output = parseDetection(response.output);
     if (rules?.some(rule => /\b(center|centre|midpoint)\b/i.test(rule))) refineCenters(output.fixtures, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale);
     if (inputs.size) refineDrainLocations(output.fixtures, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale);

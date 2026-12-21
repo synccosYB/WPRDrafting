@@ -552,6 +552,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
     from shapely.geometry import Polygon
     from shapely.ops import polylabel
     rules = [
+        ("P", "WS", r"^\s*(?:P )?(?:DOMESTIC (?:COLD )?WATER (?:SERVICE (?:ENTRY|INLET)|SUPPLY INLET)|DCW (?:SERVICE ENTRY|SUPPLY INLET))\s*$"),
         ("P", "HY", r"\bWALL HYDRANT\b"),
         ("P", "SG", r"\bSTEAM GENERATOR\b"),
         ("P", "HS", r"\bHAND ?SHOWER\b"),

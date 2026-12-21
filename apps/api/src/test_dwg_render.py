@@ -39,12 +39,14 @@ class TradePlanTests(unittest.TestCase):
         for name,layer in [('Tub screen','P-FIXT'),('Cabinets - Sink','P-FIXT'),
                            ('Sink','P-FIXT'),('Dryer Box','M-EQPM'),
                            ('Panel','E-EQPM'),('Sprinkler head','FP-EQPM'),
-                           ('Toilet','P-HIDDEN')]:
+                           ('Toilet','P-HIDDEN'),('DCW SUPPLY INLET','P-WATR'),
+                           ('DCW SUPPLY INLET TAG','P-WATR'),('Fire Water Service Entry','P-WATR'),
+                           ('Domestic water service inlet','P-HIDDEN')]:
             doc.blocks.new(name)
             model.add_blockref(name,(2,3),dxfattribs={'layer':layer})
         result=renderer.trade_geometry(doc,model,lambda e:e.dxf.layer!='P-HIDDEN',
             lambda p:dict(x=p.x,y=p.y),[],1)
-        self.assertEqual([m['code'] for m in result['marks']],['SK','DB','PN','SP'])
+        self.assertEqual([m['code'] for m in result['marks']],['SK','DB','PN','SP','WS'])
         self.assertTrue(all(m['mode']=='block' for m in result['marks']))
 
 

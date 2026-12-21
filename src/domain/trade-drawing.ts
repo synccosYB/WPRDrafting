@@ -41,9 +41,20 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
     return '<g><title>'+escapeXml(text)+'</title><circle cx="'+point.x+'" cy="'+point.y+'" r="8" fill="none" stroke="#6b28ad" stroke-width="2"/><text x="'+(point.x+9)+'" y="'+(point.y+9)+'" font-size="6">'+escapeXml(text)+'</text></g>';
   }).join('');
   const fabrication=trade==='P'?copperReview(routing,g.mmPerPoint,marks):null;
+  let teeSymbols="";
   if(fabrication){
     note({x:left,y:top+height-27},fabrication.profile.service+' / '+fabrication.profile.material+' / LEVEL / QA ONLY - NO CUTS',6,'P-CW-QA');
-    for(const f of fabrication.fittings)note(f.point,f.id+' '+f.kind,3,'P-CW-FITTING-REVIEW');
+    const tees=new Map(fabrication.tees.map(t=>[t.fitting,t]));
+    for(const f of fabrication.fittings){
+      const t=tees.get(f.id);
+      const label=f.id+' '+f.kind+(t?' / RUN '+t.run.join(' + ')+' / BR '+t.branch+' / FLOW TBD':'');
+      note(f.point,label,3,'P-CW-FITTING-REVIEW');
+      if(t)teeSymbols+='<circle cx="'+f.point.x+'" cy="'+f.point.y+'" r="3" fill="#fbbf24" stroke="#603b10"><title>'+escapeXml(label)+'</title></circle>';
+    }
+    for(const item of fabrication.kitchenSleeves){
+      const m=marks.find(v=>v.handle===item.fixture)!;
+      note(m.point,'KITCHEN '+m.handle+' / SLEEVE SET-OUT PENDING',3,'P-CW-SLEEVE-REVIEW');
+    }
   }
   const checks=connectionChecks(g,routing);
   const routeTitle=routing.name+' / schematic only / '+routing.holds.join(' ');
@@ -81,7 +92,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   }).join('');
   cad.push('0','ENDSEC','0','EOF');
   const legend=[...new Set(marks.map(m=>m.code+' '+names[m.code]))].join('   /   ');
-  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[left-20,top-55,width,height+55].join(' ')+'" font-family="sans-serif"><rect x="'+(left-20)+'" y="'+(top-55)+'" width="'+width+'" height="'+(height+55)+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+annotations+'</svg>';
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[left-20,top-55,width,height+55].join(' ')+'" font-family="sans-serif"><rect x="'+(left-20)+'" y="'+(top-55)+'" width="'+width+'" height="'+(height+55)+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+teeSymbols+annotations+'</svg>';
   return {checks,fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
 }
 

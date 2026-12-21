@@ -67,6 +67,25 @@ export function copperReview(route:ReturnType<typeof proposeRoutes>,scale:number
   }
   const schedule=fittings.map((f,i)=>({...f,id:'CF-'+(i+1),spanIds:links.get(key(f.point))!,
     catalogueId:null,takeoffMm:null,approved:false as const}));
+  // Domestic water 7d. Identify the straight pair without guessing flow.
+  const bySpan=new Map(pipes.map(p=>[p.id,p]));
+  const tees=schedule.filter(f=>f.kind==='Tee').map(f=>{
+    const axes=f.spanIds.map(id=>{
+      const p=bySpan.get(id)!;
+      return {id,horizontal:p.a.y===p.b.y};
+    });
+    const horizontal=axes.filter(a=>a.horizontal).length===2;
+    const run=axes.filter(a=>a.horizontal===horizontal).map(a=>a.id);
+    const branch=axes.find(a=>a.horizontal!==horizontal)!.id;
+    return {fitting:f.id,run,branch,runIn:null,runOut:null,
+      hold:'Confirm flow, then size run in, run out and branch in that order.'};
+  });
+  // Rule 3f. The fixture is a reference only, never a sleeve coordinate.
+  const kitchenSleeves=marks.filter(m=>m.trade==='P'&&m.mode==='block'&&m.code==='SK'&&
+    /\b(?:KIT|KITCHEN) SINK\b/i.test(m.source.replace(/[^a-z0-9]+/gi,' '))).map(m=>({
+      fixture:m.handle,locationMm:null,diameterMm:null,
+      hold:'Verify riser diagram and combined or separate hot and cold sleeves.'
+    }));
   const byNode=new Map(schedule.map(f=>[key(f.point),f.id]));
   const review=pipes.map(p=>({...p,
     startFitting:byNode.get(key(p.a))??null,endFitting:byNode.get(key(p.b))??null,
@@ -86,6 +105,7 @@ export function copperReview(route:ReturnType<typeof proposeRoutes>,scale:number
   const requirements=['Confirm domestic water supply and pressure zone','Confirm apartment sub-metering and riser allocation',
     'Confirm heater layout and hot supply / return scope','Verify cold water sizes from WPR sizing sheet',
     'Confirm insulation, elevation and sleeves','Check fitting codes and insertion depths'];
-  return {profile:services.cold,reserveSleeves,wallTerminals,pipes:review,fittings:schedule,requirements,approved:false as const,
+  return {profile:services.cold,tees,kitchenSleeves,reserveSleeves,wallTerminals,pipes:review,fittings:schedule,requirements,approved:false as const,
     hold:'No cutting or ordering. Spans under one inch flagged for QA. Verify source, diameters, ceiling heights, clearances, connection points and fitting catalogue with takeoffs.'};
 }
+

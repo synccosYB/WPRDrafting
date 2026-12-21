@@ -1,4 +1,5 @@
-import { scanFixtures } from './plan-dwg.ts';
+import { architectural, assess } from '../../../src/domain/architecture.ts';
+import { scanFixtures, scanArchitecture } from './plan-dwg.ts';
 import { snapshot, hashText } from './building-model.ts';
 import { floorCalibrations, plumbingStudies } from './schema.ts';
 import { proposePlumbing, locateFixtures, verifyStudy } from '../../../src/domain/plumbing-study.ts';
@@ -67,6 +68,38 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     if (!storage) throw new RequestError(503, 'Plan storage is unavailable. Ask an administrator to connect the plan storage bucket.');
     return storage;
   }
+
+  async function architectureSheets(projectId:string){
+    const rows=await db.select({id:planSheets.id,number:planSheets.sheetNumber,floor:planSheets.floorRange,
+      purpose:planSheets.purpose,page:planSheets.page,sha:planFiles.dwgSha256,name:planFiles.name,cad:planFiles.cadSheets})
+      .from(planSheets).innerJoin(planSets,eq(planSets.id,planSheets.planSetId))
+      .innerJoin(planFiles,eq(planSets.fileId,planFiles.id))
+      .where(and(eq(planSets.projectId,projectId),eq(planFiles.projectId,projectId),
+        eq(planSheets.excludedFromDrafting,false),eq(planSheets.purpose,'floor_plan'),sql`${planFiles.dwgSha256} is not null`))
+      .orderBy(asc(planSheets.sheetNumber),asc(planSheets.id));
+    return rows.flatMap(r=>{
+      const layout=r.cad?.[r.page-1]?.layout;
+      if(!layout||!r.number||!r.sha||!architectural(r.number,r.name,r.sha,r.purpose))return [];
+      return [{id:r.id,number:r.number,floor:r.floor||'Floor unresolved',layout,sha:r.sha,page:r.page}];
+    });
+  }
+
+  app.get('/api/projects/:projectId/architecture',async request=>{
+    const {projectId}=readInput(projectParams,request.params);
+    await requireProject(request,projectId);
+    return architectureSheets(projectId);
+  });
+
+  app.get('/api/projects/:projectId/architecture/:sheetId',async request=>{
+    const {projectId,sheetId}=readInput(projectParams.extend({sheetId:uuid}),request.params);
+    await requireProject(request,projectId);
+    const sheet=(await architectureSheets(projectId)).find(s=>s.id===sheetId);
+    if(!sheet)throw new RequestError(404,'Architectural DWG floor sheet not found.');
+    const bytes=await requireStorage().read(`plans/projects/${projectId}/cad/${sheet.sha}.dwg`);
+    if(!bytes||digest(bytes)!==sheet.sha)throw new RequestError(409,'DWG checksum mismatch.');
+    const {hits}=await scanArchitecture(bytes,sheet.sha);
+    return assess(sheet,hits);
+  });
 
   function setFile(projectId: string, setId: string) {
     return db.select({ plan: planSets, file: planFiles }).from(planSets)

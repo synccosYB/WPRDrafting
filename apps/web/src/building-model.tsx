@@ -1,3 +1,4 @@
+import { Architecture } from './architecture.tsx';
 import { useState } from 'react';
 import type { BuildingFloorStatus } from '../../../src/domain/saved-building.ts';
 import type { CoordinatedBuilding } from '../../../src/domain/coordination.ts';
@@ -17,6 +18,7 @@ export function BuildingInventory({ projectId }: { projectId: string }) {
   const { gridStatus, floors } = state.data;
   const count = floors.reduce((n, f) => n + f.objectCount, 0);
   return <>
+    <Architecture key={projectId} projectId={projectId}/>
     <div className="actions"><span className={`status-chip ${gridStatus === 'confirmed' ? 'status-info' : 'status-warning'}`}>
       {gridStatus === 'confirmed' ? 'Shared XY grid confirmed' : gridStatus === 'stale' ? 'Grid reference needs review' : 'Shared grid not confirmed'}</span>
       <span>{count} saved objects</span><button className="secondary" onClick={state.reload}>Refresh</button></div>

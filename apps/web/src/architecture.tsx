@@ -5,7 +5,7 @@ import {Clarifications} from './clarifications.tsx';
 import type {Question,Register} from '../../../src/domain/clarifications.ts';
 import {trades} from '../../../src/domain/trade-drawing.ts';
 import { drawTrade } from '../../../src/domain/trade-drawing.ts';
-import type { Geometry } from '../../../src/domain/trade-drawing.ts';
+import type { Geometry,XY } from '../../../src/domain/trade-drawing.ts';
 import { rooms,compareRooms,spaces,areaReview } from '../../../src/domain/architecture.ts';
 import { useState } from 'react';
 import type { Assessment, Sheet } from '../../../src/domain/architecture.ts';
@@ -123,16 +123,23 @@ function Comparison({a,path,trade}:{a:Assessment;path:string;trade:number}){
 function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomLabel[];prompts:Question[];geometry:Geometry;sheet:Sheet;index:number;register:Register}){
   const [auto,automatic]=useState(true);
   const [envelope,setEnvelope]=useState<Envelope>({});
+  const [supply,setSupply]=useState<XY>();
+  const [picking,pick]=useState(false);
+  const [zoom,magnify]=useState(false);
   const [simulate,toggle]=useState(false);
   const points=previewPoints(geometry,prompts,trades[index]!,register.answers);
-  const plan=drawTrade(geometry,index,sheet,register.answers,register.version,simulate?points:{},envelope,labels);
+  const plan=drawTrade(geometry,index,sheet,register.answers,register.version,simulate?points:{},envelope,labels,supply);
   if(!plan)return <p>No supported placements on this layout. Check the source.</p>;
   const blocks=plan.marks.filter(m=>m.mode==='block').length;
   const svg='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(plan.svg);
-  const file=sheet.number+'-'+plan.trade+'-'+sheet.sha.slice(0,8)+'-R'+register.version+(simulate?'-SIMULATION':'')+'-QA';
+  const selected=plan.demand?.selected;
+  const options=plan.demand?.options??[];
+  const frame=plan.frame;
+  const view=frame&&zoom&&selected?[selected.point.x-frame[2]/8,selected.point.y-frame[3]/8,frame[2]/4,frame[3]/4]:frame;
+  const file=sheet.number+'-'+plan.trade+'-'+sheet.sha.slice(0,8)+'-R'+register.version+(simulate?'-SIMULATION':'')+(selected?'-TRIAL-'+selected.id:'')+'-QA';
   return <section aria-label="Generated trade drawing">
     <p>Clarification revision {register.version} · {plan.routing.applied.length} answers applied</p>
-    {Object.keys(points).length>0&&<button type="button" aria-pressed={simulate} onClick={()=>{setEnvelope({});toggle(!simulate)}}>
+    {Object.keys(points).length>0&&<button type="button" aria-pressed={simulate} onClick={()=>{setSupply(undefined);pick(false);magnify(false);setEnvelope({});toggle(!simulate)}}>
       {simulate?'Return to saved routes':'Simulate alternative routes'}
     </button>}
     {simulate&&<p role="status"><strong>Simulation only · {plan.routing.suggested.length} DWG suggestions · {plan.checks.length} held paths.</strong> Entry points may shift to avoid walls. Heights and openings are unverified. No answers saved.</p>}
@@ -241,7 +248,37 @@ function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomL
       <p>Unrouted handles {plan.routing.omitted.join(', ')||'—'}</p>
       <p>Outside scope {plan.routing.skipped.join(', ')||'—'}</p>
     </details>
-    <img style={{width:'100%',maxHeight:'55vh',objectFit:'contain'}} src={svg} alt={plan.trade+' preliminary drawing'}/>
+    {plan.demand&&<section aria-label="Trial water supply">
+      <strong>Water supply · review only</strong>
+      {!simulate?<p>Simulate alternative routes to test a supply point without changing the saved drawing.</p>:!options.length?
+        <p>{plan.demand.status}. Selection requires a clear connected tree without a detected service.</p>:<>
+        <div className="actions" style={{flexWrap:'wrap'}}>
+          <button type="button" aria-pressed={picking} onClick={()=>pick(!picking)}>{picking?'Hide targets':'Select supply on drawing'}</button>
+          <select aria-label="Trial supply point" value={selected?.id??''} onChange={e=>{
+            const target=options.find(o=>o.id===e.target.value);
+            setSupply(target?.point);if(!target)magnify(false);
+          }}>
+            <option value="">No trial supply</option>
+            {options.map(o=><option key={o.id} value={o.id}>{o.id} · {Math.round(o.point.x*geometry.mmPerPoint)}, {Math.round(-o.point.y*geometry.mmPerPoint)} mm</option>)}
+          </select>
+          {selected&&<>
+            <button type="button" onClick={()=>{pick(true);magnify(!zoom)}}>{zoom&&picking?'Full drawing':'Zoom to supply'}</button>
+            <button type="button" onClick={()=>{setSupply(undefined);magnify(false)}}>Clear supply</button>
+          </>}
+        </div>
+        <p role="status">{selected?'Trial '+selected.id+' · '+plan.demand.arrows.length+' directed spans · '+plan.demand.unknown+' unknown · '+plan.demand.traced+' kitchen FU traced. Bathroom feeds pending.':'Choose a highlighted pipe vertex or use the list. The trial resets when you leave this simulation.'} No service connection or approval is saved.</p>
+      </>}
+    </section>}
+    {picking&&frame&&view&&options.length>0?<svg style={{width:'100%',height:'55vh',background:'white'}} viewBox={view.join(' ')} aria-label="Supply selection drawing">
+      <image href={svg} x={frame[0]} y={frame[1]} width={frame[2]} height={frame[3]}/>
+      {options.map(o=><g key={o.id} role="button" tabIndex={0} aria-label={'Supply '+o.id} aria-pressed={o.id===selected?.id}
+        style={{cursor:'pointer'}} onClick={()=>setSupply(o.point)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setSupply(o.point)}}}>
+        <title>{o.id+' · trial supply'}</title>
+        <circle cx={o.point.x} cy={o.point.y} r={zoom?3:7} stroke="#fff" strokeWidth="1" fill={o.id===selected?.id?'#a33100':'#0069bd'}/>
+      </g>)}
+      {selected&&<g pointerEvents="none"><circle cx={selected.point.x} cy={selected.point.y} r={zoom?5:12} stroke="#a33100" fill="none" strokeWidth="2"/>
+        <text x={selected.point.x+12} y={selected.point.y-12} fontSize={zoom?7:16} fontWeight="bold" fill="#a33100">{selected.id}</text></g>}
+    </svg>:<img style={{width:'100%',maxHeight:'55vh',objectFit:'contain'}} src={svg} alt={plan.trade+' preliminary drawing'}/>}
     <p>{plan.legend}</p>
     <a download={file+'.svg'} href={svg}>Download SVG</a>{' · '}
     <a download={file+'.dxf'} href={'data:application/dxf;charset=utf-8,'+encodeURIComponent(plan.dxf)}>Download DXF (local sheet frame, mm)</a>

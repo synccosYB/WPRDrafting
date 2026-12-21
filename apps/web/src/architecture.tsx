@@ -273,7 +273,7 @@ function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomL
       <image href={svg} x={frame[0]} y={frame[1]} width={frame[2]} height={frame[3]}/>
       {options.map(o=><g key={o.id} role="button" tabIndex={0} aria-label={'Supply '+o.id} aria-pressed={o.id===selected?.id}
         style={{cursor:'pointer'}} onClick={()=>setSupply(o.point)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setSupply(o.point)}}}>
-        <title>{o.id} · trial supply</title>
+        <title>{o.id+' · trial supply'}</title>
         <circle cx={o.point.x} cy={o.point.y} r={zoom?3:7} stroke="#fff" strokeWidth="1" fill={o.id===selected?.id?'#a33100':'#0069bd'}/>
       </g>)}
       {selected&&<g pointerEvents="none"><circle cx={selected.point.x} cy={selected.point.y} r={zoom?5:12} stroke="#a33100" fill="none" strokeWidth="2"/>

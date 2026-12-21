@@ -1,3 +1,5 @@
+import { drawTrade } from '../../../src/domain/trade-drawing.ts';
+import type { Geometry } from '../../../src/domain/trade-drawing.ts';
 import { rooms,compareRooms,spaces,areaReview } from '../../../src/domain/architecture.ts';
 import { useState } from 'react';
 import type { Assessment, Sheet } from '../../../src/domain/architecture.ts';
@@ -23,7 +25,7 @@ export function Architecture({projectId}:{projectId:string}){
 }
 
 function Review({path,sheets}:{path:string;sheets:Sheet[]}){
-  const state=useLoad<Assessment>(path);
+  const state=useLoad<Assessment & {geometry?:Geometry}>(path);
   const [other,setOther]=useState('');
   const [trade,choose]=useState(0);
   if(state.error)return <div role="alert">{state.error.message} <button onClick={state.reload}>Retry</button></div>;
@@ -71,6 +73,7 @@ function Review({path,sheets}:{path:string;sheets:Sheet[]}){
     </details>
     <div className="actions" style={{flexWrap:'wrap'}}>{disciplines.map((name,i)=>
       <button type="button" key={name} className={trade===i?'primary':'secondary'} aria-pressed={trade===i} onClick={()=>choose(i)}>{name}</button>)}</div>
+    {state.data.geometry&&<TradeDraft geometry={state.data.geometry} sheet={sheet} index={trade}/>}
     <p><strong>Inputs needed</strong> · {common[trade]}</p>
     {!areas.length&&<p role="alert">No recognized room labels. Inspect the DWG for outlined text, nested blocks or missing references.</p>}
     <div style={{maxHeight:'34vh',overflowY:'auto',overflowWrap:'anywhere'}}>
@@ -105,4 +108,23 @@ function Comparison({a,path,trade}:{a:Assessment;path:string;trade:number}){
       {!p.matches.length&&<p>No overlap established. This does not confirm clearance.</p>}
     </details>)}
   </div>;
+}
+
+function TradeDraft({geometry,sheet,index}:{geometry:Geometry;sheet:Sheet;index:number}){
+  const plan=drawTrade(geometry,index,sheet);
+  if(!plan)return <p>No supported placements on this layout. Check the source.</p>;
+  const blocks=plan.marks.filter(m=>m.mode==='block').length;
+  const svg='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(plan.svg);
+  const file=sheet.number+'-'+plan.trade+'-'+sheet.sha.slice(0,8)+'-QA';
+  return <section aria-label="Generated trade drawing">
+    <strong>{blocks} CAD references · {plan.marks.length-blocks} proposed symbols</strong>
+    <p>Blue shows block origins. Orange shows conceptual room placements. {geometry.skipped} regions withheld. Partial wall reference only. No routing, sizing or coverage verification.</p>
+    <img style={{width:'100%',maxHeight:'55vh',objectFit:'contain'}} src={svg} alt={plan.trade+' preliminary drawing'}/>
+    <p>{plan.legend}</p>
+    <a download={file+'.svg'} href={svg}>Download SVG</a>{' · '}
+    <a download={file+'.dxf'} href={'data:application/dxf;charset=utf-8,'+encodeURIComponent(plan.dxf)}>Download DXF (local sheet frame, mm)</a>
+    <details><summary>Source handles</summary>
+      {plan.marks.map(m=><p key={m.handle+m.code}>{m.code} · {m.mode} · {m.handle} · {m.source}</p>)}
+    </details>
+  </section>;
 }

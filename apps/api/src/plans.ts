@@ -97,8 +97,8 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     if(!sheet)throw new RequestError(404,'Architectural DWG floor sheet not found.');
     const bytes=await requireStorage().read(`plans/projects/${projectId}/cad/${sheet.sha}.dwg`);
     if(!bytes||digest(bytes)!==sheet.sha)throw new RequestError(409,'DWG checksum mismatch.');
-    const {hits}=await scanArchitecture(bytes,sheet.sha);
-    return {...assess(sheet,hits),grids:await db.transaction(tx=>roomGrids(tx,projectId,sheetId))};
+    const {hits,drawings}=await scanArchitecture(bytes,sheet.sha);
+    return {...assess(sheet,hits),geometry:drawings?.find(g=>g.layout===sheet.layout),grids:await db.transaction(tx=>roomGrids(tx,projectId,sheetId))};
   });
 
   function setFile(projectId: string, setId: string) {

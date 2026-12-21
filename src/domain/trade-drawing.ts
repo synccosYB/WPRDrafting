@@ -1,0 +1,54 @@
+export type XY={x:number;y:number};
+export type Geometry={
+  layout:string;mmPerPoint:number;walls:[XY,XY][];skipped:number;
+  marks:{trade:string;code:string;point:XY;handle:string;source:string;mode:'block'|'concept'}[];
+};
+export const trades=['P','M','E','FP'] as const;
+const names:Record<string,string>={WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
+const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string}){
+  const trade=trades[index];
+  if(!trade||sheet.layout!==g.layout||!Number.isFinite(g.mmPerPoint)||g.mmPerPoint<=0)throw Error('Invalid drawing frame');
+  const marks=g.marks.filter(m=>m.trade===trade);
+  if(!marks.length)return null;
+  const points=[...g.walls.flat(),...marks.map(m=>m.point)];
+  const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
+  const left=Math.min(...xs),top=Math.min(...ys);
+  const width=Math.max(400,Math.max(...xs)-left+40),height=Math.max(...ys)-top+40;
+  const header=trade+' / '+sheet.number+'   QA ONLY - 2 mm checks pending - NO CONSTRUCTION';
+  const cad=['0','SECTION','2','HEADER','9','$INSUNITS','70','4','0','ENDSEC','0','SECTION','2','ENTITIES'];
+  const mm=(n:number)=>String(Number((n*g.mmPerPoint).toFixed(6)));
+  const line=(a:XY,b:XY,layer:string)=>{
+    cad.push('0','LINE','8',layer,'10',mm(a.x),'20',mm(-a.y),'11',mm(b.x),'21',mm(-b.y));
+    return 'M'+a.x+' '+a.y+'L'+b.x+' '+b.y;
+  };
+  const note=(p:XY,s:string,size:number,layer:string)=>cad.push('0','TEXT','8',layer,'10',mm(p.x),'20',mm(-p.y),'40',mm(size),'1',s.replace(/[^ -~]/g,'?'));
+  note({x:left,y:top-35},header,8,'QA');
+  note({x:left,y:top-22},sheet.sha+' / '+sheet.layout,6,'QA');
+  const base=g.walls.map(([a,b])=>line(a,b,'A-WALL-REF')).join('');
+  const symbols=marks.map(m=>{
+    const {x,y}=m.point,layer=trade+'-'+m.mode.toUpperCase()+'-'+m.code;
+    const pen=m.mode==='block'?'#005aac':'#a53b00';
+    const ring=['LT','SP','SH','DR','WC','RE'].includes(m.code);
+    const n=ring?24:4;
+    const vertices=Array.from({length:n},(_,i)=>{
+      const angle=2*Math.PI*i/n+(ring?0:Math.PI/4);
+      const r=ring?6:8;
+      return {x:x+r*Math.cos(angle),y:y+r*Math.sin(angle)};
+    });
+    let d=vertices.map((p,i)=>line(p,vertices[(i+1)%n]!,layer)).join('');
+    if(['LT','SA','EX'].includes(m.code)){
+      d+=line({x:x-4,y:y-4},{x:x+4,y:y+4},layer)+line({x:x-4,y:y+4},{x:x+4,y:y-4},layer);
+    }else{
+      d+=line({x:x-4,y},{x:x+4,y},layer);
+      if(m.code==='SP')d+=line({x,y:y-4},{x,y:y+4},layer);
+    }
+    note({x:x+7,y:y-4},m.code,6,layer);
+    cad.push('999',m.handle.replace(/[^a-zA-Z0-9]/g,''));
+    return '<g fill="'+pen+'"><title>'+escapeXml([names[m.code],m.mode,m.handle,m.source].join(' / '))+'</title><path d="'+d+'" fill="white" stroke="'+pen+'" stroke-width="1.3"/><text x="'+(x+7)+'" y="'+(y-4)+'" font-size="6" font-weight="bold">'+escapeXml(m.code)+'</text></g>';
+  }).join('');
+  cad.push('0','ENDSEC','0','EOF');
+  const legend=[...new Set(marks.map(m=>m.code+' '+names[m.code]))].join('   /   ');
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[left-20,top-55,width,height+55].join(' ')+'" font-family="sans-serif"><rect x="'+(left-20)+'" y="'+(top-55)+'" width="'+width+'" height="'+(height+55)+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+symbols+'</svg>';
+  return {svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
+}

@@ -20,7 +20,7 @@ export type CadSheet = z.infer<typeof dwgSheets>[number];
 
 const drawing = z.object({
   layout:z.string(),mmPerPoint:z.number().positive(),skipped:z.number().int().nonnegative(),
-  walls:z.array(z.tuple([point,point])).max(30000),
+  walls:z.array(z.tuple([point,point])).max(30000),wallHandles:z.array(z.string()).max(30000).optional(),
   marks:z.array(z.object({trade:z.string(),code:z.string(),point,handle:z.string(),source:z.string(),mode:z.enum(['block','concept'])})).max(5000),
 });
 const hits = z.object({drawings:z.array(drawing).max(20).optional(),dimensions:z.array(z.object({layout:z.string(),handle:z.string(),label:z.string(),native:z.number(),delta:z.number(),step:z.number(),explained:z.boolean()})).max(40000),hits:z.array(z.object({layout:z.string(),kind:z.string(),handle:z.string(),point,region:z.object({supplemental:z.boolean(),layers:z.array(z.string()),printed:z.array(z.object({handle:z.string(),sqft:z.number().nonnegative()})),rings:z.array(z.array(point).min(3).max(4096)).nonempty(),area:z.number().positive(),curved:z.boolean(),doors:z.array(z.object({handle:z.string(),width:z.number().positive()})),walls:z.array(z.string())}).nullish(),room:z.object({points:z.array(point).length(4),width:z.number().positive(),depth:z.number().positive(),gap:z.number().nonnegative(),edgeGaps:z.array(z.number().nonnegative()).length(4),walls:z.array(z.string())}).nullish(),reason:z.string(),check:point.nullable(),method:z.string()})).max(10000)});

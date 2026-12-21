@@ -570,6 +570,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         ("FP", "SP", r"\bSPRINKLER(?: HEAD)?\b"),
     ]
     walls, marks, groups = [], [], {}
+    wall_handles=[]
     def mark(trade, code, point, handle, source, mode):
         marks.append(dict(trade=trade, code=code, point=point, handle=handle,
                           source=source[:240], mode=mode))
@@ -585,6 +586,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
                 a,b = project(Vec2(e.dxf.start)),project(Vec2(e.dxf.end))
                 if a and b:
                     walls.append([a,b])
+                    wall_handles.append(e.dxf.handle)
                     if len(walls)>30000:
                         raise ValueError("Too many wall segments in this layout.")
             continue
@@ -634,7 +636,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
             if any(m["trade"]==trade and m["code"]==code and poly.covers(Point(m["point"]["x"],m["point"]["y"])) for m in marks):
                 continue
             mark(trade,code,dict(x=center.x,y=center.y),h["handle"],h["reason"],"concept")
-    return dict(layout=layout.name,mmPerPoint=mm_per_point,walls=walls,marks=marks,skipped=skipped)
+    return dict(layout=layout.name,mmPerPoint=mm_per_point,walls=walls,wallHandles=wall_handles,marks=marks,skipped=skipped)
 
 def architecture_scan(drawing):
     drawings = []

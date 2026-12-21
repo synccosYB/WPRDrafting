@@ -1,3 +1,4 @@
+import {drawTrade as generatePlan} from './trade-drawing.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {copperReview,splitRun} from './fabrication.ts';
@@ -74,4 +75,18 @@ test('a refuse head is served without carrying through branches',()=>{
   const result=proposeRoutes({...g,marks,walls:[]},'FP');
   assert.equal(result.branches.length,2);
   assert.equal(result.branches.filter(b=>b.from==='0'||b.to==='0').length,1);
+});
+test('reserve sleeves use wall-hung block evidence without inferring size or location',()=>{
+  const marks=g.marks.map((m,i)=>({...m,source:i?'TOILET-FLOOR MTD':'TOILET-WALLHUNG_TOTO_FLOOR HOSTED'}));
+  const result=copperReview(proposeRoutes(g,'P'),10,marks);
+  assert.equal(result.reserveSleeves.length,1);
+  assert.equal(result.reserveSleeves[0]?.fixture,'F0');
+  assert.equal(result.reserveSleeves[0]?.locationMm,null);
+  assert.equal(result.reserveSleeves[0]?.diameterMm,null);
+});
+test('a near-wall terminal retains its originating wall and unresolved status',()=>{
+  const plan=generatePlan({...g,wallHandles:['A20'],walls:[[{x:0,y:0.1},{x:10,y:0.1}]]},0,
+    {layout:'A',number:'A',sha:'source'})!;
+  assert.equal(plan.checks[0]?.ends[0]?.wall,'A20');
+  assert.equal(plan.checks[0]?.approved,false);
 });

@@ -53,9 +53,9 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
       const label=c.label;
       const dx=c.over===c.horizontal?3:0,dy=dx?0:3;
       const marker=line({x:c.point.x-dx,y:c.point.y-dy},{x:c.point.x+dx,y:c.point.y+dy},'P-CW-OVER-REVIEW');
-      teeSymbols+='<path d="'+marker+'" stroke="#be123c" stroke-width="2.4"><title>'+escapeXml(label)+'</title></path>';
+      teeSymbols+='<g><title>'+escapeXml(label)+'</title><path d="'+marker+'" stroke="#be123c" stroke-width="2.4"/>';
       note(c.point,label,3,"P-CW-CROSSING-REVIEW");
-      teeSymbols+='<circle cx="'+c.point.x+'" cy="'+c.point.y+'" r="4" fill="none" stroke="#be123c"><title>'+escapeXml(label)+'</title></circle>';
+      teeSymbols+='<circle cx="'+c.point.x+'" cy="'+c.point.y+'" r="4" fill="none" stroke="#be123c"/></g>';
     }
     const tees=new Map(fabrication.tees.map(t=>[t.fitting,t]));
     for(const f of fabrication.fittings){

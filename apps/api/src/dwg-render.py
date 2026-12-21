@@ -477,17 +477,24 @@ def floor_regions(drawing, visible, project, exterior=False):
                 end=hi if end is None else max(end,hi)
     edge_index=STRtree(edges)
     # Leave room for rounding on the 0.01 mm topology grid.
-    links=[]
+    links=set()
+    endpoints=set()
     for i,edge in enumerate(edges):
         for end in [edge.coords[0],edge.coords[-1]]:
+            if end in endpoints:continue
+            endpoints.add(end)
             pt=Point(end)
             for j in edge_index.query(pt,predicate="dwithin",distance=1.99):
                 if j==i:continue
                 length=pt.distance(edges[j])
                 if .001<length<=1.99:
                     if len(links)>60000:raise ValueError("Too many boundary junctions.")
-                    links.append(LineString(nearest_points(pt,edges[j])))
-    network=union_all(edges+links,grid_size=.01)
+                    target=nearest_points(pt,edges[j])[1].coords[0]
+                    links.add(tuple(sorted((end,target))))
+    # Revit exports may repeat the same face thousands of times.
+    # Keep provenance on the original edge index, deduplicate only topology.
+    unique={tuple(edge.coords):edge for edge in edges}
+    network=union_all([*unique.values(),*(LineString(pair) for pair in sorted(links))],grid_size=.01)
     polygons=[p for p in get_parts(polygonize(get_parts(network))) if p.area>=200000 and p.is_valid]
     index=STRtree(polygons)
     cache={}

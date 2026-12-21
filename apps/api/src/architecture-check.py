@@ -4,7 +4,6 @@ import tempfile
 from pathlib import Path
 architecture_scan=runpy.run_path(str(Path(__file__).with_name("dwg-render.py")))["architecture_scan"]
 import ezdxf
-from m11 import architecture_scan
 doc=ezdxf.new('R2010',setup=True)
 layout=doc.layout()
 layout.page_setup(size=(420,297))

@@ -1,3 +1,4 @@
+import {demandReview} from './demand.ts';
 import {domesticPlan,domesticRules,type RoomLabel} from './domestic.ts';
 import {verticalPlan,type Envelope} from './vertical.ts';
 import type {Answers,PreviewPoints} from './trade-routing.ts';
@@ -9,7 +10,7 @@ export type Geometry={
   marks:{trade:string;code:string;point:XY;strokeCenter?:XY;handle:string;source:string;mode:'block'|'concept'}[];
 };
 export const trades=['P','M','E','FP'] as const;
-const names:Record<string,string>={HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
+const names:Record<string,string>={WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[]){
   const trade=trades[index];
@@ -45,7 +46,25 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   const fabrication=trade==='P'?copperReview(routing,g.mmPerPoint,marks):null;
   const vertical=fabrication?verticalPlan(fabrication,g.mmPerPoint,envelope):[];
   const domestic=fabrication?domesticPlan(fabrication,vertical,g.layout,labels,envelope.slab):null;
+  const demand=fabrication&&domestic?demandReview(domestic,fabrication,marks):null;
   let teeSymbols="";
+  if(demand){
+    const summaryPoint={x:left,y:top+height-16};
+    note(summaryPoint,demand.summary,5,'P-CW-DEMAND');
+    teeSymbols+='<text x="'+left+'" y="'+summaryPoint.y+'" font-size="5">'+escapeXml(demand.summary)+'</text>';
+    for(const a of demand.arrows){
+      const dx=a.to.x-a.from.x,dy=a.to.y-a.from.y;
+      const length=Math.hypot(dx,dy);
+      if(!length)continue;
+      const scale=Math.min(0.22,4/length);
+      const mid={x:a.from.x+dx*0.5,y:a.from.y+dy*0.5};
+      const tip={x:mid.x+scale*dx,y:mid.y+scale*dy};
+      const path=[-1,1].map(side=>line({x:mid.x-scale*(dx+side*dy),y:mid.y-scale*(dy-side*dx)},tip,'P-CW-FLOW-TRIAL')).join('');
+      const label=a.id+' / '+a.basis+' direction trial / '+(a.combined?a.combined+' combined kitchen FU only':'FU pending')+' / HOLD';
+      note(tip,label,2,'P-CW-FLOW-TRIAL');
+      teeSymbols+='<path d="'+path+'" fill="none" stroke="#143a9e" stroke-width="1.2"><title>'+escapeXml(label)+'</title></path>';
+    }
+  }
   if(fabrication&&domestic){
     for(const [i,span] of domestic.spans.entries()){
       const p=fabrication.pipes[i]!;
@@ -123,7 +142,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   cad.push('0','ENDSEC','0','EOF');
   const legend=[...new Set(marks.map(m=>m.code+' '+names[m.code]))].join('   /   ');
   const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[left-20,top-55,width,height+55].join(' ')+'" font-family="sans-serif"><rect x="'+(left-20)+'" y="'+(top-55)+'" width="'+width+'" height="'+(height+55)+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+teeSymbols+annotations+'</svg>';
-  return {checks,...(fabrication?{vertical,domestic}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
+  return {checks,...(fabrication?{vertical,domestic,demand}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
 }
 
 // Every hold references the selected drawing's handles and local sheet frame.

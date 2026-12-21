@@ -118,7 +118,15 @@ function TradeDraft({geometry,sheet,index}:{geometry:Geometry;sheet:Sheet;index:
   const file=sheet.number+'-'+plan.trade+'-'+sheet.sha.slice(0,8)+'-QA';
   return <section aria-label="Generated trade drawing">
     <strong>{blocks} CAD references · {plan.marks.length-blocks} proposed symbols</strong>
-    <p>Blue shows block origins. Orange shows conceptual room placements. {geometry.skipped} regions withheld. Partial wall reference only. No routing, sizing or coverage verification.</p>
+    <p>Blue shows block origins. Orange shows conceptual room placements. {geometry.skipped} regions withheld. Partial wall reference only. No sizing or coverage verification.</p>
+    <strong>{plan.routing.name} · {plan.routing.branches.length} schematic paths · On hold</strong>
+    <p>Dashed lines show unverified routes. Red paths contact mapped walls. Crosses mark contacts. No elevations or penetrations verified.</p>
+    <p>{plan.routing.holds.join(' ')} {plan.routing.skipped.length} symbols outside this routing scope. Independent 2 mm checks required.</p>
+    <details><summary>Route review</summary>
+      {plan.routing.branches.map((b,i)=><p key={i}>{b.from} → {b.to} · {b.crossings.length} wall contacts</p>)}
+      <p>Unrouted handles {plan.routing.omitted.join(', ')||'—'}</p>
+      <p>Outside scope {plan.routing.skipped.join(', ')||'—'}</p>
+    </details>
     <img style={{width:'100%',maxHeight:'55vh',objectFit:'contain'}} src={svg} alt={plan.trade+' preliminary drawing'}/>
     <p>{plan.legend}</p>
     <a download={file+'.svg'} href={svg}>Download SVG</a>{' · '}

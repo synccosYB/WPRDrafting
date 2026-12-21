@@ -129,6 +129,12 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   ].map((sheet) => ({ ...sheet, planSetId: plumbingSet, widthPoints: 792, heightPoints: 612, readFromPlan: {} })));
   const fullPin = await currentAiPin(db, floor!, runtime);
   assert.ok(fullPin);
+  const sourceOnly = selectAiReferenceMode(fullPin, 'source');
+  assert.equal(sourceOnly?.referenceMode, 'source');
+  assert.equal(sourceOnly?.referenceScope?.total, 0);
+  assert.deepEqual(sourceOnly?.referenceScope?.sheets, []);
+  assert.equal(sourceOnly?.referenceScope?.fingerprint, fullPin.referenceScope?.fingerprint);
+  assert.equal(sourceOnly?.sourcePageId, fullPin.sourcePageId);
   assert.equal(fullPin.referenceScope?.total, 6);
   assert.equal(fullPin.referenceScope?.sheets.length, 6);
   assert.deepEqual(selectAiReferenceMode(fullPin, 'recommended')?.referenceScope?.sheets.map(({ page }) => page), [1, 2, 5]);

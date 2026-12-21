@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { savedBuildingSnapshot } from '../../../src/domain/saved-building.ts';
+import { onGrid,savedBuildingSnapshot } from '../../../src/domain/saved-building.ts';
 import { coordinationProposals } from '../../../src/domain/coordination-proposals.ts';
 import { coordinatedBuilding } from '../../../src/domain/coordination.ts';
 import { compareFloorNames } from '../../../src/domain/sheet-order.ts';
@@ -20,25 +20,38 @@ import { coordinationAiRuns, coordinationAiResults } from './schema.ts';
 import { projectVisibility } from './workspace.ts';
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
-export async function snapshot(tx: Tx, id: string) {
+async function sourceFloors(tx: Tx, id: string) {
   const [grid] = await tx.select().from(projectGrids).where(eq(projectGrids.projectId, id));
   const floorRows = await tx.select().from(floors).where(eq(floors.projectId, id));
-  const revisions = await tx.selectDistinctOn([floorRevisions.floorId], { revision: floorRevisions })
-    .from(floorRevisions).innerJoin(floors, eq(floors.id, floorRevisions.floorId))
-    .where(eq(floors.projectId, id)).orderBy(asc(floorRevisions.floorId), desc(floorRevisions.number));
   const calibrations = await tx.selectDistinctOn([floorCalibrations.floorId], { calibration: floorCalibrations })
     .from(floorCalibrations).innerJoin(floors, and(eq(floors.id, floorCalibrations.floorId),
       eq(floors.mappingVersion, floorCalibrations.mappingVersion)))
     .where(eq(floors.projectId, id)).orderBy(asc(floorCalibrations.floorId), desc(floorCalibrations.id));
-  const byFloorRevision = new Map(revisions.map(({ revision }) => [revision.floorId, revision]));
   const byFloorCalibration = new Map(calibrations.map(({ calibration }) => [calibration.floorId, calibration]));
-  return savedBuildingSnapshot(id, grid ?? null, floorRows.sort(compareFloorNames).map(floor => ({
+  return {grid:grid??null, sources:floorRows.sort(compareFloorNames).map(floor => ({
     floorId: floor.id, name: floor.name,
     mapping: { version: floor.mappingVersion, sourcePageId: floor.sourcePageId,
       sourceVersion: floor.sourceVersion, sourceChecksum: floor.sourceChecksum },
-    revision: byFloorRevision.get(floor.id) ?? null,
+    revision: null,
     calibration: byFloorCalibration.get(floor.id) ?? null,
-  })));
+  }))};
+}
+export async function snapshot(tx: Tx, id: string) {
+  const {grid,sources}=await sourceFloors(tx,id);
+  const revisions = await tx.selectDistinctOn([floorRevisions.floorId], { revision: floorRevisions })
+    .from(floorRevisions).innerJoin(floors, eq(floors.id, floorRevisions.floorId))
+    .where(eq(floors.projectId, id)).orderBy(asc(floorRevisions.floorId), desc(floorRevisions.number));
+  const byFloorRevision = new Map(revisions.map(({ revision }) => [revision.floorId, revision]));
+  return savedBuildingSnapshot(id,grid,sources.map(f=>({...f,revision:byFloorRevision.get(f.floorId)??null})));
+}
+
+export async function roomGrids(tx:Tx,id:string,sheetId:string){
+  const {grid,sources}=await sourceFloors(tx,id);
+  const root=sources.find(f=>f.floorId===grid?.referenceFloorId);
+  if(!grid||!root||!onGrid(root,grid))return [];
+  return sources.flatMap(f=>f.mapping.sourcePageId===sheetId&&f.calibration&&onGrid(f,grid)
+    ? [{name:f.name,floorId:f.floorId,root:grid.referenceCalibrationId,calibration:f.calibration.id,transform:f.calibration.transform}]
+    : []);
 }
 async function latest(tx: Tx, id: string) {
   const [record]=await tx.select().from(projectCoordinationRevisions)

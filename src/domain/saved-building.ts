@@ -43,7 +43,7 @@ function currentRevision(floor: SavedBuildingFloor) {
     (!r.transform || (r.transform.sourcePageId === mapping.sourcePageId && r.transform.sourceVersion === mapping.sourceVersion));
 }
 
-function onGrid(floor: SavedBuildingFloor, grid: BuildingGrid) {
+export function onGrid(floor: SavedBuildingFloor, grid: BuildingGrid) {
   const c = floor.calibration;
   if (!c || !currentCalibration(floor)) return false;
   if (floor.floorId === grid.referenceFloorId) return c.id === grid.referenceCalibrationId;

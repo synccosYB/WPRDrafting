@@ -1,3 +1,8 @@
+import type { Point,Calibration } from './calibration.ts';
+import { sheetToWorldRaw } from './calibration.ts';
+import { gridToleranceMm } from './grid-alignment.ts';
+export type Envelope={points:Point[];width:number;depth:number;gap:number;edgeGaps:number[];walls:string[]};
+export type Grid={name:string;floorId:string;root:number;calibration:number;transform:Calibration};
 // Advisory prompts only. No object placement, code determination or approval.
 export const disciplines = ['Plumbing','Mechanical','Electrical','Sprinkler'] as const;
 type Tasks = readonly [string,string,string,string];
@@ -71,7 +76,7 @@ export function architectural(number:string|null,name:string,sha:string|null,pur
     && /(?:\bARCH(?:ITECTURAL)?\b|\bA-?\d{2,4}\b)/i.test(name)
     && !/\b(?:PLUMBING|MECHANICAL|ELECTRICAL|SPRINKLER|MEP|[MPES]-?\d{2,4})\b/i.test(name);
 }
-export type Label = {layout:string;handle:string;reason:string;point:{x:number;y:number}};
+export type Label = {room?:Envelope|null;layout:string;handle:string;reason:string;point:{x:number;y:number}};
 export function assess(sheet:Sheet,labels:Label[]){
   const areas=rules.map(([name,pattern,tasks])=>{
     const evidence=labels.filter(l=>l.layout===sheet.layout && pattern.test(l.reason.toUpperCase().replace(/[_-]/g,' ')));
@@ -81,4 +86,66 @@ export function assess(sheet:Sheet,labels:Label[]){
   return {sheet,areas,common,disciplines,hold:true as const,
     unmatched:labels.filter(l=>l.layout===sheet.layout&&!matched.has(l)).length};
 }
-export type Assessment=ReturnType<typeof assess>;
+export type Assessment=ReturnType<typeof assess> & {grids:Grid[]};
+
+export function rooms(a:Assessment){
+  const seen=new Set<string>();
+  return a.areas.flatMap(group=>group.evidence.flatMap(e=>{
+    if(!e.room)return [];
+    const key=JSON.stringify(e.room.points);
+    if(seen.has(key))return [];
+    seen.add(key);
+    return [{name:e.reason+' · '+e.handle,room:e.room,category:group.name}];
+  }));
+}
+
+function projected(room:Envelope,grid:Grid){
+  if(room.points.length!==4||grid.transform.status!=='confirmed')return null;
+  const p=room.points.map(v=>sheetToWorldRaw(v,grid.transform));
+  for(let i=0;i<4;i++){
+    const a=p[i]!, b=p[(i+1)%4]!;
+    const delta=Math.abs(Math.hypot(a.x-b.x,a.y-b.y)-(i%2===0?room.width:room.depth));
+    if(!Number.isFinite(delta)||delta>gridToleranceMm)return null;
+  }
+  return p;
+}
+
+export function registeredOutline(room:Envelope,grid:Grid){
+  return room.gap>gridToleranceMm?null:projected(room,grid);
+}
+
+function faces(room:Envelope,grid:Grid){
+  const points=projected(room,grid);
+  if(!points)return [];
+  return points.flatMap((start,i)=>room.edgeGaps[i]!<=gridToleranceMm?[{start,end:points[(i+1)%4]!}]:[]);
+}
+const close=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y)<=gridToleranceMm;
+
+// Separating axes of both rectangles. Edge contact alone is not shared floor area.
+export function overlaps(a:Point[],b:Point[]){
+  if(a.length!==4||b.length!==4)return false;
+  return [a,b].every(poly=>poly.every((p,i)=>{
+    const q=poly[(i+1)%4]!;
+    const project=(v:Point)=>(q.x-p.x)*(v.y-p.y)-(q.y-p.y)*(v.x-p.x);
+    const x=a.map(project),y=b.map(project);
+    return Math.min(Math.max(...x),Math.max(...y))>Math.max(Math.min(...x),Math.min(...y));
+  }));
+}
+
+export function compareRooms(a:Assessment,b:Assessment){
+  const pairs=[];
+  for(const g of a.grids)for(const h of b.grids){
+    if(g.root!==h.root||g.floorId===h.floorId)continue;
+    const left=rooms(a).map(r=>({...r,xy:registeredOutline(r.room,g)}));
+    const right=rooms(b).map(r=>({...r,xy:registeredOutline(r.room,h)}));
+    const matches=left.flatMap(r=>right.flatMap(s=>r.xy&&s.xy&&overlaps(r.xy,s.xy)?[r.name+' ↔ '+s.name]:[]));
+    const walls=left.flatMap(r=>right.flatMap(s=>{
+      const other=faces(s.room,h);
+      const count=faces(r.room,g).filter(x=>other.some(y=>
+        (close(x.start,y.start)&&close(x.end,y.end))||(close(x.start,y.end)&&close(x.end,y.start)))).length;
+      return count?[r.name+' ↔ '+s.name+' · '+count+' aligned wall faces']:[];
+    }));
+    pairs.push({walls,name:g.name+' ↔ '+h.name,matches,blocked:[...left,...right].filter(r=>!r.xy).length});
+  }
+  return pairs;
+}

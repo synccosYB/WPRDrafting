@@ -1,3 +1,6 @@
+import {Clarifications} from './clarifications.tsx';
+import type {Question,Register} from '../../../src/domain/clarifications.ts';
+import {trades} from '../../../src/domain/trade-drawing.ts';
 import { drawTrade } from '../../../src/domain/trade-drawing.ts';
 import type { Geometry } from '../../../src/domain/trade-drawing.ts';
 import { rooms,compareRooms,spaces,areaReview } from '../../../src/domain/architecture.ts';
@@ -25,15 +28,19 @@ export function Architecture({projectId}:{projectId:string}){
 }
 
 function Review({path,sheets}:{path:string;sheets:Sheet[]}){
-  const state=useLoad<Assessment & {geometry?:Geometry}>(path);
+  const state=useLoad<Assessment & {geometry?:Geometry;register:Register;prompts:Question[]}>(path);
   const [other,setOther]=useState('');
+  const [updated,save]=useState<Register>();
   const [trade,choose]=useState(0);
   if(state.error)return <div role="alert">{state.error.message} <button onClick={state.reload}>Retry</button></div>;
   if(!state.data)return <p role="status">Scanning original DWG labels…</p>;
+  const register=updated&&updated.source===state.data.register.source&&updated.version>state.data.register.version?updated:state.data.register;
   const found=rooms(state.data);
   const traced=spaces(state.data);
   const {sheet,areas,common,disciplines,unmatched}=state.data;
   return <>
+    {state.data.geometry&&<Clarifications path={path} g={state.data.geometry} register={register} prompts={state.data.prompts}
+      onSave={(r,t)=>{save(r);choose(Math.max(0,trades.findIndex(v=>v===t)));}}/>}
     <p><strong>On hold · Review only</strong> — {sheet.layout} · page {sheet.page} · {areas.length} use categories · {unmatched} unclassified labels</p>
     <p>{found.length} candidate wall outlines. Check doors, missing spaces and shared boundaries. Dimensions are provisional. The 2 mm checks and engineering review remain required.</p>
     <details>
@@ -73,7 +80,7 @@ function Review({path,sheets}:{path:string;sheets:Sheet[]}){
     </details>
     <div className="actions" style={{flexWrap:'wrap'}}>{disciplines.map((name,i)=>
       <button type="button" key={name} className={trade===i?'primary':'secondary'} aria-pressed={trade===i} onClick={()=>choose(i)}>{name}</button>)}</div>
-    {state.data.geometry&&<TradeDraft geometry={state.data.geometry} sheet={sheet} index={trade}/>}
+    {state.data.geometry&&<TradeDraft register={register} geometry={state.data.geometry} sheet={sheet} index={trade}/>}
     <p><strong>Inputs needed</strong> · {common[trade]}</p>
     {!areas.length&&<p role="alert">No recognized room labels. Inspect the DWG for outlined text, nested blocks or missing references.</p>}
     <div style={{maxHeight:'34vh',overflowY:'auto',overflowWrap:'anywhere'}}>
@@ -110,13 +117,14 @@ function Comparison({a,path,trade}:{a:Assessment;path:string;trade:number}){
   </div>;
 }
 
-function TradeDraft({geometry,sheet,index}:{geometry:Geometry;sheet:Sheet;index:number}){
-  const plan=drawTrade(geometry,index,sheet);
+function TradeDraft({geometry,sheet,index,register}:{geometry:Geometry;sheet:Sheet;index:number;register:Register}){
+  const plan=drawTrade(geometry,index,sheet,register.answers,register.version);
   if(!plan)return <p>No supported placements on this layout. Check the source.</p>;
   const blocks=plan.marks.filter(m=>m.mode==='block').length;
   const svg='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(plan.svg);
-  const file=sheet.number+'-'+plan.trade+'-'+sheet.sha.slice(0,8)+'-QA';
+  const file=sheet.number+'-'+plan.trade+'-'+sheet.sha.slice(0,8)+'-R'+register.version+'-QA';
   return <section aria-label="Generated trade drawing">
+    <p>Clarification revision {register.version} · {plan.routing.applied.length} answers applied</p>
     <strong>{blocks} CAD references · {plan.marks.length-blocks} proposed symbols</strong>
     <p>Blue shows block origins. Orange shows conceptual room placements. {geometry.skipped} regions withheld. Partial wall reference only. No sizing or coverage verification.</p>
     <strong>{plan.routing.name} · {plan.routing.branches.length} schematic paths · On hold</strong>
@@ -126,7 +134,7 @@ function TradeDraft({geometry,sheet,index}:{geometry:Geometry;sheet:Sheet;index:
       <p>Source wall handles and local sheet millimetres. These are review points only.</p>
       {plan.checks.map(c=><p key={c.from+'-'+c.to}>{c.from} → {c.to} · {c.need} {c.interiorHold?'Check intermediate bends. ':''}
         {[...c.ends,...c.contacts].map((p,i)=><span key={i}> Wall {p.wall??'unidentified'} ({p.xMm.toFixed(2)}, {p.yMm.toFixed(2)}) </span>)}</p>)}
-      <a download={file+'-holds.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({sheet,trade:plan.trade,checks:plan.checks}))}>Download source checks</a>
+      <a download={file+'-holds.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({sheet,revision:register.version,trade:plan.trade,checks:plan.checks}))}>Download source checks</a>
     </details>}
     {plan.fabrication&&<details>
       <summary>Fabrication review · {plan.fabrication.pipes.length} spans · {plan.fabrication.fittings.length} candidate fittings</summary>
@@ -142,7 +150,7 @@ function TradeDraft({geometry,sheet,index}:{geometry:Geometry;sheet:Sheet;index:
       <details><summary>Fittings and connected spans</summary>
         {plan.fabrication.fittings.map(f=><p key={f.id}>{f.id} · {f.kind} · {f.spanIds.join(', ')}</p>)}
       </details>
-      <a download={file+'-fabrication.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({sheet,mmPerPoint:geometry.mmPerPoint,...plan.fabrication}))}>Download held fabrication review</a>
+      <a download={file+'-fabrication.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({sheet,revision:register.version,mmPerPoint:geometry.mmPerPoint,...plan.fabrication}))}>Download held fabrication review</a>
       <table><thead><tr><th>Span</th><th>Source</th><th>Centerline mm</th><th>Wall review</th></tr></thead>
       <tbody>{plan.fabrication.pipes.map(p=><tr key={p.id}><td>{p.id}</td><td>{p.refs.join(', ')}</td><td>{p.spanMm.toFixed(2)}{p.shortReview?' · Check fitting':''}</td><td>{p.wallHold?'Conflict on path':'Check clearance'}</td></tr>)}</tbody></table>
     </details>}

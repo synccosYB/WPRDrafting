@@ -1,3 +1,6 @@
+import {questions,validateDecision} from '../../../src/domain/clarifications.ts';
+import type {Answers} from '../../../src/domain/trade-routing.ts';
+import {clarifications} from './schema.ts';
 import { architectural, assess } from '../../../src/domain/architecture.ts';
 import { scanFixtures, scanArchitecture } from './plan-dwg.ts';
 import { roomGrids, snapshot, hashText } from './building-model.ts';
@@ -90,15 +93,56 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     return architectureSheets(projectId);
   });
 
-  app.get('/api/projects/:projectId/architecture/:sheetId',async request=>{
+  async function loadArchitecture(request:FastifyRequest,writing=false){
     const {projectId,sheetId}=readInput(projectParams.extend({sheetId:uuid}),request.params);
-    await requireProject(request,projectId);
+    const actor=await requireProject(request,projectId);
+    const canEdit=actor.role==='admin'||actor.canReviewDrawings;
+    if(writing&&!canEdit)throw new RequestError(403,'Drawing review permission is required.');
     const sheet=(await architectureSheets(projectId)).find(s=>s.id===sheetId);
     if(!sheet)throw new RequestError(404,'Architectural DWG floor sheet not found.');
     const bytes=await requireStorage().read(`plans/projects/${projectId}/cad/${sheet.sha}.dwg`);
     if(!bytes||digest(bytes)!==sheet.sha)throw new RequestError(409,'DWG checksum mismatch.');
     const {hits,drawings}=await scanArchitecture(bytes,sheet.sha);
-    return {...assess(sheet,hits),geometry:drawings?.find(g=>g.layout===sheet.layout),grids:await db.transaction(tx=>roomGrids(tx,projectId,sheetId))};
+    const geometry=drawings?.find(g=>g.layout===sheet.layout);
+    const prompts=geometry?questions(geometry):[];
+    const source=hashText(JSON.stringify([sheet.sha,sheet.layout,sheet.page,sheet.floor,prompts]));
+    const scope=and(eq(clarifications.projectId,projectId),eq(clarifications.sheetId,sheetId),eq(clarifications.source,source));
+    return {actor,canEdit,sheet,geometry,hits,source,scope,prompts,projectId,sheetId};
+  }
+  function register(rows:(typeof clarifications.$inferSelect)[],canEdit:boolean,source:string){
+    const answers:Answers={};
+    for(const row of rows){
+      if(row.decision)answers[row.question]=row.decision;
+      else delete answers[row.question];
+    }
+    return {version:rows.at(-1)?.version??0,answers,canEdit,source};
+  }
+  app.get('/api/projects/:projectId/architecture/:sheetId',async request=>{
+    const {sheet,hits,geometry,prompts,scope,source,canEdit,projectId,sheetId}=await loadArchitecture(request);
+    const rows=await db.select().from(clarifications).where(scope).orderBy(asc(clarifications.version));
+    return {...assess(sheet,hits),geometry,prompts,register:register(rows,canEdit,source),
+      grids:await db.transaction(tx=>roomGrids(tx,projectId,sheetId))};
+  });
+  app.post('/api/projects/:projectId/architecture/:sheetId/clarifications',async request=>{
+    const mm=z.number().finite().min(-100000000).max(100000000);
+    const input=writeInput(requestSchema.extend({source:z.string().length(64),version:z.number().int().nonnegative(),
+      question:z.string().min(1).max(256),decision:z.object({xMm:mm,yMm:mm,zMm:mm,reference:z.string().trim().min(1).max(500)}).nullable()}),request);
+    const {actor,canEdit,geometry,scope,source,prompts,projectId,sheetId}=await loadArchitecture(request,true);
+    const prompt=prompts.find(p=>p.key===input.question);
+    if(!geometry||source!==input.source||!prompt)throw new RequestError(409,'Source changed. Rescan the DWG.');
+    const error=input.decision&&validateDecision(prompt,input.decision,geometry);
+    if(error)throw new RequestError(422,error);
+    return db.transaction(async tx=>{
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${sheetId+':clarification'},0))`);
+      const rows=await tx.select().from(clarifications).where(scope).orderBy(asc(clarifications.version));
+      const current=register(rows,canEdit,source);
+      const prior=rows.find(r=>r.actorId===actor.id&&r.requestId===input.requestId);
+      if(prior&&prior.question===input.question&&prior.version===input.version+1&&hashText(JSON.stringify([prior.decision?.xMm,prior.decision?.yMm,prior.decision?.zMm,prior.decision?.reference]))===hashText(JSON.stringify([input.decision?.xMm,input.decision?.yMm,input.decision?.zMm,input.decision?.reference])))return current;
+      if(prior||input.version!==current.version)throw new RequestError(409,'Another reviewer saved changes. Rescan before editing.');
+      const [saved]=await tx.insert(clarifications).values({projectId,sheetId,source,question:input.question,
+        decision:input.decision,version:current.version+1,actorId:actor.id,requestId:input.requestId}).returning();
+      return register([...rows,saved!],canEdit,source);
+    });
   });
 
   function setFile(projectId: string, setId: string) {

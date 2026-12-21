@@ -32,19 +32,19 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   const fabrication=trade==='P'?copperReview(routing,g.mmPerPoint):null;
   if(fabrication){
     note({x:left,y:top+height-27},fabrication.profile.service+' / '+fabrication.profile.material+' / LEVEL / QA ONLY - NO CUTS',6,'P-CW-QA');
-    for(const f of fabrication.fittings)note(f.point,f.kind,3,'P-CW-FITTING-REVIEW');
+    for(const f of fabrication.fittings)note(f.point,f.id+' '+f.kind,3,'P-CW-FITTING-REVIEW');
   }
   const routeTitle=routing.name+' / schematic only / '+routing.holds.join(' ');
   note({x:left,y:top-10},routeTitle,6,'QA');
   const routes=routing.branches.map(b=>{
-    const layer=trade+(b.crossings.length?'-ROUTE-CONFLICT':'-ROUTE-QA');
+    const layer=trade+(b.crossings.length?'-ROUTE-CONFLICT':b.nearWallMm!==undefined?'-ROUTE-HOLD':'-ROUTE-QA');
     const path=b.points.slice(1).map((p,i)=>line(b.points[i]!,p,layer)).join('');
     const flags=b.crossings.map(p=>{
       const x=line({x:p.x-3,y:p.y-3},{x:p.x+3,y:p.y+3},trade+'-CHECK')+
         line({x:p.x-3,y:p.y+3},{x:p.x+3,y:p.y-3},trade+'-CHECK');
       return '<path d="'+x+'" stroke="#bc1635" stroke-width="1.6"/>';
     }).join('');
-    return '<g><title>'+escapeXml(b.from+' to '+b.to)+'</title><path fill="none" stroke="'+(b.crossings.length?'#bc1635':'#007367')+'" stroke-width="1.7" stroke-dasharray="6 3" d="'+path+'"/>'+flags+'</g>';
+    return '<g><title>'+escapeXml(b.from+' to '+b.to)+'</title><path fill="none" stroke="'+(b.crossings.length?'#bc1635':b.nearWallMm!==undefined?'#962eba':'#007367')+'" stroke-width="1.7" stroke-dasharray="6 3" d="'+path+'"/>'+flags+'</g>';
   }).join('');
   const symbols=marks.map(m=>{
     const {x,y}=m.point,layer=trade+'-'+m.mode.toUpperCase()+'-'+m.code;

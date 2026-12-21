@@ -1,7 +1,8 @@
+import {gridToleranceMm} from './grid-alignment.ts';
 import type {Geometry,XY} from './trade-drawing.ts';
 
 type Terminal=Geometry['marks'][number];
-type Branch={from:string;to:string;points:XY[];crossings:XY[]};
+type Branch={from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number};
 const systems:Record<string,{name:string;codes:string[];supply:string;root?:string}>={
   P:{name:'Cold water',codes:['SK','WC','TB','SH'],supply:'water service'},
   M:{name:'Supply air',codes:['SA'],root:'AH',supply:'air handler'},
@@ -32,9 +33,9 @@ function inspect(points:XY[],walls:Geometry['walls']){
 
 // Bounded rectilinear search around mapped wall faces. Keep exact endpoints.
 // Grid pitch is a search parameter, never an acceptance or clearance tolerance.
-function detour(p:XY,q:XY,g:Geometry,stepMm:number):XY[]|null{
+function detour(p:XY,q:XY,g:Geometry,stepMm:number,edges=false,extended=false):XY[]|null{
   const s=g.mmPerPoint, pitch=stepMm/s;
-  const pad=Math.min(8000/s,2*distance(p,q));
+  const pad=Math.min(8000/s,(extended?3:2)*distance(p,q));
   const bounds=g.walls.flat();
   const axis=(key:'x'|'y')=>{
     const a=Math.min(p[key],q[key]),b=Math.max(p[key],q[key]);
@@ -48,6 +49,7 @@ function detour(p:XY,q:XY,g:Geometry,stepMm:number):XY[]|null{
   if(w>700||h>700)return null;
   if(w*h>650000)return null;
   const blocked=new Uint8Array(w*h);
+  const across=new Uint8Array(w*h),down=new Uint8Array(w*h);
   const lower=(v:number[],n:number)=>{
     let lo=0,hi=v.length;
     while(lo<hi){const m=(lo+hi)>>1;if(v[m]!<n)lo=m+1;else hi=m;}
@@ -59,6 +61,16 @@ function detour(p:XY,q:XY,g:Geometry,stepMm:number):XY[]|null{
     if(left>x[w-1]!||right<x[0]!||top>y[h-1]!||bottom<y[0]!)continue;
     const l=Math.max(0,lower(x,left)-1),r=Math.min(w-1,lower(x,right));
     const t=Math.max(0,lower(y,top)-1),u=Math.min(h-1,lower(y,bottom));
+    if(edges){
+      // Test grid links instead of excluding all cells adjacent to a wall.
+      if((u-t+1)*(r-l+1)>50000)return null;
+      for(let row=t;row<=u;row++)for(let col=l;col<=r;col++){
+        const j=row*w+col,z={x:x[col]!,y:y[row]!};
+        if(col<r&&inspect([z,{x:x[col+1]!,y:z.y}],[[a,b]])?.length!==0)across[j]=1;
+        if(row<u&&inspect([z,{x:z.x,y:y[row+1]!}],[[a,b]])?.length!==0)down[j]=1;
+      }
+      continue;
+    }
     for(let row=t;row<=u;row++)blocked.fill(1,row*w+l,row*w+r+1);
   }
   const id=(v:XY)=>x.indexOf(v.x)+w*y.indexOf(v.y);
@@ -85,6 +97,7 @@ function detour(p:XY,q:XY,g:Geometry,stepMm:number):XY[]|null{
     for(const d of [step,1,-1,w,-w]){
       const j=i+d;
       if(!d||j<0||j>=w*h||(d===1&&col===w-1)||(d===-1&&col===0)||prev[j]!==-1||(blocked[j]&&j!==goal))continue;
+      if(edges&&(Math.abs(d)===1?across:down)[Math.min(i,j)])continue;
       prev[j]=i;queue[tail++]=j;
     }
   }
@@ -98,7 +111,7 @@ function detour(p:XY,q:XY,g:Geometry,stepMm:number):XY[]|null{
   }
   path.push(p);path.reverse();
   const length=path.slice(1).reduce((sum,b,i)=>sum+distance(path[i]!,b),0);
-  if(length>distance(p,q)*5||path.length>32||inspect(path,g.walls)?.length!==0)return null;
+  if(length>distance(p,q)*(extended?7:5)||path.length>32||inspect(path,g.walls)?.length!==0)return null;
   return path;
 }
 
@@ -127,10 +140,29 @@ function connect(a:Terminal,b:Terminal,g:Geometry):Branch|null{
     }
   }
   if(best?.crossings.length){
-    const points=detour(p,q,g,100)??detour(p,q,g,50)??detour(p,q,g,25);
+    const points=detour(p,q,g,100)??detour(p,q,g,50)??detour(p,q,g,25)??detour(p,q,g,100,true)??detour(p,q,g,50,true)??detour(p,q,g,75,true)??detour(p,q,g,150,true)??detour(p,q,g,25,true)??detour(p,q,g,50,true,true)??detour(p,q,g,25,true,true);
     if(points)return {...best,points,crossings:[]};
   }
   return best;
+}
+
+function proximity(points:XY[],g:Geometry){
+  let nearest=Infinity;
+  const band=gridToleranceMm/g.mmPerPoint;
+  function measure(p:XY,a:XY,b:XY){
+    const dx=b.x-a.x,dy=b.y-a.y;
+    const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));
+    nearest=Math.min(nearest,Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy));
+  }
+  for(let i=1;i<points.length;i++){
+    const a=points[i-1]!,b=points[i]!;
+    for(const [c,d] of g.walls){
+      if(Math.max(a.x,b.x)+band<Math.min(c.x,d.x)||Math.max(c.x,d.x)+band<Math.min(a.x,b.x)||
+        Math.max(a.y,b.y)+band<Math.min(c.y,d.y)||Math.max(c.y,d.y)+band<Math.min(a.y,b.y))continue;
+      measure(a,c,d);measure(b,c,d);measure(c,a,b);measure(d,a,b);
+    }
+  }
+  return nearest<=band?nearest*g.mmPerPoint:undefined;
 }
 
 // Minimum rectilinear span sketch. An unrooted tree shows adjacency only.
@@ -161,6 +193,7 @@ export function proposeRoutes(g:Geometry,trade:string){
       remaining.delete(edge.b);
       const branch=connect(edge.a,edge.b,g);
       if(!branch)continue;
+      if(!branch.crossings.length)branch.nearWallMm=proximity(branch.points,g);
       branches.push(branch);
       if(trade!=='E')tree.push(edge.b);
     }
@@ -168,6 +201,8 @@ export function proposeRoutes(g:Geometry,trade:string){
   const used=new Set(branches.flatMap(b=>[b.from,b.to]));
   const omitted=targets.filter(m=>!used.has(m.handle)).map(m=>m.handle);
   const conflicts=branches.reduce((n,b)=>n+b.crossings.length,0);
+  const near=branches.filter(b=>b.nearWallMm!==undefined).length;
+  if(near)holds.push(near+' paths within the wall uncertainty band.');
   if(conflicts)holds.push(conflicts+' wall contacts require review.');
   if(omitted.length)holds.push(omitted.length+' unrouted terminals.');
   return {name:system.name,branches,holds,skipped,omitted,conflicts,approved:false as const};

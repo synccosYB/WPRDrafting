@@ -25,7 +25,7 @@ const key=(p:XY)=>p.x+','+p.y;
 export function copperReview(route:ReturnType<typeof proposeRoutes>,scale:number){
   if(route.name!=='Cold water'||!Number.isFinite(scale)||scale<=0)throw Error('Expected domestic water geometry');
   const runs=route.branches.flatMap(b=>b.points.slice(1).map((q,i)=>({
-    a:b.points[i]!,b:q,ref:b.from+'-'+b.to,wallHold:b.crossings.length>0
+    a:b.points[i]!,b:q,ref:b.from+'-'+b.to,wallHold:b.crossings.length>0||b.nearWallMm!==undefined
   })));
   const spans=new Map<string,Pipe>();
   const nodes=new Map<string,{point:XY;arms:Set<string>}>();
@@ -59,6 +59,22 @@ export function copperReview(route:ReturnType<typeof proposeRoutes>,scale:number
       arms.size===2&&new Set([...arms].map(a=>a[0])).size===2?'90 elbow':'';
     return kind?[{kind,point}]:[];
   });
-  return {profile:services.cold,pipes,fittings,approved:false as const,
+  // Schedule by node, with every arm traceable to a unique source span.
+  const links=new Map<string,string[]>();
+  for(const pipe of pipes)for(const end of [pipe.a,pipe.b]){
+    const id=key(end);
+    const ids=links.get(id)??[];ids.push(pipe.id);links.set(id,ids);
+  }
+  const schedule=fittings.map((f,i)=>({...f,id:'CF-'+(i+1),spanIds:links.get(key(f.point))!,
+    catalogueId:null,takeoffMm:null,approved:false as const}));
+  const byNode=new Map(schedule.map(f=>[key(f.point),f.id]));
+  const review=pipes.map(p=>({...p,
+    startFitting:byNode.get(key(p.a))??null,endFitting:byNode.get(key(p.b))??null,
+    holdReasons:[...(p.wallHold?['Wall review']:[]),...(p.shortReview?['Short span']:[]),
+      'WPR calculator size','Approved end allowances','Ceiling elevation']}));
+  const requirements=['Confirm domestic water supply and pressure zone','Confirm apartment sub-metering and riser allocation',
+    'Confirm heater layout and hot supply / return scope','Verify cold water sizes from WPR sizing sheet',
+    'Confirm insulation, elevation and sleeves','Check fitting codes and insertion depths'];
+  return {profile:services.cold,pipes:review,fittings:schedule,requirements,approved:false as const,
     hold:'No cutting or ordering. Spans under one inch flagged for QA. Verify source, diameters, ceiling heights, clearances, connection points and fitting catalogue with takeoffs.'};
 }

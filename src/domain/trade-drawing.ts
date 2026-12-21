@@ -1,4 +1,4 @@
-import type {Answers} from './trade-routing.ts';
+import type {Answers,PreviewPoints} from './trade-routing.ts';
 import {copperReview} from './fabrication.ts';
 import {proposeRoutes} from './trade-routing.ts';
 export type XY={x:number;y:number};
@@ -9,7 +9,7 @@ export type Geometry={
 export const trades=['P','M','E','FP'] as const;
 const names:Record<string,string>={HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0){
+export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={}){
   const trade=trades[index];
   if(!trade||sheet.layout!==g.layout||!Number.isFinite(g.mmPerPoint)||g.mmPerPoint<=0)throw Error('Invalid drawing frame');
   const marks=g.marks.filter(m=>m.trade===trade);
@@ -18,7 +18,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
   const left=Math.min(...xs),top=Math.min(...ys);
   const width=Math.max(400,Math.max(...xs)-left+40),height=Math.max(...ys)-top+40;
-  const header=trade+' / '+sheet.number+'   QA ONLY - 2 mm checks pending - NO CONSTRUCTION';
+  const header=(Object.keys(preview).length?'SIMULATION / ':'')+trade+' / '+sheet.number+'   QA ONLY - 2 mm checks pending - NO CONSTRUCTION';
   const cad=['0','SECTION','2','HEADER','9','$INSUNITS','70','4','0','ENDSEC','0','SECTION','2','ENTITIES'];
   const mm=(n:number)=>String(Number((n*g.mmPerPoint).toFixed(6)));
   const line=(a:XY,b:XY,layer:string)=>{
@@ -29,7 +29,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   note({x:left,y:top-35},header,8,'QA');
   note({x:left,y:top-22},sheet.sha+' / '+sheet.layout,6,'QA');
   const base=g.walls.map(([a,b])=>line(a,b,'A-WALL-REF')).join('');
-  const routing=proposeRoutes(g,trade,answers);
+  const routing=proposeRoutes(g,trade,answers,preview);
   const annotations=routing.applied.map((key,i)=>{
     const answer=answers[key]!;
     const point={x:answer.xMm/g.mmPerPoint,y:-answer.yMm/g.mmPerPoint};

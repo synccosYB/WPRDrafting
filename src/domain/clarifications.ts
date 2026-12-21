@@ -1,5 +1,5 @@
 import type {Geometry,XY} from './trade-drawing.ts';
-import type {Answers,Decision} from './trade-routing.ts';
+import type {Answers,Decision,PreviewPoints} from './trade-routing.ts';
 import {atPoint,inletKey,entryKey,proposeRoutes} from './trade-routing.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
 
@@ -67,4 +67,14 @@ export function suggestPoint(q:Question,g:Geometry){
     'Center of the line bounds for block '+fixture!.handle+'. Confirm the inlet offset against a fixture detail.';
   if(validateDecision(q,{xMm,yMm,zMm:0,reference:basis},g))return null;
   return {xMm,yMm,basis};
+}
+
+export function previewPoints(g:Geometry,prompts:Question[],trade:string,answers:Answers){
+  const points:PreviewPoints={};
+  for(const q of prompts){
+    if(q.trade!==trade||answers[q.key])continue;
+    const point=suggestPoint(q,g);
+    if(point)points[q.key]={xMm:point.xMm,yMm:point.yMm};
+  }
+  return points;
 }

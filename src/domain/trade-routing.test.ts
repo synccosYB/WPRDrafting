@@ -45,3 +45,38 @@ test('dryers and exhaust cannot join a supply run',()=>{
   g.marks[0]!.code='DB';
   assert.equal(proposeRoutes(g,'M').branches.length,0);
 });
+
+test('simulation detours around an interior uncertainty band without shifting endpoints',()=>{
+  const g=fixture('P','WC');
+  g.walls=[[{x:0.1,y:40},{x:0.1,y:60}]];
+  const base=proposeRoutes(g,'P');
+  assert.equal(base.branches[0]!.nearWallMm,1);
+  const alt=proposeRoutes(g,'P',{}, {'P/inlet/H1':{xMm:1000,yMm:-1000}});
+  const b=alt.branches[0]!;
+  assert.equal(b.alternative,'Clear detour');
+  assert.deepEqual(b.points[0],g.marks[0]!.point);
+  assert.deepEqual(b.points.at(-1),g.marks[1]!.point);
+  assert.equal(b.nearWallMm,undefined);
+  assert.equal(alt.conflicts,0);
+  assert.deepEqual(alt.applied,[]);
+  assert.deepEqual(proposeRoutes(g,'P'),base);
+});
+
+test('simulation keeps a sealed wall on hold and cannot replace an accepted entry',()=>{
+  const g=fixture('FP','SP');
+  g.walls=[[{x:-100,y:50},{x:200,y:50}]];
+  g.wallHandles=['W'];
+  const key='FP/entry/H0/H1';
+  const preview={[key]:{xMm:0,yMm:-500}};
+  const sheet={layout:'test',number:'A',sha:'test'};
+  const plan=drawTrade(g,3,sheet,{},0,preview)!;
+  assert.match(plan.svg,/SIMULATION/);
+  assert.match(plan.dxf,/SIMULATION/);
+  assert.equal(plan.checks.length,1);
+  assert.equal(plan.checks[0]!.contacts[0]!.wall,'W');
+  assert.equal(plan.routing.approved,false);
+  const saved={[key]:{xMm:500,yMm:-500,zMm:900,reference:'test'}};
+  const actual=proposeRoutes(g,'FP',saved,preview);
+  assert.deepEqual(actual,proposeRoutes(g,'FP',saved));
+  assert.ok(actual.branches[0]!.points.some(p=>p.x===50&&p.y===50));
+});

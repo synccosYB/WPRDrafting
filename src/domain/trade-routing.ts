@@ -5,9 +5,10 @@ export type Decision={xMm:number;yMm:number;zMm:number;reference:string};
 export type Answers=Record<string,Decision>;
 export const inletKey=(trade:string,h:string)=>trade+'/inlet/'+h;
 export const entryKey=(trade:string,a:string,b:string)=>trade+'/entry/'+a+'/'+b;
-export const atPoint=(d:Decision,g:Geometry)=>({x:d.xMm/g.mmPerPoint,y:-d.yMm/g.mmPerPoint});
+export type PreviewPoints=Record<string,Pick<Decision,'xMm'|'yMm'>>;
+export const atPoint=(d:Pick<Decision,'xMm'|'yMm'>,g:Geometry)=>({x:d.xMm/g.mmPerPoint,y:-d.yMm/g.mmPerPoint});
 type Terminal=Geometry['marks'][number];
-type Branch={from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number;wallEnds?:string[];interiorHold?:boolean};
+type Branch={alternative?:string;from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number;wallEnds?:string[];interiorHold?:boolean};
 const systems:Record<string,{name:string;codes:string[];supply:string;root?:string}>={
   P:{name:'Cold water',codes:['SK','WC','TB','SH'],supply:'water service'},
   M:{name:'Supply air',codes:['SA'],root:'AH',supply:'air handler'},
@@ -38,7 +39,7 @@ function inspect(points:XY[],walls:Geometry['walls']){
 
 // Bounded rectilinear search around mapped wall faces. Keep exact endpoints.
 // Grid pitch is a search parameter, never an acceptance or clearance tolerance.
-function detour(p:XY,q:XY,g:Geometry,stepMm:number,edges=false,extended=false):XY[]|null{
+function detour(p:XY,q:XY,g:Geometry,stepMm:number,edges=false,extended=false,clear=false):XY[]|null{
   const s=g.mmPerPoint, pitch=stepMm/s;
   const pad=Math.min(8000/s,(extended?3:2)*distance(p,q));
   const bounds=g.walls.flat();
@@ -62,17 +63,20 @@ function detour(p:XY,q:XY,g:Geometry,stepMm:number,edges=false,extended=false):X
   };
   // Conservative cells include the wall and both adjacent grid points.
   for(const [a,b] of g.walls){
-    const left=Math.min(a.x,b.x),right=Math.max(a.x,b.x),top=Math.min(a.y,b.y),bottom=Math.max(a.y,b.y);
+    const padWall=clear?gridToleranceMm/s:0;
+    const left=Math.min(a.x,b.x)-padWall,right=Math.max(a.x,b.x)+padWall,top=Math.min(a.y,b.y)-padWall,bottom=Math.max(a.y,b.y)+padWall;
     if(left>x[w-1]!||right<x[0]!||top>y[h-1]!||bottom<y[0]!)continue;
     const l=Math.max(0,lower(x,left)-1),r=Math.min(w-1,lower(x,right));
     const t=Math.max(0,lower(y,top)-1),u=Math.min(h-1,lower(y,bottom));
     if(edges){
       // Test grid links instead of excluding all cells adjacent to a wall.
       if((u-t+1)*(r-l+1)>50000)return null;
+      const single={...g,walls:[[a,b]] as Geometry['walls']};
+      const blockedLink=(line:XY[])=>inspect(line,single.walls)?.length!==0||(clear&&proximity(line,single)!==undefined);
       for(let row=t;row<=u;row++)for(let col=l;col<=r;col++){
         const j=row*w+col,z={x:x[col]!,y:y[row]!};
-        if(col<r&&inspect([z,{x:x[col+1]!,y:z.y}],[[a,b]])?.length!==0)across[j]=1;
-        if(row<u&&inspect([z,{x:z.x,y:y[row+1]!}],[[a,b]])?.length!==0)down[j]=1;
+        if(col<r&&blockedLink([z,{x:x[col+1]!,y:z.y}]))across[j]=1;
+        if(row<u&&blockedLink([z,{x:z.x,y:y[row+1]!}]))down[j]=1;
       }
       continue;
     }
@@ -232,12 +236,17 @@ function approach(p:XY,q:XY,g:Geometry){
 }
 
 // Minimum rectilinear span sketch. An unrooted tree shows adjacency only.
-export function proposeRoutes(g:Geometry,trade:string,answers:Answers={}){
-  const applied=new Set<string>();
+export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview:PreviewPoints={}){
+  const applied=new Set<string>(),suggested=new Set<string>();
+  let budget=12;
+  function input(k:string){
+    if(answers[k]){applied.add(k);return answers[k];}
+    if(preview[k]){suggested.add(k);return preview[k];}
+    return undefined;
+  }
   const adjusted=(m:Terminal)=>{
-    const k=inletKey(trade,m.handle),d=answers[k];
+    const k=inletKey(trade,m.handle),d=input(k);
     if(!d)return m;
-    applied.add(k);
     return {...m,point:atPoint(d,g)};
   };
   const system=systems[trade]!;
@@ -269,10 +278,10 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={}){
       if(!edge)break;
       remaining.delete(edge.b);
       const a=adjusted(edge.a),b=adjusted(edge.b);
-      const key=entryKey(trade,a.handle,b.handle),entry=answers[key];
+      const key=entryKey(trade,a.handle,b.handle),entry=input(key);
       let branch:Branch|null=null;
       if(entry){
-        applied.add(key);
+
         const via={...b,point:atPoint(entry,g)};
         const left=connect(a,via,g),right=connect(via,b,g);
         if(left&&right){
@@ -306,6 +315,18 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={}){
           branch.interiorHold=branch.points.slice(1,-1).some(v=>proximity([v,v],g)!==undefined);
         }
       }
+      // Never bypass a recorded entry. Only unconfirmed entries may move.
+      const movable=entry&&suggested.has(key);
+      const interior=!entry&&(a!==edge.a||b!==edge.b)&&branch.nearWallMm!==undefined&&!branch.wallEnds?.length;
+      if((movable||interior)&&budget>0){
+        budget--;
+        const path=clearPath(a.point,b.point,g);
+        if(path){
+          branch={from:a.handle,to:b.handle,points:path,crossings:[],alternative:'Clear detour'};
+        }else if(movable){
+          branch=perpendicular(branch,g)??branch;
+        }
+      }
       branches.push(branch);
       if(trade!=='E'&&!leaf(edge.b))tree.push(edge.b);
     }
@@ -317,6 +338,58 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={}){
   if(near)holds.push(near+' paths within the wall uncertainty band.');
   if(conflicts)holds.push(conflicts+' wall contacts require review.');
   if(omitted.length)holds.push(omitted.length+' unrouted terminals.');
+  if(suggested.size)holds.push('SIMULATION ONLY - unconfirmed points and entries.');
   if(applied.size)holds.push("Reviewer inputs applied. Check elevations and independent 2 mm controls before sign-off.");
-  return {applied:[...applied],name:system.name,branches,holds,skipped,omitted,conflicts,approved:false as const};
+  return {suggested:[...suggested],applied:[...applied],name:system.name,branches,holds,skipped,omitted,conflicts,approved:false as const};
+}
+
+// Recheck every candidate against the original vectors. Grid pitch only
+// determines which alternatives we try, never which ones pass.
+function clearPath(p:XY,q:XY,g:Geometry){
+  for(const elbow of [{x:p.x,y:q.y},{x:q.x,y:p.y}]){
+    const path=[p,elbow,q].filter((v,i,a)=>!i||distance(v,a[i-1]!)>0);
+    if(path.length>1&&inspect(path,g.walls)?.length===0&&proximity(path,g)===undefined)return path;
+  }
+  for(const step of [100,75,50,25]){
+    const path=detour(p,q,g,step,true,true,true);
+    if(path&&proximity(path,g)===undefined)return path;
+  }
+  return null;
+}
+
+
+
+// Try a normal approach at a real contact, avoiding the wall-skimming
+// segments of the initial suggestion. Keep the penetration as a conflict.
+function perpendicular(branch:Branch,g:Geometry):Branch|null{
+  const p=branch.points[0]!,q=branch.points.at(-1)!;
+  for(const hit of branch.crossings.slice(0,4)){
+    const i=branch.points.findIndex((v,j)=>{
+      if(!j)return false;
+      const a=branch.points[j-1]!;
+      return Math.abs(distance(a,hit)+distance(hit,v)-distance(a,v))<1e-8;
+    });
+    if(i<1)continue;
+    const a=branch.points[i-1]!,b=branch.points[i]!;
+    const dx=Math.sign(b.x-a.x),dy=Math.sign(b.y-a.y);
+    // The 10 mm probe distance defines a search segment only.
+    const offset=(mm:number)=>({x:hit.x+dx*mm/g.mmPerPoint,y:hit.y+dy*mm/g.mmPerPoint});
+    const start=offset(-10),end=offset(10);
+    const bridge=[start,end];
+    const touched=g.walls.filter(w=>inspect(bridge,[w])?.length!==0);
+    if(touched.length!==1)continue;
+    const [u,v]=touched[0]!;
+    if(Math.abs((v.x-u.x)*dx+(v.y-u.y)*dy)>1e-7)continue;
+    const other={...g,walls:g.walls.filter(w=>w!==touched[0])};
+    if(proximity(bridge,other)!==undefined)continue;
+    const left=clearPath(p,start,g);
+    if(!left)continue;
+    const right=clearPath(end,q,g);
+    if(!right)continue;
+    const points=[...left,...right];
+    const crossings=inspect(points,g.walls);
+    if(crossings?.length===1&&distance(crossings[0]!,hit)<1e-7)
+      return {from:branch.from,to:branch.to,points,crossings,alternative:'Perpendicular entry · opening approval required'};
+  }
+  return null;
 }

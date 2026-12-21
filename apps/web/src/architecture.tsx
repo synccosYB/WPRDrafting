@@ -1,3 +1,4 @@
+import {previewPoints} from '../../../src/domain/clarifications.ts';
 import {Clarifications} from './clarifications.tsx';
 import type {Question,Register} from '../../../src/domain/clarifications.ts';
 import {trades} from '../../../src/domain/trade-drawing.ts';
@@ -80,7 +81,7 @@ function Review({path,sheets}:{path:string;sheets:Sheet[]}){
     </details>
     <div className="actions" style={{flexWrap:'wrap'}}>{disciplines.map((name,i)=>
       <button type="button" key={name} className={trade===i?'primary':'secondary'} aria-pressed={trade===i} onClick={()=>choose(i)}>{name}</button>)}</div>
-    {state.data.geometry&&<TradeDraft register={register} geometry={state.data.geometry} sheet={sheet} index={trade}/>}
+    {state.data.geometry&&<TradeDraft key={register.source+":"+register.version+":"+trade} prompts={state.data.prompts} register={register} geometry={state.data.geometry} sheet={sheet} index={trade}/>}
     <p><strong>Inputs needed</strong> · {common[trade]}</p>
     {!areas.length&&<p role="alert">No recognized room labels. Inspect the DWG for outlined text, nested blocks or missing references.</p>}
     <div style={{maxHeight:'34vh',overflowY:'auto',overflowWrap:'anywhere'}}>
@@ -117,14 +118,24 @@ function Comparison({a,path,trade}:{a:Assessment;path:string;trade:number}){
   </div>;
 }
 
-function TradeDraft({geometry,sheet,index,register}:{geometry:Geometry;sheet:Sheet;index:number;register:Register}){
-  const plan=drawTrade(geometry,index,sheet,register.answers,register.version);
+function TradeDraft({geometry,sheet,index,register,prompts}:{prompts:Question[];geometry:Geometry;sheet:Sheet;index:number;register:Register}){
+  const [simulate,toggle]=useState(false);
+  const points=previewPoints(geometry,prompts,trades[index]!,register.answers);
+  const plan=drawTrade(geometry,index,sheet,register.answers,register.version,simulate?points:{});
   if(!plan)return <p>No supported placements on this layout. Check the source.</p>;
   const blocks=plan.marks.filter(m=>m.mode==='block').length;
   const svg='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(plan.svg);
-  const file=sheet.number+'-'+plan.trade+'-'+sheet.sha.slice(0,8)+'-R'+register.version+'-QA';
+  const file=sheet.number+'-'+plan.trade+'-'+sheet.sha.slice(0,8)+'-R'+register.version+(simulate?'-SIMULATION':'')+'-QA';
   return <section aria-label="Generated trade drawing">
     <p>Clarification revision {register.version} · {plan.routing.applied.length} answers applied</p>
+    {Object.keys(points).length>0&&<button type="button" aria-pressed={simulate} onClick={()=>toggle(!simulate)}>
+      {simulate?'Return to saved routes':'Simulate alternative routes'}
+    </button>}
+    {simulate&&<p role="status"><strong>Simulation only · {plan.routing.suggested.length} DWG suggestions · {plan.checks.length} held paths.</strong> Entry points may shift to avoid walls. Heights and openings are unverified. No answers saved.</p>}
+    {plan.routing.branches.filter(b=>b.alternative).map(b=><p key={b.from+'-'+b.to}>
+      {b.from} → {b.to} · {b.alternative}
+      {plan.checks.find(c=>c.from===b.from&&c.to===b.to)?.contacts.map((c,i)=><span key={i}> · Wall {c.wall} · X {c.xMm.toFixed(3)} Y {c.yMm.toFixed(3)} mm</span>)}
+    </p>)}
     <strong>{blocks} CAD references · {plan.marks.length-blocks} proposed symbols</strong>
     <p>Blue shows block origins. Orange shows conceptual room placements. {geometry.skipped} regions withheld. Partial wall reference only. No sizing or coverage verification.</p>
     <strong>{plan.routing.name} · {plan.routing.branches.length} schematic paths · On hold</strong>
@@ -134,9 +145,9 @@ function TradeDraft({geometry,sheet,index,register}:{geometry:Geometry;sheet:She
       <p>Source wall handles and local sheet millimetres. These are review points only.</p>
       {plan.checks.map(c=><p key={c.from+'-'+c.to}>{c.from} → {c.to} · {c.need} {c.interiorHold?'Check intermediate bends. ':''}
         {[...c.ends,...c.contacts].map((p,i)=><span key={i}> Wall {p.wall??'unidentified'} ({p.xMm.toFixed(2)}, {p.yMm.toFixed(2)}) </span>)}</p>)}
-      <a download={file+'-holds.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({sheet,revision:register.version,trade:plan.trade,checks:plan.checks}))}>Download source checks</a>
+      <a download={file+'-holds.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({sheet,revision:register.version,trade:plan.trade,simulation:simulate,checks:plan.checks}))}>Download source checks</a>
     </details>}
-    {plan.fabrication&&<details>
+    {!simulate&&plan.fabrication&&<details>
       <summary>Fabrication review · {plan.fabrication.pipes.length} spans · {plan.fabrication.fittings.length} candidate fittings</summary>
       <p>{plan.fabrication.profile.service} · {plan.fabrication.profile.palette} · {plan.fabrication.profile.material} · Level in ceiling void</p>
       <p>{plan.fabrication.hold}</p>
@@ -168,3 +179,4 @@ function TradeDraft({geometry,sheet,index,register}:{geometry:Geometry;sheet:She
     </details>
   </section>;
 }
+

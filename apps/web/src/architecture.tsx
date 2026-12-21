@@ -120,18 +120,22 @@ function TradeDraft({geometry,sheet,index}:{geometry:Geometry;sheet:Sheet;index:
     <strong>{blocks} CAD references · {plan.marks.length-blocks} proposed symbols</strong>
     <p>Blue shows block origins. Orange shows conceptual room placements. {geometry.skipped} regions withheld. Partial wall reference only. No sizing or coverage verification.</p>
     <strong>{plan.routing.name} · {plan.routing.branches.length} schematic paths · On hold</strong>
-    <p>Dashed lines show unverified routes. Red paths contact mapped walls. Crosses mark contacts. No elevations or penetrations verified.</p>
+    <p>Dashed lines show unverified routes. Red paths contact mapped walls. Purple paths fall within the 2 mm uncertainty band and remain on hold. Crosses mark contacts. No elevations or penetrations verified.</p>
     <p>{plan.routing.holds.join(' ')} {plan.routing.skipped.length} symbols outside this routing scope. Independent 2 mm checks required.</p>
     {plan.fabrication&&<details>
       <summary>Fabrication review · {plan.fabrication.pipes.length} spans · {plan.fabrication.fittings.length} candidate fittings</summary>
       <p>{plan.fabrication.profile.service} · {plan.fabrication.profile.palette} · {plan.fabrication.profile.material} · Level in ceiling void</p>
       <p>{plan.fabrication.hold}</p>
+      <details><summary>Required confirmations</summary><ul>{plan.fabrication.requirements.map(item=><li key={item}>{item}</li>)}</ul></details>
+      <details><summary>Fittings and connected spans</summary>
+        {plan.fabrication.fittings.map(f=><p key={f.id}>{f.id} · {f.kind} · {f.spanIds.join(', ')}</p>)}
+      </details>
       <a download={file+'-fabrication.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({sheet,mmPerPoint:geometry.mmPerPoint,...plan.fabrication}))}>Download held fabrication review</a>
       <table><thead><tr><th>Span</th><th>Source</th><th>Centerline mm</th><th>Wall review</th></tr></thead>
       <tbody>{plan.fabrication.pipes.map(p=><tr key={p.id}><td>{p.id}</td><td>{p.refs.join(', ')}</td><td>{p.spanMm.toFixed(2)}{p.shortReview?' · Check fitting':''}</td><td>{p.wallHold?'Conflict on path':'Check clearance'}</td></tr>)}</tbody></table>
     </details>}
     <details><summary>Route review</summary>
-      {plan.routing.branches.map((b,i)=><p key={i}>{b.from} → {b.to} · {b.crossings.length} wall contacts</p>)}
+      {plan.routing.branches.map((b,i)=><p key={i}>{b.from} → {b.to} · {b.nearWallMm!==undefined?'Hold · '+b.nearWallMm.toFixed(3)+' mm to wall':b.crossings.length+' wall contacts'}</p>)}
       <p>Unrouted handles {plan.routing.omitted.join(', ')||'—'}</p>
       <p>Outside scope {plan.routing.skipped.join(', ')||'—'}</p>
     </details>

@@ -309,7 +309,7 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
     if (invite && sendLink) {
       try {
         const token = await createPasswordLink(db,secret,'invite',id,requestId,input.email);
-        await sendLink({userId:id,to:input.email,kind:'invite',requestId,token,signal:AbortSignal.timeout(8000)});
+        await sendLink({userId:id,to:input.email,kind:'invite',emailChanged:true,requestId,token,signal:AbortSignal.timeout(8000)});
         await supersedeLinks(db,id,token);
         return {message:'Saved. Activation email submitted to the new address.'};
       } catch { return {message:'Saved. Activation email unconfirmed. Use Resend invitation.'}; }

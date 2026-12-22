@@ -1,0 +1,52 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {assemble,translation,type DrawingView} from './dwg-building.ts';
+import {assess,type Label} from './architecture.ts';
+
+const ring=[{x:0,y:0},{x:100,y:0},{x:100,y:120},{x:0,y:120}];
+const controls=ring.map(p=>({x:p.x+50,y:p.y+120}));
+const tag:Label={layout:'M',reason:'BATH',handle:'A',point:{x:50,y:50},
+  region:{walls:['1','2','3','4'],rings:[ring],area:0.012,printed:[],doors:[],curved:false}};
+function sample(id:string,tags:Label[]=[tag],delta:number|null=2):DrawingView{
+  const sheet={layout:'M',id,number:'A-101',sha:'a'.repeat(64),page:1,floor:id};
+  return {...assess(sheet,tags),grids:[{name:id,floorId:id,root:1,calibration:1,transform:{scale:1,origin:{x:0,y:0},
+    handedness:1,status:'confirmed',sourcePageId:id,sourceVersion:1,rotation:0}}],
+    geometry:{viewport:id,mmPerPoint:1,walls:[],units:[{label:'APT',handle:'U',rooms:['A'],rings:[ring]}],
+      building:{checks:[1,2,3].map(i=>({handle:String(i),delta,label:'dim'})),notes:[],restrictions:[]}}};
+}
+test('column proposals require unique distributed controls and reject deviation',()=>{
+  assert.equal(translation(ring,controls)?.controls,4);
+  assert.equal(translation(ring,controls.slice(1)),null);
+  assert.equal(translation(ring,[...controls.slice(1),controls[2]!]),null);
+  assert.equal(translation(ring,controls.map((p,i)=>({...p,x:p.x+(i===1?4:0)}))),null);
+  const line=[0,1,2].map(x=>({x:x*10,y:0}));
+  assert.equal(translation(line,line),null);
+});
+test('one space and four trades, no duplicate view, no invented geometry or assignment',()=>{
+  const v=sample('a');
+  v.geometry!.marks=[2,2.001].map(x=>({trade:'P',mode:'block',code:'WC',handle:String(x),point:{x,y:50}}));
+  const m=assemble([v,v]);
+  assert.equal(m.levels.length,1);
+  const l=m.levels[0]!,s=l.spaces[0]!;
+  assert.equal(s.unit?.handle,'U');
+  assert.equal(s.requirements.length,4);
+  assert.deepEqual(s.requirements[0]!.marks,['WC · 2.001']);
+  assert.deepEqual(l.unassigned,['2']);
+  assert.equal(l.geometry.zMm,null);
+  assert.equal(m.hold,true);
+  const mixed=assemble([sample('a',[tag,{...tag,handle:'B',reason:'KITCHEN'}])]).levels[0]!;
+  assert.equal(mixed.spaces.length,1);
+  assert.equal(mixed.spaces[0]!.unit,undefined);
+  assert.equal(mixed.spaces[0]!.requirements[0]!.actions.length,2);
+});
+test('openings require independent XY and dimensional evidence at 2 mm',()=>{
+  const opening={...tag,reason:'SHAFT'};
+  const a=sample('a',[opening]),b=sample('b',[opening]);
+  b.grids[0]!.transform={...b.grids[0]!.transform,origin:{x:2,y:0}};
+  assert.equal(assemble([a,b]).comparisons[0]!.pairs.length,1);
+  b.grids[0]!.transform={...b.grids[0]!.transform,origin:{x:2.001,y:0}};
+  assert.equal(assemble([a,b]).comparisons[0]!.pairs.length,0);
+  for(const d of [null,2.001,NaN,-1]){
+    assert.equal(assemble([a,sample('c',[opening],d)]).comparisons[0]!.checked,false);
+  }
+});

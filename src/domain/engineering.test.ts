@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assemble,type DrawingView} from './dwg-building.ts';
 import {assess} from './architecture.ts';
-import {engineering,acceptable,type Basis} from './engineering.ts';
+import {engineering,roomDecision,acceptable,type Basis} from './engineering.ts';
 
 const basis:Basis={reference:'Synthetic QA only',values:{
   baths:1,kitchens:1,other:0,row:5,flow:1,velocity:2,bore:30,
@@ -58,4 +58,34 @@ test('reject extrapolation and flag pressure shortfalls, overload and invalid sc
   assert.equal(result.reviews[0]!.output['Pipe velocity · m/s'],undefined);
   assert.ok(result.reviews[3]!.reasons.length>=2);
   assert.ok(engineering(l,l.spaces[0]!,{...basis,values:{...basis.values,bore:5}}).reviews[0]!.reasons.length);
+});
+
+const complete:Basis={...basis,values:{...basis.values,ductSpeed:4,circuits:2,spacing:3200,wallDistance:1600}};
+test('saved revisions generate independent sizing proposals at exactly 2 mm',()=>{
+  const l=example().floors[0]!,room=l.spaces[0]!;
+  const study={handle:'ABC',viewport:'A',version:3,basis:complete};
+  const rows=roomDecision(l,room,study);
+  assert.ok(rows.every(r=>r.proposal?.revision===3&&!r.hold));
+  assert.equal(rows[1]!.proposal!.values['Minimum round duct inside diameter · mm'],179);
+  assert.equal(rows[2]!.proposal!.values['Reserved circuits remaining'],0);
+  assert.deepEqual(rows[3]!.proposal!.points,[{x:1250,y:1000},{x:3750,y:1000},{x:1250,y:3000},{x:3750,y:3000}]);
+  assert.equal(engineering(l,room,complete).hold,false);
+  for(const override of [{version:0},{viewport:'B'},{handle:'other'}])
+    assert.ok(roomDecision(l,room,{...study,...override}).every(r=>!r.proposal));
+  for(const [i,patch] of [{row:4},{ductSpeed:0},{circuits:1},{supply:.5}].entries()){
+    const partial=roomDecision(l,room,{...study,basis:{...complete,values:{...complete.values,...patch}}});
+    assert.deepEqual(partial.map(r=>!!r.proposal),rows.map((_,j)=>j!==i));
+  }
+});
+test('failed geometry blocks proposals for all trades even with complete inputs',()=>{
+  for(const delta of [2.000001,null,NaN,-1]){
+    const l=example(delta).floors[0]!;
+    assert.ok(engineering(l,l.spaces[0]!,complete).reviews.every(r=>r.hold&&!r.points.length));
+  }
+  const l=example().floors[0]!,room=l.spaces[0]!;
+  room.flags.push('Shared outline');
+  assert.ok(engineering(l,room,complete).reviews.every(r=>r.hold));
+  room.flags.length=0;
+  l.source.geometry!.mmPerPoint=1.001;
+  assert.ok(engineering(l,room,complete).reviews.every(r=>r.hold));
 });

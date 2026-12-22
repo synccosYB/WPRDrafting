@@ -71,6 +71,7 @@ export function Settings(props:Props){
     <main id="main-content">
       <div className="row spread"><h1>Settings</h1><button className="primary" disabled={write.busy} onClick={()=>present({kind:'invite'})}><Icon k="plus"/>Invite a drafter</button></div>
       <SettingsTabs active="users" superAdmin={actor.isSuperAdmin}/>
+      {directory.data&&<div className="workflow-note"><strong>{users.filter(u=>statusOf(u)==='Active').length} active · {users.filter(u=>statusOf(u)==='Invited').length} awaiting activation</strong> · Invite a drafter or select a user to manage access. Email changes require reactivation.</div>}
       {props.error&&<p role="alert">{props.error}</p>}
       {!panel&&write.error&&<p role="alert" className="error">{write.error} <button onClick={()=>{write.clearError();directory.reload()}}>Reload users</button></p>}
       {notice&&<p role="status">{notice} <button className="plain" onClick={()=>notify('')}>Dismiss</button></p>}

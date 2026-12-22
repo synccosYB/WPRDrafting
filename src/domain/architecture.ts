@@ -1,7 +1,7 @@
 import type { Point,Calibration } from './calibration.ts';
 import { sheetToWorldRaw } from './calibration.ts';
 import { gridToleranceMm } from './grid-alignment.ts';
-export type Envelope={points:Point[];width:number;depth:number;gap:number;edgeGaps:number[];walls:string[]};
+export type Envelope={thresholds?:string[];points:Point[];width:number;depth:number;gap:number;edgeGaps:number[];walls:string[]};
 export type Grid={name:string;floorId:string;root:number;calibration:number;transform:Calibration};
 // Advisory prompts only. No object placement, code determination or approval.
 export const disciplines = ['Plumbing','Mechanical','Electrical','Sprinkler'] as const;
@@ -87,7 +87,7 @@ export function architectural(number:string|null,name:string,sha:string|null,pur
     && !/\b(?:PLUMBING|MECHANICAL|ELECTRICAL|SPRINKLER|MEP|[MPES]-?\d{2,4})\b/i.test(name);
 }
 export type Region={supplemental?:boolean;layers?:string[];printed:{handle:string;sqft:number}[];rings:Point[][];area:number;curved:boolean;curveError?:number;doors:{handle:string;width:number;error?:number}[];walls:string[]};
-export type Label = {anchor?:Point;tagHandle?:string;parts?:string[];region?:Region|null;room?:Envelope|null;layout:string;handle:string;reason:string;point:{x:number;y:number}};
+export type Label = {textPoint?:Point;jambVerified?:boolean;compartment?:boolean;anchor?:Point;tagHandle?:string;parts?:string[];region?:Region|null;room?:Envelope|null;layout:string;handle:string;reason:string;point:{x:number;y:number}};
 export function assess(sheet:Sheet,labels:Label[]){
   const areas=rules.map(([name,pattern,tasks])=>{
     const evidence=labels.filter(l=>l.layout===sheet.layout && pattern.test(l.reason.toUpperCase().replace(/[_-]/g,' ')));

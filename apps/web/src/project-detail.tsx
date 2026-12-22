@@ -56,7 +56,7 @@ export function ProjectHome({id,plans,setupId,drawing,...props}:Props & {id:stri
   const nextReview=saved.find(f=>f.reviewStatus==='rejected')??saved.find(f=>f.reviewStatus==='draft');
   const progress=<strong>{ready}/{floors.length} floors set up · {saved.length} with revisions · {approved} approved</strong>;
   const next=!floors.length?<a href={urls[1]}>Review plans and link a floor →</a>
-    :pending?<a href={setupPath(pending.id)}>{pending.name} · {floorSetup(pending)} →</a>
+    :pending?<a href={setupPath(pending.id)+(floorSetup(pending)==='Needs review'?'?step=2':floorSetup(pending)==='Needs calibration'?'?step=3':'')}>{pending.name} · {floorSetup(pending)} →</a>
     :nextReview?<a href={base+'/floors/'+nextReview.id+'/revisions?revision='+nextReview.number}>{nextReview.name} · {nextReview.reviewStatus==='rejected'?'Read return notes':'Check saved drawing'} →</a>
     :saved.length<floors.length?<a href={base+'/floors/'+floors.find(f=>!f.number)?.id+'/draft'}>Open an unsaved floor →</a>
     :approved<floors.length?'Awaiting review. Open a revision to check its status.':<a href={urls[4]}>Choose sheets for export →</a>;

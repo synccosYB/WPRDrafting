@@ -8,12 +8,9 @@ import { customerCharge } from './ai-pricing.ts';
 export const wprKey = 'key_opnjXbxPz05HSyVf';
 export const connectionKey = 'key_DqAabyGxGqzylupC';
 const day = 86400;
-const firstDay = Date.UTC(2026,11,15)/1000;
-const sources=[
-  {id:wprKey,from:firstDay},
-  {id:connectionKey,from:Date.UTC(2026,11,22)/1000},
-] as const;
-type KeyId=typeof sources[number]['id'];
+// Retired WPR credentials remain in the daily ledger for reporting only.
+const firstDay = Date.UTC(2026,11,22)/1000;
+export const activeKey = 'key_pzg3QvpIn4FBor04';
 const count=z.number().int().nonnegative();
 const page=z.object({
   data:z.array(z.object({start_time:count,end_time:count,results:z.array(z.unknown())})),
@@ -24,7 +21,7 @@ const tokens=z.object({api_key_id:z.string(),input_tokens:count,output_tokens:co
 type Daily={start:number;nano:number;inputs:number;outputs:number;requests:number;reported:boolean};
 type Fetch=typeof fetch;
 
-export async function readKeyDays(secret:string,start:number,end:number,kind:'costs'|'usage/completions',request:Fetch=fetch,key:KeyId=wprKey){
+export async function readKeyDays(secret:string,start:number,end:number,kind:'costs'|'usage/completions',request:Fetch=fetch,key:string=activeKey){
   const days=new Map<number,Daily>();
   const cursors=new Set<string>();
   const url=new URL('https://api.openai.com/v1/organization/'+kind);
@@ -66,10 +63,10 @@ export async function readKeyDays(secret:string,start:number,end:number,kind:'co
 export async function reconcileKey(db:Database,secret=process.env.OPENAI_ADMIN_KEY?.trim(),request:Fetch=fetch,now=Date.now()){
   const end=Math.floor(now/1000);
   if(!secret||end<=firstDay)return;
-  await Promise.all(sources.filter(s=>end>s.from).map(s=>syncSource(db,secret,request,end,s.id,s.from)));
+  await syncSource(db,secret,request,end,activeKey,firstDay);
 }
 
-async function syncSource(db:Database,secret:string,request:Fetch,end:number,key:KeyId,from:number){
+async function syncSource(db:Database,secret:string,request:Fetch,end:number,key:string,from:number){
   const lease=randomUUID();
   const lock=await db.execute<{initial:boolean}>(sql`
     insert into ai_key_sync(key_id,lease,due) values(${key},${lease},now()+interval '2 minutes')
@@ -84,7 +81,7 @@ async function syncSource(db:Database,secret:string,request:Fetch,end:number,key
       const u=usage?.get(d.start);
       return {day_start:d.start,cost_nano:d.nano,inputs:u?.inputs??null,outputs:u?.outputs??null,requests:u?.requests??null};
     });
-    if(!rows.length&&lock.rows[0]!.initial&&(key===wprKey||!costs.size||[...(usage?.values()??[])].some(u=>u.requests>0)))throw new Error('Empty history');
+    if(!rows.length&&lock.rows[0]!.initial&&(!costs.size||[...(usage?.values()??[])].some(u=>u.requests>0)))throw new Error('Empty history');
     await db.transaction(async tx=>{
       const saved=await tx.execute(sql`update ai_key_sync set synced_at=to_timestamp(${end}),lease=null,
         issue=${usage?null:'Token report unavailable'},due=now()+interval '1 hour'
@@ -108,12 +105,13 @@ async function syncSource(db:Database,secret:string,request:Fetch,end:number,key
 type Reader=Pick<Database,'execute'>;
 export async function keyReport(db:Reader){
   const {rows}=await db.execute<{newcost:string|null;newdate:string|null;synced:string|null;issue:string|null;total:string;inputs:string|null;outputs:string|null;requests:string|null}>(sql`
-    select sum(d.cost_nano) filter(where s.key_id=${connectionKey})::text as newcost,
-      max(s.synced_at) filter(where s.key_id=${connectionKey})::text as newdate,
-      min(s.synced_at)::text as synced,string_agg(distinct s.issue,', ') as issue,sum(d.cost_nano)::text as total,
+    select sum(d.cost_nano) filter(where s.key_id in (${connectionKey},${activeKey}))::text as newcost,
+      max(s.synced_at) filter(where s.key_id in (${connectionKey},${activeKey}))::text as newdate,
+      max(s.synced_at)::text as synced,
+      max(s.issue) filter(where s.key_id=${activeKey}) as issue,sum(d.cost_nano)::text as total,
       sum(d.inputs)::text as inputs,sum(d.outputs)::text as outputs,sum(d.requests)::text as requests
     from ai_key_sync s left join ai_key_daily d on d.key_id=s.key_id
-    where s.key_id in (${wprKey},${connectionKey})`);
+    where s.key_id in (${wprKey},${connectionKey},${activeKey})`);
   const r=rows[0];
   const nano=Number(r?.total??0);
   if(!Number.isSafeInteger(nano)||nano<0)throw new Error('Invalid provider total');

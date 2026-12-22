@@ -40,6 +40,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
       <h1 className="auth-brand"><Wordmark /></h1>
       <section className="panel auth-panel">
         <h2 className={mode === 'sign-in' ? 'auth-title sign-in-title' : 'auth-title'}>{title}</h2>
+        {mode==='sign-in'&&!done&&<p>Sign in to open your projects. New here? Activate your account from your invitation email first.</p>}
         {done==='activation'&&<p role="status">Account activated. Sign in with your invitation email and password.</p>}
         {done==='reset'&&<p role="status">Password updated. Sign in with your new password.</p>}
         {mode==='reset'&&token&&<p>{invite?'Welcome to WPR Drafting. ':''}Use 12 to 128 characters.</p>}

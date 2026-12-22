@@ -69,7 +69,7 @@ export function registerAiUsage(app: FastifyInstance, db: Database) {
         totals: { analyses:(first?.analyses??0)+(second?.analyses??0),
           chargeNanoUsd,
           ...(report?{reconciliation:{syncedAt:synced,adjustmentNanoUsd:chargeNanoUsd-localCharge,
-            ...(internal?{localCostNanoUsd:localCost,
+            ...(internal?{localCostNanoUsd:localCost,connectionCost:report.connectionCost,connectionSync:report.connectionSync,
               issue:process.env.OPENAI_ADMIN_KEY?.trim()?report.issue:'Cost sync credential missing',
               inputs:report.inputs,outputs:report.outputs,requests:report.requests}:{})}}:{}),
           unpriced:(first?.unpriced??0)+(second?.unpriced??0),

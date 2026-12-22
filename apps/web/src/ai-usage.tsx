@@ -24,6 +24,7 @@ function InternalTotals({totals:t}:{totals:AiUsageView['totals']}){
       <div><dt>WPR usage charge</dt><dd>{amount(t.chargeNanoUsd)}</dd></div>
     </dl>
     {r?.syncedAt&&<>
+      <p>Original WPR key {formatAiCharge(cost-(r.connectionCost??0))} · WPR Connection Key {r.connectionSync?formatAiCharge(r.connectionCost??0):'awaiting sync'}</p>
       <p>Last sync {new Date(r.syncedAt).toLocaleString('en-US')} · WPR adjustment <strong>{amount(r.adjustmentNanoUsd)}</strong> included above</p>
       <p>Local usage {formatAiCharge(t.chargeNanoUsd-r.adjustmentNanoUsd)} + adjustment {formatAiCharge(r.adjustmentNanoUsd)} = WPR {formatAiCharge(t.chargeNanoUsd)}</p>
       <p>{r.requests==null?'Request count pending':numbers.format(r.requests)+' provider requests'} · {numbers.format(t.analyses)} local analyses · {unknown} without local cost</p>

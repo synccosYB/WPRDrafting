@@ -6,14 +6,22 @@ export type SendLink = (message: {
   kind: 'invite' | 'reset';
   token: string;
   requestId: string;
+  emailChanged?: boolean;
   signal?: AbortSignal;
 }) => Promise<void>;
 
+const accountEmail = (mode:'change'|'invite'|'reset',url:string)=>{const reset=mode==='reset',change=mode==='change';
+const heading=reset?'Reset your password':change?'Confirm your new email':'Welcome to WPR Drafting';
+const detail=reset?'We received a request to reset your WPR Drafting password. Choose a new password to sign back in.':change?'Your administrator updated your sign-in email. Set a new password to activate this address. Your projects stay with your account.':'You’ve been invited to the WPR Drafting workspace. Set your password to open your account and access your assigned projects.';
+const action=reset?'Reset password':change?'Activate new email':'Activate account';
+return `<table role="presentation" width="100%" bgcolor="#edf3f6" style="font-family:Arial,sans-serif;border-collapse:collapse"><tr><td align="center" style="padding:30px 12px"><table role="presentation" cellspacing="0" cellpadding="0" width="100%" style="max-width:552px;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #d7e3e9;color:#122f44"><tr><td style="padding:24px 7%;background:#103448;color:white;border-bottom:4px solid #22bbb4"><span style="font-size:22px;font-weight:bold;letter-spacing:-1px">WPR <span style="font-weight:400;color:#ccf5f2">Drafting</span></span><span style="float:right;font-size:11px;letter-spacing:1px;line-height:26px;color:#c8e0ea">ACCOUNT ACCESS</span></td></tr><tr><td style="padding:36px 7% 26px"><div style="font-size:11px;letter-spacing:1.7px;font-weight:bold;color:#00766f">${reset?'PASSWORD RECOVERY':change?'EMAIL CHANGE':'WORKSPACE INVITATION'}</div><h1 style="margin:12px 0 16px;font-size:28px;line-height:1.18;letter-spacing:-.7px">${heading}</h1><p style="font-size:16px;line-height:1.6;color:#405b6c;margin:0 0 24px">${detail}</p><a href="${url}" style="background:#006b67;color:white;text-decoration:none;display:inline-block;border-radius:7px;padding:15px 23px;font-size:16px;font-weight:bold">${action} &nbsp; →</a><p style="font-size:14px;color:#486579;line-height:1.5;margin:17px 0 26px">This link works once and expires in <b>${reset?'30 minutes':'24 hours'}</b>.<br>Use the most recent email.</p><div style="border-top:1px solid #dce6eb;padding-top:20px;font-size:14px;line-height:1.55;color:#486579">${reset?'Didn’t request a reset? Ignore this email. Your password will stay the same.':change?'Didn’t expect this change? Leave the link unopened and contact your WPR administrator.':'If you weren’t expecting this invitation, you can ignore it.'}</div></td></tr><tr><td style="background:#f5f9fa;padding:17px 7%;font-size:12px;color:#506979"><b>WPR Drafting</b> &nbsp; / &nbsp; Powered by GQCentral</td></tr></table></td></tr></table>`};
+
 export function resendMailer(options: { db: Database; apiKey: string; from: string; origin: string }): SendLink {
-  return async ({ userId, to, kind, token, requestId, signal }) => {
+  return async ({ userId, to, kind, token, requestId, signal, emailChanged }) => {
     const link = new URL('/reset', options.origin);
     link.hash = new URLSearchParams({ token, kind }).toString();
-    const subject = kind === 'invite' ? 'Join WPR Drafting' : 'Reset your WPR Drafting password';
+    const html = accountEmail(emailChanged ? 'change' : kind,link.href.replaceAll('&','&amp;').replaceAll('"','&quot;'));
+    const subject = emailChanged ? 'Confirm your new WPR Drafting email' : kind === 'invite' ? 'Join WPR Drafting' : 'Reset your WPR Drafting password';
     const { db } = options;
     const attempt = await db.execute(sql`insert into mail_attempts(kind,request_id,user_id)
       values (${kind},${requestId},${userId}) on conflict(kind,request_id) do update set kind=excluded.kind
@@ -29,7 +37,7 @@ export function resendMailer(options: { db: Database; apiKey: string; from: stri
         'Content-Type': 'application/json',
         'Idempotency-Key': `wpr-drafting-${kind}-${requestId}`,
       },
-      body: JSON.stringify({ from: options.from, to: [to], subject, text: `${subject}\n\n${link.href}\n\nUse the latest email. This one-time link expires in ${kind==='invite'?'24 hours':'30 minutes'}.\n\n${kind==='invite'?'Set your password, then sign in with this email address.':'If you did not request a password reset, you can ignore this email.'}` }),
+      body: JSON.stringify({ from: options.from, to: [to], subject, html, text: `${subject}\n\n${link.href}\n\nUse the latest email. This one-time link expires in ${kind==='invite'?'24 hours':'30 minutes'}.\n\n${kind==='invite'?'Set your password, then sign in with this email address.':'If you did not request a password reset, you can ignore this email.'}` }),
       signal: signal ?? AbortSignal.timeout(8000),
     });
       if (!response.ok) {

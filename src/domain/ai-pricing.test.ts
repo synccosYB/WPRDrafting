@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { customerCharge, standardProviderCost } from '../../apps/api/src/ai-pricing.ts';
+import { aggregateUsage, customerCharge, standardProviderCost } from '../../apps/api/src/ai-pricing.ts';
 import { openAiFixtures } from '../../apps/api/src/ai-provider.ts';
 
 test('adds 30 percent once to mixed model rates without losing subcent charges', () => {
@@ -47,4 +47,17 @@ test('provider requests Standard pricing and reads the actual model and cache us
   const result = await provider.detect({ image: Buffer.from([0]), prompt: 'Inspect', signal: new AbortController().signal,
     references: [{ reference: 'R1', label: 'P-601 Plumbing fixtures', image: Buffer.from([1]) }] });
   assert.equal(result.usage?.providerCostNanoUsd, 1_294_800);
+});
+
+test('verified amounts survive missing, incomplete and unpriced passes without compounding markup',()=>{
+  const receipt={providerRequestId:'a',inputTokens:12,outputTokens:6,providerCostNanoUsd:10_000_001};
+  const part=aggregateUsage([receipt,undefined,{...receipt,providerRequestId:'b',providerCostNanoUsd:null}],false);
+  assert.equal(part?.complete,false);
+  assert.equal(part?.providerCostNanoUsd,10_000_001);
+  const job=aggregateUsage([part,{...receipt,providerRequestId:'c'}],true);
+  assert.equal(job?.complete,false);
+  assert.equal(customerCharge(job!.providerCostNanoUsd!),26_000_003);
+  assert.equal(aggregateUsage([{...receipt,providerCostNanoUsd:null}],false)?.providerCostNanoUsd,null);
+  assert.equal(aggregateUsage([{...receipt,providerCostNanoUsd:0}],false)?.providerCostNanoUsd,0);
+  assert.equal(aggregateUsage([undefined],false),undefined);
 });

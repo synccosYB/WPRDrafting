@@ -103,7 +103,7 @@ export type AiJobView = {
 };
 
 export type AiUsageView = {
-  totals: { analyses: number; chargeNanoUsd: number; unpriced: number; inputTokens?: number; outputTokens?: number; providerCostNanoUsd?: number; unknownProviderCost?: number };
+  totals: { markupPercent?: number; analyses: number; chargeNanoUsd: number; unpriced: number; inputTokens?: number; outputTokens?: number; providerCostNanoUsd?: number; unknownProviderCost?: number };
   requests: {
     id: string; date: string; project: string; user: string; agent: SyncCosAgent; model?: string; status: 'succeeded' | 'failed' | 'running'; kind?: 'drafting' | 'coordination';
     inputTokens?: number | null; outputTokens?: number | null; complete?: boolean | null; providerCostNanoUsd?: number | null; chargeNanoUsd: number | null;

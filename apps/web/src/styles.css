@@ -547,3 +547,18 @@ a.primary-link:hover { background: var(--navy-selected); }
   .drawing-page:has(.riser-point-picking) .riser-workspace { display:none; }
   .drawing-save { border-radius:999px; }
 }
+
+
+.reseller-totals { grid-template-columns: repeat(3,minmax(0,1fr)); margin: 0 0 1rem; }
+.reseller-totals div { padding: .75rem; border-radius: .5rem; background: #f2f6fa; }
+.reseller-totals div:last-child { background: #e3f4ef; color: #105544; }
+.reseller-totals dd, .reseller-row { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.reseller-row { text-align: right; }
+.reseller-row summary, .reseller-totals ~ details summary { cursor: pointer; color: #15557b; }
+.reseller-totals ~ details { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .reseller-totals { grid-template-columns: 1fr; gap: .375rem; }
+  .reseller-totals div { display:flex; align-items:center; justify-content:space-between; gap:.5rem; padding:.625rem; }
+  .reseller-totals dd { margin:0; font-size:1.05rem; }
+  .reseller-row { text-align:left; width:100%; }
+}

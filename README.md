@@ -34,7 +34,7 @@ The integration suite writes fixtures to the configured database. Use a separate
 
 In production, set `AI_API_KEY` and `AI_MODEL` for OpenAI fixture detection. Add up to two different, comma-separated OpenAI vision models in `AI_REVIEW_MODELS` to cross-check each submitted plan. The worker compares independently reported locations, flags conflicting or missing evidence, and leaves every suggestion for human review.
 
-Completed analyses are priced at the combined OpenAI model usage cost plus 30%, based on the published Standard rates and the reported input, cache and output token counts for each pass. The rate schedule lives in `apps/api/src/ai-pricing.ts`. Update it when adding a billable model or when provider prices change. Failed or incomplete cross-checks are free. Completed runs without verifiable pricing or usage show no recorded charge, and previous analyses are not repriced. AI Usage records charges in the app without collecting payments.
+SyncCOS records the sum of verified usage costs plus 30% once per analysis, including partial work and failed analyses with verified usage. Unknown amounts are excluded. Costs are calculated from the reported usage and Standard rates in `apps/api/src/ai-pricing.ts`. Only the five approved Bergen QA records are corrected retrospectively. AI Usage records charges without collecting payments.
 
 
 ## DWG plan import

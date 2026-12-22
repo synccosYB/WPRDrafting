@@ -152,6 +152,19 @@ async function primaryAiImage(storage: PlanStorage, plan: { key: string; page: n
   return cachedPrimary;
 }
 
+// A stale drawing can invalidate the output without undoing earlier usage.
+export async function closeStaleAnalysis(tx: Transaction, fence: import('drizzle-orm').SQL, error: string) {
+  const [saved] = await tx.update(aiJobs).set({ status: 'failed', completedAt: new Date(),
+    chargeNanoUsd: 0, leaseUntil: null, fencingToken: null, error }).where(fence).returning({id:aiJobs.id,batches:aiJobs.batches});
+  if (!saved) return;
+  const usage = combineAiUsage(saved.batches);
+  if (!usage) return;
+  await tx.insert(aiUsage).values({jobId:saved.id,...usage,complete:false});
+  if (usage.providerCostNanoUsd != null) await tx.update(aiJobs).set({
+    chargeNanoUsd:customerCharge(usage.providerCostNanoUsd)
+  }).where(eq(aiJobs.id,saved.id));
+}
+
 export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRuntime) {
   // The lease and fence cover one batch. Previously committed batches survive an interrupted worker.
   const token = randomUUID();
@@ -177,8 +190,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
     const reason = current?.referenceScope?.fingerprint !== job.pin.referenceScope?.fingerprint ? 'The selected sheet index changed.' :
       current?.model !== job.pin.model || current.release !== job.pin.release ? 'The analysis configuration changed.' :
         'The drawing or calibration changed.';
-    await db.update(aiJobs).set({ status: 'failed', completedAt: new Date(), chargeNanoUsd: 0,
-      leaseUntil: null, fencingToken: null, error: reason + ' Run a fresh analysis.' }).where(fence);
+    await db.transaction(tx => closeStaleAnalysis(tx, fence!, reason + ' Run a fresh analysis.'));
     return true;
   }
 
@@ -186,6 +198,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
   const sheets = job.pin.referenceScope?.sheets.slice(offset, offset + aiReferencesPerBatch) ?? [];
   const references = batchReferenceEntries(floor.projectId, sheets, offset);
   const earlier = job.batches.find(({ output }) => output)?.output;
+  let received: AiBatch['usage'];
   let batch: AiBatch;
   try {
     if (candidate.exhausted) throw new AiProviderError('The batch timed out after three attempts.');
@@ -211,6 +224,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
     const response = await runtime.provider.detect({ image, references: [...inputs.values()], earlierFixtures,
       sheetContext: { floor: floor.name, title: plan.title, sourceName: plan.sourceName, range: plan.floorRange },
       rules, baseline: includeBaseline ? baseline?.objects ?? [] : undefined, prompt: measuredPrompt((job.pin.agent==='plan-analyst'?'Plan Analyst evidence review only. Identify visible fixture evidence and unresolved questions; do not claim approval or installation readiness. ':'')+job.prompt + alignmentContext + batchContext(job.pin, job.batches), rules, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale), signal: AbortSignal.timeout(120_000) });
+    received = response.usage;
     const output = parseDetection(response.output);
     if (rules?.some(rule => /\b(center|centre|midpoint)\b/i.test(rule))) refineCenters(output.fixtures, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale);
     if (inputs.size) refineDrainLocations(output.fixtures, lines, plan.widthPoints, plan.heightPoints, job.pin.calibration.scale);
@@ -222,13 +236,14 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
       output, incomplete: Boolean(response.partial) || sheets.length !== inputs.size, usage: response.usage,
     };
   } catch (error) {
-    if (error instanceof AiProviderError && error.retryable && job.attempts < 3) {
+    if (error instanceof AiProviderError) received ??= error.usage;
+    if (received?.providerCostNanoUsd == null && error instanceof AiProviderError && error.retryable && job.attempts < 3) {
       await db.update(aiJobs).set({ status: 'batch_queued', availableAt: new Date(Date.now() + 10_000),
         leaseUntil: null, fencingToken: null }).where(fence);
       return true;
     }
     batch = { references: references.map((entry) => ({ ...entry, reviewed: false })),
-      output: null, incomplete: true,
+      output: null, incomplete: true, usage: received,
       error: error instanceof AiProviderError ? error.message : 'The plan analysis returned unusable data.' };
   }
 
@@ -260,9 +275,8 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
       }
     }
   }
-  const incomplete = batches.some((item) => item.incomplete);
-  const chargeNanoUsd = !result || incomplete ? 0
-    : usage?.complete && usage.providerCostNanoUsd != null ? customerCharge(usage.providerCostNanoUsd) : null;
+  const chargeNanoUsd = usage?.providerCostNanoUsd != null ? customerCharge(usage.providerCostNanoUsd)
+    : result ? null : 0;
   await db.transaction(async (tx) => {
     const [saved] = await tx.update(aiJobs).set({ batches, result, chargeNanoUsd, status: result ? 'succeeded' : 'failed',
       error: result ? null : (batch.error ?? 'No batch returned a usable analysis.'), completedAt: new Date(),

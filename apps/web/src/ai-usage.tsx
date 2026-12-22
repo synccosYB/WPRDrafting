@@ -8,6 +8,40 @@ const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: '
 const numbers = new Intl.NumberFormat('en-US');
 export const formatAiCharge = (nanoUsd: number) => currency.format(nanoUsd / 1_000_000_000);
 
+const cents = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+function amount(value:number){
+  return value!==0 && Math.abs(value)<10_000_000 ? formatAiCharge(value) : cents.format(value/1_000_000_000);
+}
+function InternalTotals({totals:t}:{totals:AiUsageView['totals']}){
+  const cost=t.providerCostNanoUsd??0, markup=t.chargeNanoUsd-cost, unknown=t.unknownProviderCost??0;
+  return <>
+    <dl className="usage-totals reseller-totals">
+      <div><dt>SyncCOS provider cost</dt><dd>{amount(cost)}</dd></div>
+      <div><dt>SyncCOS markup ({t.markupPercent}%)</dt><dd>{amount(markup)}</dd></div>
+      <div><dt>WPR usage charge</dt><dd>{amount(t.chargeNanoUsd)}</dd></div>
+    </dl>
+    <p>{numbers.format(t.analyses)} analyses · {numbers.format(t.analyses-unknown)} with verified costs · {unknown} without a verified cost</p>
+    <p>SyncCOS adds {t.markupPercent}% to verified costs, including partial work. Unknown amounts are excluded. Charges shown here do not indicate payment.</p>
+    <details><summary>Exact amounts and token counts</summary>
+      <p>Provider cost {formatAiCharge(cost)} + markup {formatAiCharge(markup)} = WPR charge {formatAiCharge(t.chargeNanoUsd)}</p>
+      <p>{numbers.format(t.inputTokens??0)} input tokens · {numbers.format(t.outputTokens??0)} output tokens</p>
+    </details>
+  </>;
+}
+
+function InternalAmounts({row}:{row:AiUsageView['requests'][number]}){
+  const cost=row.providerCostNanoUsd, charge=row.chargeNanoUsd;
+  return <div className="reseller-row">
+    <strong>WPR {charge==null||charge===0&&cost==null?'· No charge recorded':amount(charge)}</strong>
+    <p>{cost==null?'Provider cost unknown':'Cost '+amount(cost)+(charge==null?'':' · Markup '+amount(charge-cost))}</p>
+    {row.inputTokens!=null&&row.outputTokens!=null&&<details>
+      <summary>Usage details</summary>
+      {cost!=null&&charge!=null&&<p>{formatAiCharge(cost)} + {formatAiCharge(charge-cost)} = {formatAiCharge(charge)}</p>}
+      <p>{numbers.format(row.inputTokens)} input · {numbers.format(row.outputTokens)} output tokens</p>
+    </details>}
+  </div>;
+}
+
 export function AiUsage({ admin = false,internal=false,superAdmin=false }: { admin?: boolean;internal?:boolean;superAdmin?:boolean }) {
   const usage = useLoad<AiUsageView>(internal?'/settings/synccos-agents/usage':admin ? '/settings/ai-usage' : '/ai-usage');
   const data = usage.data;
@@ -16,28 +50,23 @@ export function AiUsage({ admin = false,internal=false,superAdmin=false }: { adm
     {admin && <SettingsTabs active={internal?"private-usage":"usage"} superAdmin={superAdmin}/>}
     {!data ? <LoadState {...usage} /> : <>
       <section className="panel" aria-label="Usage totals">
-        <dl className="usage-totals">
-          <div><dt>Analyses</dt><dd>{numbers.format(data.totals.analyses)}</dd></div>
-          {internal&&<><div><dt>Recorded provider costs</dt><dd>{formatAiCharge(data.totals.providerCostNanoUsd??0)}</dd></div>
-          <div><dt>Recorded input tokens</dt><dd>{numbers.format(data.totals.inputTokens??0)}</dd></div>
-          <div><dt>Recorded output tokens</dt><dd>{numbers.format(data.totals.outputTokens??0)}</dd></div></>}
-          <div><dt>{internal?'Total WPR charges':'Total charges'}</dt><dd>{formatAiCharge(data.totals.chargeNanoUsd)}</dd></div>
-        </dl>
-        {internal&&Boolean(data.totals.unknownProviderCost)&&<p>{data.totals.unknownProviderCost} analyses have no verified provider cost. Unknown costs are excluded from the recorded total.</p>}
-        {data.totals.unpriced > 0 && <p>{numbers.format(data.totals.unpriced)} analyses have no verified cost or recorded charge.</p>}
+        {internal?<InternalTotals totals={data.totals}/>:<>
+          <dl className="usage-totals">
+            <div><dt>Analyses</dt><dd>{numbers.format(data.totals.analyses)}</dd></div>
+            <div><dt>Total charges</dt><dd>{formatAiCharge(data.totals.chargeNanoUsd)}</dd></div>
+          </dl>
+          {data.totals.unpriced>0&&<p>{numbers.format(data.totals.unpriced)} analyses have no verified cost or recorded charge.</p>}
+        </>}
       </section>
       <section className="panel">
         <h2>Recent analyses</h2>
         {!data.requests.length ? <p>No completed or failed analyses yet.</p> :
           <ul className="usage-list">{data.requests.map((row) => <li key={row.id}>
             <div><strong>{row.project}</strong>
-              <p>{dateFormat.format(new Date(row.date))}{admin && ` · ${row.user}`} · {row.status === 'succeeded' ? 'Completed' : row.status === 'running' ? 'Outcome unconfirmed' : 'Failed'}</p>
+              <p>{dateFormat.format(new Date(row.date))}{admin && ` · ${row.user}`} · {row.status === 'succeeded' ? internal && row.complete===false ? 'Partial' : 'Completed' : row.status === 'running' ? 'Outcome unconfirmed' : 'Failed'}</p>
               <small>{agentNames[row.agent]}{internal&&row.model&&` · ${row.model}`}</small>
             </div>
-            <div><strong>{row.chargeNanoUsd === null ? row.status === 'failed' && row.kind !== 'coordination' ? 'No charge' : 'Cost unavailable' : formatAiCharge(row.chargeNanoUsd)}</strong>
-              {internal&&<><p>Provider cost: {row.providerCostNanoUsd==null?'Unavailable':formatAiCharge(row.providerCostNanoUsd)}</p><p>{row.inputTokens == null || row.outputTokens == null ? 'Token count unavailable' :
-                `${numbers.format(row.inputTokens)} input · ${numbers.format(row.outputTokens)} output${row.complete ? '' : ' (partial)'}`}</p></>}
-            </div>
+            {internal?<InternalAmounts row={row}/>:<div><strong>{row.chargeNanoUsd === null ? row.status === 'failed' && row.kind !== 'coordination' ? 'No charge' : 'Cost unavailable' : formatAiCharge(row.chargeNanoUsd)}</strong></div>}
           </li>)}</ul>}
       </section>
     </>}

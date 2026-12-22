@@ -109,5 +109,31 @@ class SourceEvidence(unittest.TestCase):
         self.assertIsNone(renderer.secondary_anchor(list(m), 'Sink', (0, 0), 'Kitchen')[0])
 
 
+class OwnershipTests(unittest.TestCase):
+    def test_paths_require_one_clear_owner_and_respect_voids(self):
+        def pt(x,y):
+            return dict(x=x,y=y)
+        region=dict(rings=[[pt(0,0),pt(100,0),pt(100,100),pt(0,100)],
+                           [pt(45,10),pt(55,10),pt(55,90),pt(45,90)]])
+        labels=[dict(region=region,anchor=pt(x,50),handle=str(x)) for x in (20,80)]
+        marks=[dict(mode="block",point=pt(x,30)) for x in (15,44,85)]
+        renderer.ownership_paths(labels,marks,1)
+        self.assertEqual([m.get("pathOwner") for m in marks],["20",None,"80"])
+        region["rings"].pop()
+        ambiguous=dict(mode="block",point=pt(15,30))
+        renderer.ownership_paths(labels,[ambiguous],1)
+        self.assertNotIn("pathOwner",ambiguous)
+
+    def test_two_wall_returns_and_one_visible_tag_required(self):
+        def pt(x,y):
+            return dict(x=x,y=y)
+        walls=[(pt(0,0),pt(100,0))]
+        tags=[dict(handle="A",reason="UTILITY ROOM",point=pt(50,60))]
+        for depth,count,expected in [(2,1,None),(3,1,"A"),(3,2,None)]:
+            m=dict(point=pt(50,-10),code="PN",_lines=[(pt(x,0),pt(x,depth)) for x in (35,65)])
+            renderer.recessed_paths(tags*count,[m],walls,1)
+            self.assertEqual(m.get("openFaceOwner"),expected)
+
+
 if __name__ == "__main__":
     unittest.main()

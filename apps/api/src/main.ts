@@ -18,16 +18,18 @@ const appOrigin = process.env.APP_ORIGIN;
 const sendLink = database && mailKey && mailFrom && appOrigin ? resendMailer({ db: database.db, apiKey: mailKey, from: mailFrom, origin: appOrigin }) : undefined;
 const bucketId = process.env.PLAN_STORAGE_BUCKET_ID;
 const release = process.env.RELEASE_COMMIT ?? 'unknown';
-const planAiKey = process.env.AI_API_KEY ?? process.env.OPENAI_API_KEY;
+const dedicatedKey = process.env.SYNCCOS_WPR_OPENAI_API_KEY?.trim();
+const planAiKey = dedicatedKey || process.env.AI_API_KEY || process.env.OPENAI_API_KEY;
+const configuredModel = process.env.AI_MODEL?.trim() || (dedicatedKey ? 'gpt-6.1-terra' : '');
 const selectedProvider = process.env.AI_PROVIDER ?? 'openai';
-const [primaryModel, ...reviewModels] = fixtureModels(process.env.AI_MODEL ?? '', process.env.AI_REVIEW_MODELS);
+const [primaryModel, ...reviewModels] = fixtureModels(configuredModel, process.env.AI_REVIEW_MODELS);
 const app = createServer({
   commit: release,
-  ai: selectedProvider === 'openai' && planAiKey && process.env.AI_MODEL?.trim() && primaryModel ? {
+  ai: selectedProvider === 'openai' && planAiKey && primaryModel ? {
     provider: crossCheckFixtures(openAiFixtures(planAiKey, primaryModel), reviewModels.map((model) => openAiFixtures(planAiKey, model))),
     release,
   } : undefined,
-  coordinationAdvisor: selectedProvider === 'openai' && planAiKey && process.env.AI_MODEL?.trim() && primaryModel
+  coordinationAdvisor: selectedProvider === 'openai' && planAiKey && primaryModel
     ? openAiCoordination(planAiKey, primaryModel) : undefined,
   logger: true,
   webRoot: builtWebRoot,

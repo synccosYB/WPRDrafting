@@ -345,6 +345,7 @@ def room_finder(drawing, visible, project):
             bounds.append((left,right))
         handles = set()
         gaps = []
+        breaks=[]
         for axis in (0,1):
             low,high = bounds[axis]
             lo,hi = bounds[1-axis]
@@ -354,12 +355,17 @@ def room_finder(drawing, visible, project):
             for face in (low,high):
                 spans = sorted((max(lo,a),min(hi,b),h) for x,a,b,h in walls[axis]
                                if abs(x-face)*mm < .001 and b>lo and a<hi)
+                def record_gap(start,stop):
+                    if (stop-start)*mm>2:
+                        breaks.append([((face,t) if axis==0 else (t,face)) for t in (start,stop)])
                 end, covered, gap = lo, 0, 0
                 for a,b,h in spans:
                     handles.add(h)
+                    record_gap(end,a)
                     gap = max(gap,(a-end)*mm)
                     covered += max(0,b-max(a,end))
                     end = max(end,b)
+                record_gap(end,hi)
                 gap = max(gap,(hi-end)*mm)
                 gaps.append(gap)
                 if covered < (hi-lo)*.55 or gap>1300:
@@ -370,7 +376,7 @@ def room_finder(drawing, visible, project):
         points=[project(Vec2(u,v)) for u,v in [(x,y),(X,y),(X,Y),(x,Y)]]
         if None in points:
             return None
-        return dict(points=points,width=(X-x)*mm,depth=(Y-y)*mm,gap=max(gaps),edgeGaps=[gaps[i] for i in (2,1,3,0)],walls=sorted(handles))
+        return dict(_breaks=breaks,points=points,width=(X-x)*mm,depth=(Y-y)*mm,gap=max(gaps),edgeGaps=[gaps[i] for i in (2,1,3,0)],walls=sorted(handles))
     def search(p):
         direct = find(p)
         if direct:
@@ -502,7 +508,7 @@ def floor_regions(drawing, visible, project, exterior=False):
             handle=next(iter(ids))
             error=max(min(line.distance(Point(pt)) for line in frames[handle]) for pt in pts)
             if error>1.98:continue
-            bridges[len(edges)]=dict(handle=handle,width=math.dist(*pts),error=error)
+            bridges[len(edges)]=dict(handle=handle,width=math.dist(*pts),error=error,_span=pts)
             edges.append(LineString(pts))
             handles.append(handle)
     # Topology only. Use an elevator door footprint across collinear
@@ -583,7 +589,7 @@ def room_tags(drawing, labels, visible, project, boundary):
     by_handle={h["handle"]:h for h in labels}
     removed=set()
     for h in labels:
-        if not h.get("region") or h["handle"] in removed:
+        if not re.match("[a-zA-Z]",h["reason"]) or h["handle"] in removed:
             continue
         n=int(h["handle"],16)
         block=drawing.entitydb.get(format(n-1,"X"))
@@ -601,7 +607,20 @@ def room_tags(drawing, labels, visible, project, boundary):
                 break
             if re.fullmatch(r"\d+[A-Z]\d+",by_handle[k]["reason"],re.I):
                 anchor=project(Vec2(block.dxf.insert))
-                if not anchor or boundary(Vec2(block.dxf.insert)) is not h["region"]:
+                traced=boundary(Vec2(block.dxf.insert))
+                if not anchor or not traced:
+                    break
+                if traced is not h["region"]:
+                    # An exported text origin can land inside the jamb. Never
+                    # displace another full room or join lines across outlines.
+                    old=h["region"]
+                    if len(lines)!=1 or traced["supplemental"] or traced["area"]<1:
+                        break
+                    if old and not (old["area"]<1 and
+                        {d["handle"] for d in old["doors"]} & {d["handle"] for d in traced["doors"]}):
+                        break
+                    h.update(jambVerified=bool(old),textPoint=h["point"],point=anchor,region=traced,room=None)
+                if not lines:
                     break
                 primary=h
                 if len(lines)==2:
@@ -622,6 +641,31 @@ def room_tags(drawing, labels, visible, project, boundary):
     return [h for h in labels if h["handle"] not in removed]
 
 
+def door_closures(labels, mm):
+    # Every gap must coincide with both endpoints of a distinct measured
+    # threshold. Never treat a matching width alone as evidence.
+    for h in labels:
+        room=h.get("room")
+        gaps=room.pop("_breaks",[]) if room else []
+        region=h.get("region")
+        if not gaps or not region or region["supplemental"]:
+            continue
+        used=[]
+        for gap in gaps:
+            pts=[(x*mm,y*mm) for x,y in gap]
+            matches=[d for d in region["doors"] if "_span" in d and d["error"]<=1.98 and
+                     any(max(math.dist(a,b) for a,b in zip(pts,span))<=1.98
+                         for span in (d["_span"],d["_span"][::-1]))]
+            if len(matches)!=1 or matches[0]["handle"] in used:
+                break
+            used.append(matches[0]["handle"])
+        else:
+            room["thresholds"]=used
+    for h in labels:
+        for door in (h.get("region") or {}).get("doors",[]):
+            door.pop("_span",None)
+
+
 def recessed_paths(labels, marks, walls, scale):
     # A block can be hosted inside a partition. Require two returns at the
     # wall and an unobstructed path from both projecting tips to one tag.
@@ -632,7 +676,7 @@ def recessed_paths(labels, marks, walls, scale):
     index=STRtree([LineString([xy(a),xy(b)]) for a,b in walls])
     tags=[h for h in labels if re.match("[A-Za-z]",h["reason"])]
     for m in marks:
-        if m["code"] not in ("PN","DB") or m.get("_touch"):
+        if m["code"] not in ("PN","DB"):
             continue
         tips=set()
         for a,b in m.get("_lines",[]):
@@ -650,8 +694,44 @@ def recessed_paths(labels, marks, walls, scale):
             if all(not len(index.query(LineString([tip,target]),predicate="dwithin",distance=band))
                    for tip in tips):
                 candidates.append(h)
-        if len(candidates)==1 and not candidates[0].get("region"):
+        if len(candidates)==1 and candidates[0].get("region") and m.get("_touch")=={candidates[0]["handle"]}:
+            m["wallOwner"]=candidates[0]["handle"]
+        if len(candidates)==1 and not candidates[0].get("region") and not m.get("_touch"):
             m["openFaceOwner"]=candidates[0]["handle"]
+
+
+def compartment_owners(poly, group, scale):
+    # Separate fixture review only. A narrow service channel is not a
+    # measured wall. Never replace rings, areas or native insertions.
+    from shapely import get_parts, Point
+    def point(p):
+        return Point(p["x"],p["y"])
+    def classify(clearance):
+        parts=list(get_parts(poly.buffer(-clearance/scale)))
+        if len(parts)<len(group) or len(parts)>64:
+            return {}
+        selected={}
+        for h in group:
+            ids=[i for i,part in enumerate(parts) if part.contains(point(h["anchor"]))]
+            if len(ids)!=1 or ids[0] in selected:
+                return {}
+            selected[ids[0]]=h["handle"]
+        return {handle:parts[i] for i,handle in selected.items()}
+    # Require the same separation on both sides of the uncertainty band.
+    low,high=classify(48),classify(52)
+    if not low or not high:
+        return None
+    for h in group:
+        h["compartment"]=True
+    def owner(p):
+        hits=[]
+        for parts in (low,high):
+            ids=[key for key,part in parts.items() if part.contains(p)]
+            if len(ids)!=1:
+                return None
+            hits.append(ids[0])
+        return hits[0] if hits[0]==hits[1] else None
+    return owner
 
 
 def ownership_paths(group, marks, scale):
@@ -668,6 +748,7 @@ def ownership_paths(group, marks, scale):
         outer=poly.buffer(band)
         shared=all(poly.contains(Point(xy(h["anchor"]))) and
                    poly.boundary.distance(Point(xy(h["anchor"])))>band for h in group)
+    zone=compartment_owners(poly,group,scale) if shared else None
     if not shared and not any(m.get("_lines") for m in marks):
         return
     left,bottom,right,top=poly.bounds
@@ -693,6 +774,7 @@ def ownership_paths(group, marks, scale):
                             m["face"]=end
         if not shared or not poly.contains(start):
             continue
+        component=zone(start) if zone else None
         clear=[]
         for h in group:
             path=LineString([start,xy(h["anchor"])])
@@ -701,7 +783,9 @@ def ownership_paths(group, marks, scale):
             elif outer.covers(path):
                 break  # grazing a wall is inconclusive, not a blocked path
         else:
-            if len(clear)==1:
+            if component and (not clear or component in clear):
+                m["zoneOwner"]=component
+            if len(clear)==1 and (not component or component==clear[0]):
                 m["pathOwner"]=clear[0]
 
 
@@ -1150,6 +1234,7 @@ def architecture_scan(drawing):
             mm=MM_PER_UNIT.get(drawing.header.get("$INSUNITS"))
             if mm and ratio>0:
                 hits[first:]=room_tags(drawing,hits[first:],visible,project,boundary)
+                door_closures(hits[first:],mm)
                 drawings.append(trade_geometry(drawing,layout,visible,project,
                     hits[first:],mm/(ratio*unit)))
                 evidence = building_evidence(drawing,view,bounds,unit,mm,visible,project)

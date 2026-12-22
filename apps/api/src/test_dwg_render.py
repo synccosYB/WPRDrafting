@@ -110,6 +110,27 @@ class SourceEvidence(unittest.TestCase):
 
 
 class OwnershipTests(unittest.TestCase):
+    def test_threshold_needs_both_jambs_and_no_ambiguity(self):
+        for shift,count,result in [(0,1,["D"]),(2.001,1,None),(900,1,None),(0,2,None)]:
+            door=dict(handle="D",error=0,_span=[(shift,0),(900+shift,0)])
+            room=dict(_breaks=[[(0,0),(900,0)]])
+            renderer.door_closures([dict(room=room,region=dict(supplemental=False,doors=[door]*count))],1)
+            self.assertEqual(room.get("thresholds"),result)
+
+    def test_channel_separation_is_stable_and_does_not_move_walls(self):
+        from shapely import box, union_all, Point
+        for width in (80,100,200):
+            poly=union_all([box(0,0,500,500),box(500,0,700,width),box(700,0,1200,500)])
+            original=poly.wkb
+            group=[dict(handle=str(x),anchor=dict(x=x,y=250)) for x in (200,900)]
+            owner=renderer.compartment_owners(poly,group,1)
+            if width==80:
+                self.assertEqual(owner(Point(230,200)),"200")
+                self.assertIsNone(owner(Point(580,45)))
+            else:
+                self.assertIsNone(owner)
+            self.assertEqual(original,poly.wkb)
+
     def test_split_labels_must_share_one_numbered_tag_and_polygon(self):
         doc=ezdxf.new()
         doc.blocks.new("TAG_ROOM - Room Number")

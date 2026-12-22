@@ -7,7 +7,7 @@ type Unit={handle:string;label:string;rooms:string[];rings:Point[][]};
 export type DrawingView=Assessment & {geometry?:{
   viewport?:string;title?:string;mmPerPoint:number;building?:BuildingEvidence;
   units?:Unit[];coordination?:string[];walls:[Point,Point][];wallHandles?:string[];
-  marks?:{trade:string;mode:string;code:string;point:Point;strokeCenter?:Point;face?:Point;flush?:string;openFaceOwner?:string;pathOwner?:string;handle:string}[];
+  marks?:{trade:string;mode:string;code:string;point:Point;strokeCenter?:Point;face?:Point;flush?:string;openFaceOwner?:string;wallOwner?:string;zoneOwner?:string;pathOwner?:string;handle:string}[];
 }};
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 const plus=(a:Point,b:Point)=>({x:a.x+b.x,y:a.y+b.y});
@@ -136,7 +136,8 @@ function level(v:DrawingView){
     const region=tag.region;
     const envelope=tag.room;
     const flags:string[]=[];
-    if(group.length>1||tag.region&&otherLabels.has(JSON.stringify(tag.region.rings)))flags.push('Shared outline');
+    if(group.length>1||tag.region&&otherLabels.has(JSON.stringify(tag.region.rings)))flags.push(tag.compartment?'Separate fixture zone · shared area':'Shared outline');
+    if(tag.textPoint&&!tag.jambVerified)flags.push('Check outline recovered from tag alone');
     const owners=units.filter(u=>handles.some(h=>u.rooms.includes(h)));
     const unit=owners.length===1&&handles.every(h=>owners[0]!.rooms.includes(h))?owners[0]:undefined;
     if(owners.length&&!unit)flags.push('Conflicting apartment limits');
@@ -160,7 +161,10 @@ function level(v:DrawingView){
       outline=envelope.points;
       flags.push('Rectangular recovery needs review');
     }else flags.push('Missing wall closure');
-    if(envelope&&![envelope.gap,...envelope.edgeGaps].every(valid))flags.push('Wall gaps outside tolerance');
+    const thresholds=envelope?.thresholds??[];
+    const closed=!!region&&!region.supplemental&&thresholds.length>0&&new Set(thresholds).size===thresholds.length&&
+      thresholds.every(handle=>region.doors.filter(d=>d.handle===handle&&!uncertainDoor(d)).length===1);
+    if(envelope&&![envelope.gap,...envelope.edgeGaps].every(valid)&&!closed)flags.push('Wall gaps outside tolerance');
     if(outline.length<3||!outline.every(finite)||!inside(tag.point,outline,scale))flags.push('No usable polygon');
     const requirements=disciplines.map((discipline,i)=>({
       discipline,marks:[] as string[],candidates:[] as string[],concepts:[] as string[],actions:unique(categories.map(a=>a.tasks[i]!)),
@@ -168,7 +172,7 @@ function level(v:DrawingView){
     }));
     const water=flags.length?undefined:categories.some(a=>a.name==='Kitchen')?domesticRules.kitchen:
       /\bBATH(?:ROOM)?\b/i.test(name)?domesticRules.bathroom:undefined;
-    return {boundary,handles,parts:tag.parts,anchor:tag.anchor,tagHandle:tag.tagHandle,name,unit,kind,flags,outline,requirements,water,region,labelPoint:tag.point};
+    return {boundary,handles,thresholds:closed?thresholds:[],compartment:tag.compartment,textPoint:tag.textPoint,parts:tag.parts,anchor:tag.anchor,tagHandle:tag.tagHandle,name,unit,kind,flags,outline,requirements,water,region,labelPoint:tag.point};
   }));
   const unassigned:string[]=[];
   const assignments:{handle:string;trade:string;code:string;owner:string;held:boolean;method:string}[]=[];
@@ -200,12 +204,13 @@ function level(v:DrawingView){
     let room=matches.length===1?matches[0]:undefined;
     let method='Insertion';
     let openContact=false;
-    if(matches.length>1&&mark.pathOwner&&matches.every(s=>s.boundary===matches[0]!.boundary&&
+    const owner=mark.pathOwner??mark.zoneOwner;
+    if(matches.length>1&&owner&&(!mark.zoneOwner||matches.every(s=>s.compartment)&&(!mark.pathOwner||mark.pathOwner===mark.zoneOwner))&&matches.every(s=>s.boundary===matches[0]!.boundary&&
       s.anchor&&s.tagHandle&&contains(s,s.anchor)&&s.region&&!otherLabels.has(JSON.stringify(s.region.rings)))){
-      const direct=matches.filter(s=>s.handles[0]===mark.pathOwner);
+      const direct=matches.filter(s=>s.handles[0]===owner);
       if(direct.length===1){
         room=direct[0];
-        method='Single clear path to room tag';
+        method=mark.zoneOwner?(mark.pathOwner?'Fixture zone and clear tag path':'Fixture zone'):'Single clear path to room tag';
       }
     }
     if(!matches.length&&(mark.face||mark.flush)){
@@ -223,6 +228,10 @@ function level(v:DrawingView){
         method='Recessed face · open outline';
         openContact=true;
       }
+    }
+    if(mark.wallOwner){
+      if(room?.handles[0]!==mark.wallOwner)room=undefined;
+      else method='Recessed face and room tag';
     }
     const row=room?.requirements[index];
     const centered=!mark.strokeCenter||(room&&contains(room,mark.strokeCenter));

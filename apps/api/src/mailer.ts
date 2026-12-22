@@ -12,7 +12,7 @@ export type SendLink = (message: {
 export function resendMailer(options: { db: Database; apiKey: string; from: string; origin: string }): SendLink {
   return async ({ userId, to, kind, token, requestId, signal }) => {
     const link = new URL('/reset', options.origin);
-    link.hash = new URLSearchParams({ token }).toString();
+    link.hash = new URLSearchParams({ token, kind }).toString();
     const subject = kind === 'invite' ? 'Join WPR Drafting' : 'Reset your WPR Drafting password';
     const { db } = options;
     const attempt = await db.execute(sql`insert into mail_attempts(kind,request_id,user_id)
@@ -29,7 +29,7 @@ export function resendMailer(options: { db: Database; apiKey: string; from: stri
         'Content-Type': 'application/json',
         'Idempotency-Key': `wpr-drafting-${kind}-${requestId}`,
       },
-      body: JSON.stringify({ from: options.from, to: [to], subject, text: `${subject}\n\n${link.href}\n\nThis link can be used once.` }),
+      body: JSON.stringify({ from: options.from, to: [to], subject, text: `${subject}\n\n${link.href}\n\nUse the latest email. This one-time link expires in ${kind==='invite'?'24 hours':'30 minutes'}.\n\n${kind==='invite'?'Set your password, then sign in with this email address.':'If you did not request a password reset, you can ignore this email.'}` }),
       signal: signal ?? AbortSignal.timeout(8000),
     });
       if (!response.ok) {

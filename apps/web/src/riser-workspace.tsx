@@ -91,7 +91,7 @@ export function RiserWorkspace({setupPath,state,floorId,objects,apply,pick,busy,
       <p>Use the first calibrated plan as the building reference. Match later floors to its points.</p>
       <a href={setupPath} target="_blank" rel="noreferrer" className="button-link">Review floor alignment ↗</a>
       <p>After confirming in the new tab, return and refresh risers.</p>
-    </section> 
+    </section>}
     {following&&<p>Follows another floor here: {floors.find(f=>f.id===layout.floorId)?.name}. <button disabled={busy||!floor?.aligned} onClick={()=>apply({type:'activate',floorId})}>Make active on this floor</button></p>}
     {!following&&incoming.length>0&&<p>{incoming.length} risers follow their source here. <button disabled={busy||!floor?.aligned} onClick={()=>apply({type:'activate',floorId})}>Make active on this floor</button></p>}
     {!heating.mode&&<p>Choose the project heating system on the Building page, then reload risers.</p>}

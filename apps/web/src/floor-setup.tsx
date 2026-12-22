@@ -44,7 +44,7 @@ function Workspace({setup,path,base,floor,floors,step,setStep,reload,index}:Work
   const [focus,choose]=useState(step==='Sheet'||!floor.source?'':floor.id);
   const [large,expand]=useState(false);
   const [decisions,update]=useState<Partial<FloorDecisions>>(setup.details.decisions??{});
-  const [tool,open]=useState<'Building grid alignment'|'Review setup'>();
+  const [tool,open]=useState<'Building grid alignment'|'Review setup'>(new URLSearchParams(location.search).get('grid')==='1'?'Building grid alignment':undefined);
   const modal=useRef<HTMLDialogElement>(null);
   const [planNode,setPlanNode]=useState<HTMLDivElement|null>(null);
   useEffect(()=>{if(tool)modal.current?.showModal()},[tool]);
@@ -118,8 +118,7 @@ function Workspace({setup,path,base,floor,floors,step,setStep,reload,index}:Work
     </div>
     {tool&&source&&<dialog className="planDialog setupTool" ref={modal} aria-label={tool} onClose={()=>open(undefined)}>
       <button className="dismiss" aria-label="Close" onClick={()=>modal.current?.close()}>×</button>
-      {tool==='Building grid alignment'?setup.calibration&&!aligned?<><h2>Building grid alignment</h2><p>This sheet already has a saved calibration. Grid alignment cannot replace it.</p></>:
-      <GridAlignment path={path} version={version} source={source} evidence={aligned??null} reload={reload}/>:<>
+      {tool==='Building grid alignment'?<GridAlignment saved={setup.calibration} floorId={floor.id} name={floor.name} path={path} version={version} source={source} evidence={aligned??null} reload={reload}/>:<>
         <h2>Review setup</h2><p>{floor.name} · {floorSetup(floor)}</p>
         {floorFields.map(([key,label])=><p key={key}>{label} · {setup.details.decisions?.[key].value??'Unknown'}</p>)}
         <p>Calibration · {floor.calibrated?'Confirmed':'Pending'}</p>

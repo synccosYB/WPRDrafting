@@ -94,7 +94,7 @@ export function ProjectHome({id,plans,setupId,drawing,...props}:Props & {id:stri
             <button onClick={()=>location.assign('/api'+base+'/project-file')}><Icon k="folder"/>Save project file</button>
           </div>}
         </div>}
-        <nav className="tabbar" aria-label="Project sections">{[0,1,2,5,3,4].map(i=><a key={t} href={urls[i]} aria-current={current===i?'page':undefined}>{tabs[i]}</a>)}</nav>
+        <nav className="tabbar" aria-label="Project sections">{[0,1,2,5,3,4].map(i=><a key={i} href={urls[i]} aria-current={current===i?'page':undefined}>{tabs[i]}</a>)}</nav>
         <div id="view">
           {!setupId&&[2,3,4].includes(current)&&<ProgressNote>{progress} · {current===3?'Check riser connections by floor. Open Floors to correct the source drawing.':current===4&&saved.length?'Select saved revisions below and check their review status before export.':next}</ProgressNote>}
           {current===0&&<section aria-label="Drafting shortcuts" className="panel" style={{padding:'14px 18px',display:'flex',alignItems:'center',flexWrap:'wrap',gap:12,borderLeft:'4px solid #167b83'}}>

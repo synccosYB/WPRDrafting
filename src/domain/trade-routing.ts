@@ -259,7 +259,12 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
   const targets=marks.filter(m=>system.codes.includes(m.code)).sort((a,b)=>a.handle.localeCompare(b.handle));
   // Avoid making a refuse room a transit hub just because its tag sorts first.
   // Still account for the head and its unresolved service entry.
-  const leaf=(m:Terminal)=>trade==='FP'&&m.mode==='concept'&&/^REFUSE$/i.test(m.source.trim());
+  // A wall-band insertion remains a terminal, never a shortcut through a wall.
+  // Retain the original topology for saved or previewed plumbing entries.
+  const pinned=[...Object.keys(answers),...Object.keys(preview)].some(k=>k.startsWith('P/entry/'));
+  const wallDevices=new Set(trade==='P'&&targets.length<=150&&!pinned?
+    targets.filter(m=>proximity([m.point,m.point],g)!==undefined):[]);
+  const leaf=(m:Terminal)=>wallDevices.has(m)||trade==='FP'&&m.mode==='concept'&&/^REFUSE$/i.test(m.source.trim());
   targets.sort((a,b)=>Number(leaf(a))-Number(leaf(b)));
   const roots=marks.filter(m=>m.mode==='block'&&m.code===system.root);
   const branches:Branch[]=[];
@@ -337,7 +342,7 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
       }
       // Never bypass a recorded entry. Only unconfirmed entries may move.
       const movable=entry&&suggested.has(key);
-      const interior=!entry&&(a!==edge.a||b!==edge.b)&&branch.nearWallMm!==undefined&&!branch.wallEnds?.length;
+      const interior=!entry&&branch.nearWallMm!==undefined&&!branch.wallEnds?.length;
       if((movable||interior)&&budget>0){
         budget--;
         const path=clearPath(a.point,b.point,g);

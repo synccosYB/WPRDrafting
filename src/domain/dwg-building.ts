@@ -256,11 +256,11 @@ function level(v:DrawingView){
     // A fixture can have one verified owner while the common floor area
     // still cannot be split. Never clear room flags or allocate shared area.
     const partitions=unique(mark.partitions??[]).filter(h=>room?.region?.walls.includes(h));
-    const separated=matches.length>1&&!!mark.zoneOwner&&mark.zoneOwner===mark.pathOwner&&
+    const separated=matches.length>1&&mark.pathOwner===room.handles[0]&&(!mark.zoneOwner||mark.zoneOwner===mark.pathOwner)&&
       !mark.wallOwner&&!mark.face&&!mark.flush&&partitions.length>=2&&partitions.every(h=>!!h&&wallIds.has(h))&&
       !!room.apartment&&!!room.bubble&&new Set(matches.map(s=>s.number)).size===matches.length&&
       matches.every(s=>s.apartment===room!.apartment&&s.bubble===room!.bubble&&s.number?.startsWith(s.apartment!)&&
-        !s.kind&&s.flags.length===1&&s.flags[0]==='Separate fixture zone · shared area');
+        !s.kind&&s.flags.length===1&&s.flags[0]===(mark.zoneOwner?'Separate fixture zone · shared area':'Shared outline'));
     if(separated)method='Verified wall separation';
     const direct=matches.length===1&&mark.directTag===room.handles[0]&&room.anchor&&contains(room,room.anchor)&&
       room.tagHandle&&room.number&&room.apartment&&room.flags.length===1&&

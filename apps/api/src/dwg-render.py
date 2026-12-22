@@ -635,10 +635,94 @@ def room_tags(drawing, labels, visible, project, boundary):
                     primary["parts"]=[a["handle"],b["handle"]]
                     removed.add((a if primary is b else b)["handle"])
                 if lines:
-                    primary.update(anchor=anchor,tagHandle=block.dxf.handle)
+                    primary.update(anchor=anchor,tagHandle=block.dxf.handle,number=by_handle[k]["reason"].upper())
                 break
             lines.append(by_handle[k])
     return [h for h in labels if h["handle"] not in removed]
+
+
+def apartment_tags(drawing, labels, visible, project, boundary):
+    # Follow model-space order. STYLE records can interrupt DXF handles.
+    from collections import Counter
+    by_id={h["handle"]:h for h in labels}
+    numbers=Counter(h["reason"].upper() for h in labels)
+    bubbles={}
+    pending=[]
+    for e in drawing.modelspace():
+        if e.dxftype()=="INSERT":
+            pending=[e] if visible(e) and e.mcount==1 and project(Vec2(e.dxf.insert)) else []
+            continue
+        if not pending:
+            continue
+        block=pending[0]
+        if (len(pending)>3 or e.dxftype()!="MTEXT" or e.dxf.handle not in by_id or
+                e.dxf.layer!=block.dxf.layer or not visible(e) or
+                Vec2(e.dxf.insert).distance(Vec2(block.dxf.insert))>8*e.dxf.char_height):
+            pending=[]
+            continue
+        pending.append(e)
+        if len(pending)!=4:
+            continue
+        a,b,c=[by_id[p.dxf.handle] for p in pending[1:]]
+        name=block.dxf.name.upper()
+        if ("TAG_AREA-UNIT-BUBBLE" in name and re.fullmatch(r"[0-9,]+ SF",a["reason"],re.I)
+                and re.fullmatch(r"\d+[A-Z]",b["reason"],re.I) and re.fullmatch(r"\d+ BED",c["reason"],re.I)):
+            bubbles[b["reason"].upper()]=b["handle"]
+            b["unitBubble"]=True
+        if ("TAG-ROOM- KITCH_BATH" in name and a["reason"].upper()=="KITCHEN"
+                and re.fullmatch(r"\d+[A-Z]\d+",b["reason"],re.I) and re.fullmatch(r"TYPE \w+",c["reason"],re.I)
+                and a.get("region") and boundary(Vec2(block.dxf.insert)) is a["region"]):
+            a.update(tagHandle=block.dxf.handle,anchor=project(Vec2(block.dxf.insert)),number=b["reason"].upper())
+            c["annotation"]=True
+    for h in labels:
+        match=re.fullmatch(r"(\d+[A-Z])\d+",h.get("number",""))
+        if match and match[1] in bubbles and numbers[match[1]]==numbers[match[0]]==1:
+            h.update(apartment=match[1],bubble=bubbles[match[1]])
+
+
+def partition_witnesses(group, marks, walls, handles, scale):
+    # A clear route to one numbered tag must also be blocked by distinct
+    # wall faces toward every rival. A tangent or endpoint proves nothing.
+    from shapely import LineString, Point, STRtree
+    if len(group)<2 or not all(h.get("compartment") and h.get("apartment") for h in group):
+        return
+    if len({h["apartment"] for h in group})!=1 or len({h["number"] for h in group})!=len(group):
+        return
+    def xy(p):
+        return p["x"],p["y"]
+    lines=[LineString([xy(a),xy(b)]) for a,b in walls]
+    tree=STRtree(lines)
+    band=2/scale
+    def verify(p,owner):
+        proof=set()
+        for h in group:
+            ray=LineString([xy(p),xy(h["anchor"])])
+            if ray.length<=band:
+                return None
+            if h["handle"]==owner:
+                if len(tree.query(ray,predicate="dwithin",distance=band)):
+                    return None
+                continue
+            points=[]
+            for i in tree.query(ray,predicate="crosses"):
+                wall=lines[i]
+                hit=wall.intersection(ray)
+                if not isinstance(hit,Point) or min(hit.distance(wall.boundary),hit.distance(ray.boundary))<=band:
+                    continue
+                if any(hit.distance(q)<=2*band for q in points):
+                    continue
+                points.append(hit)
+                proof.add(handles[i])
+            if len(points)<2:
+                return None
+        return proof
+    for m in marks:
+        owner=m.get("zoneOwner")
+        if not owner or owner!=m.get("pathOwner") or not any(h["handle"]==owner for h in group):
+            continue
+        proof=verify(m["point"],owner)
+        if proof and len(proof)>=2 and ("strokeCenter" not in m or verify(m["strokeCenter"],owner)):
+            m["partitions"]=sorted(proof)
 
 
 def door_closures(labels, mm):
@@ -874,12 +958,13 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
 
     for hit in labels:
         r=hit.get("region")
-        if not r or r["supplemental"]:
+        if hit.get("annotation") or not r or r["supplemental"]:
             continue
         groups.setdefault(id(r),[]).append(hit)
     skipped=0
     for group in groups.values():
         ownership_paths(group,marks,mm_per_point)
+        partition_witnesses(group,marks,walls,wall_handles,mm_per_point)
         tags=[h for h in group if re.fullmatch(
             r"(?:(?:PRIMARY )?BEDROOM|BATH(?:ROOM)?|KITCHEN|FOYER|CORRIDOR|REFUSE|UTILITY ROOM|LIVING(?:/FAMILY)?|STUDY|BEDROOM(?: \d+)?/ STUDY|STUDY/ BEDROOM|POWDER(?: ROOM)?|WIC|GALLERY|VESTIBULE)(?: \d+)?",h["reason"].upper())]
         if not tags:
@@ -990,7 +1075,7 @@ def unit_boundaries(drawing, visible, project, scale, labels):
     from shapely import LineString, Point, get_parts, polygonize, union_all
     edges = []
     for e in drawing.modelspace().query("LINE LWPOLYLINE"):
-        if not re.fullmatch(r"A-(?:AREA|UNIT|APT)-BNDY", e.dxf.layer, re.I) or not visible(e):
+        if not re.fullmatch(r"A-(?:AREA|UNIT|APT|APARTMENT)-(?:BNDY|BOUNDARY)", e.dxf.layer, re.I) or not visible(e):
             continue
         for segment in e.virtual_entities() if e.dxftype()=="LWPOLYLINE" else [e]:
             if segment.dxftype()!="LINE":
@@ -1018,12 +1103,21 @@ def unit_boundaries(drawing, visible, project, scale, labels):
         if not poly.is_valid or poly.area<1e6:
             continue
         inside=[l for l in labels if poly.contains(Point(l["point"]["x"]*scale,l["point"]["y"]*scale))]
-        ids=[l for l in inside if re.match(r"^(?:NET\s*:|UNIT\b|APT\b|APARTMENT\b)",l["reason"],re.I)]
-        if len(ids)!=1:
+        ids=[l for l in inside if l.get("unitBubble") or re.match(r"^(?:NET\s*:|UNIT\b|APT\b|APARTMENT\b)",l["reason"],re.I)]
+        if len(ids)!=1 or poly.boundary.distance(Point(ids[0]["point"]["x"]*scale,ids[0]["point"]["y"]*scale))<=2:
             continue
+        from shapely import Polygon
+        members=[]
+        for l in inside:
+            if not l.get("region") or l in ids or l.get("annotation"):
+                continue
+            rings_mm=[[(p["x"]*scale,p["y"]*scale) for p in ring] for ring in l["region"]["rings"]]
+            room=Polygon(rings_mm[0],rings_mm[1:])
+            if room.is_valid and poly.covers(room) and poly.boundary.distance(Point(l["point"]["x"]*scale,l["point"]["y"]*scale))>2:
+                members.append(l["handle"])
         rings=[[dict(x=x/scale,y=y/scale) for x,y in ring.coords[:-1]] for ring in [poly.exterior,*poly.interiors]]
         result.append(dict(handle=ids[0]["handle"],label=ids[0]["reason"],area=poly.area/1e6,
-                           rooms=[l["handle"] for l in inside if l["region"] and l not in ids],rings=rings))
+                           rooms=members,rings=rings))
     return result
 
 
@@ -1234,6 +1328,7 @@ def architecture_scan(drawing):
             mm=MM_PER_UNIT.get(drawing.header.get("$INSUNITS"))
             if mm and ratio>0:
                 hits[first:]=room_tags(drawing,hits[first:],visible,project,boundary)
+                apartment_tags(drawing,hits[first:],visible,project,boundary)
                 door_closures(hits[first:],mm)
                 drawings.append(trade_geometry(drawing,layout,visible,project,
                     hits[first:],mm/(ratio*unit)))

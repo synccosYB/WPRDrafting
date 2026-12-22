@@ -44,7 +44,7 @@ function Workspace({setup,path,base,floor,floors,step,setStep,reload,index}:Work
   const [focus,choose]=useState(step==='Sheet'||!floor.source?'':floor.id);
   const [large,expand]=useState(false);
   const [decisions,update]=useState<Partial<FloorDecisions>>(setup.details.decisions??{});
-  const [tool,open]=useState<'Building grid alignment'|'Review setup'>(new URLSearchParams(location.search).get('grid')==='1'?'Building grid alignment':undefined);
+  const [tool,open]=useState<'Building grid alignment'|'Review setup'|undefined>(new URLSearchParams(location.search).get('grid')==='1'?'Building grid alignment':undefined);
   const modal=useRef<HTMLDialogElement>(null);
   const [planNode,setPlanNode]=useState<HTMLDivElement|null>(null);
   useEffect(()=>{if(tool)modal.current?.showModal()},[tool]);

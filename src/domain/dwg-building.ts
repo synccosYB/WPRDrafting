@@ -1,5 +1,5 @@
-import {buildingReview,disciplines,checkedRectangle,type Assessment,type BuildingEvidence,type Label} from './architecture.ts';
-import {sheetToWorldRaw,type Point} from './calibration.ts';
+import {uncertainDoor,buildingReview,disciplines,checkedRectangle,type Assessment,type BuildingEvidence,type Label} from './architecture.ts';
+import {sheetToWorldRaw,type Point,type Calibration} from './calibration.ts';
 import {gridToleranceMm as tolerance} from './grid-alignment.ts';
 import {domesticRules} from './domestic.ts';
 
@@ -7,7 +7,7 @@ type Unit={handle:string;label:string;rooms:string[];rings:Point[][]};
 export type DrawingView=Assessment & {geometry?:{
   viewport?:string;title?:string;mmPerPoint:number;building?:BuildingEvidence;
   units?:Unit[];coordination?:string[];walls:[Point,Point][];wallHandles?:string[];
-  marks?:{trade:string;mode:string;code:string;point:Point;handle:string}[];
+  marks?:{trade:string;mode:string;code:string;point:Point;strokeCenter?:Point;handle:string}[];
 }};
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 const plus=(a:Point,b:Point)=>({x:a.x+b.x,y:a.y+b.y});
@@ -49,18 +49,44 @@ function sameRing(a:Point[],b:Point[]){
 }
 
 // Do not associate a mark on a boundary or inside its uncertainty band.
-function inside(p:Point,ring:Point[],scale:number){
+function inside(p:Point,ring:Point[],scale:number,includeEdge=false){
   if(!finite(p)||!Number.isFinite(scale)||scale<=0)return false;
   let hit=false;
   for(const [i,a] of ring.entries()){
     const b=ring[(i+1)%ring.length]!;
     const d=minus(b,a),v=minus(p,a);
     const t=Math.max(0,Math.min(1,(v.x*d.x+v.y*d.y)/(d.x*d.x+d.y*d.y||1)));
-    if(distance(p,{x:a.x+t*d.x,y:a.y+t*d.y})*scale<=tolerance)return false;
+    if(distance(p,{x:a.x+t*d.x,y:a.y+t*d.y})*scale<=tolerance)return includeEdge;
     if((a.y>p.y)!==(b.y>p.y)&&p.x<a.x+d.x*(p.y-a.y)/d.y)hit=!hit;
   }
   return hit;
 }
+
+// Fit a sheet-to-model transform only within this DWG. A local frame cannot
+// establish the common datum required for comparisons or riser alignment.
+export function nativeFrame(controls:NonNullable<BuildingEvidence['controls']>,scale:number,sheet:string){
+  if(!finiteScale(scale)||!sheet||controls.length<4||controls.length>4096)return;
+  const keys=new Set<string>();
+  const xs=new Map<string,number>(),ys=new Map<string,number>();
+  for(const {vertical,horizontal,point,model} of controls){
+    const k=JSON.stringify([vertical,horizontal]);
+    if(!vertical||!horizontal||vertical===horizontal||!finite(point)||!finite(model)||keys.has(k))return;
+    if(Math.abs((xs.get(vertical)??model.x)-model.x)>tolerance||Math.abs((ys.get(horizontal)??model.y)-model.y)>tolerance)return;
+    xs.set(vertical,model.x);ys.set(horizontal,model.y);keys.add(k);
+  }
+  if(xs.size<2||ys.size<2||[...xs.keys()].some(h=>ys.has(h)))return;
+  const start=controls[0]!;
+  const far=controls.reduce((a,b)=>distance(a.model,start.model)>distance(b.model,start.model)?a:b);
+  const u=minus(far.point,start.point),v=minus(far.model,start.model);
+  const span=Math.hypot(v.x,v.y);
+  if(span<=tolerance||!controls.some(c=>Math.abs(v.x*(c.model.y-start.model.y)-v.y*(c.model.x-start.model.x))/span>tolerance))return;
+  const transform:Calibration={sourcePageId:sheet,sourceVersion:1,status:'unconfirmed',scale,handedness:-1,
+    rotation:Math.atan2(v.y,v.x)-Math.atan2(-u.y,u.x),origin:{x:0,y:0}};
+  const fitted={...transform,origin:minus(start.model,sheetToWorldRaw(start.point,transform))};
+  const error=Math.max(...controls.map(c=>distance(c.model,sheetToWorldRaw(c.point,fitted))));
+  if(valid(error))return {transform:fitted,error,count:controls.length};
+}
+function finiteScale(scale:number){return Number.isFinite(scale)&&scale>0}
 
 const tradeCodes=['P','M','E','FP'] as const;
 function level(v:DrawingView){
@@ -77,10 +103,13 @@ function level(v:DrawingView){
   const holds=[...review.issues];
   if(!(scale>0&&Number.isFinite(scale)))holds.push('Invalid drawing scale');
   if(review.checked<3)holds.push('Fewer than three readable dimension checks');
-  if(!grid)holds.push('Unique confirmed floor grid required');
+  if(!grid)holds.push('Project grid required for cross-floor coordination');
   const anchors=new Set(evidence?.checks.map(c=>c.handle).filter(Boolean));
   if(anchors.size<3)holds.push('Three distinct dimension references required');
   const checksOk=anchors.size>=3&&review.checked>=3&&!review.failed.length&&!review.unknown.length&&scale>0&&Number.isFinite(scale);
+  const registration=!v.grids.length&&checksOk&&g?.title&&g.viewport?
+    nativeFrame(evidence?.controls??[],scale,v.sheet.id):undefined;
+  const floorTransform=grid?.transform??registration?.transform;
   const structural=new Map<string,{kind:string;points:Point[]}>();
   for(const e of evidence?.restrictions??[]){
     const kind=/COLS/.test(e.layer)?'Column':/BEAM|FRAM/.test(e.layer)?'Beam or framing':
@@ -100,13 +129,14 @@ function level(v:DrawingView){
     list.push(l);groups.set(key,list);
   }
   const boundaries=[...groups.values()];
+  const otherLabels=new Set(v.unknownLabels?.flatMap(l=>l.region?[JSON.stringify(l.region.rings)]:[]));
   const spaces=boundaries.flatMap((group,boundary)=>group.map(tag=>{
     const handles=[tag.handle];
     const categories=v.areas.filter(a=>a.evidence.includes(tag));
     const region=tag.region;
     const envelope=tag.room;
     const flags:string[]=[];
-    if(group.length>1)flags.push('Shared outline');
+    if(group.length>1||tag.region&&otherLabels.has(JSON.stringify(tag.region.rings)))flags.push('Shared outline');
     const owners=units.filter(u=>handles.some(h=>u.rooms.includes(h)));
     const unit=owners.length===1&&handles.every(h=>owners[0]!.rooms.includes(h))?owners[0]:undefined;
     if(owners.length&&!unit)flags.push('Conflicting apartment limits');
@@ -116,9 +146,14 @@ function level(v:DrawingView){
       opening[0].toUpperCase().replace(/^(ELEV|FSAE)$/,'ELEVATOR'):'';
     let outline:Point[]=[];
     if(region){
-      if(region.supplemental||region.curved||region.doors.length||!region.walls.length)flags.push('Verify boundary evidence');
+      if(region.supplemental||region.curved||region.doors.some(uncertainDoor)||!region.walls.length)flags.push('Verify boundary evidence');
+      if(region.doors.length&&region.area<1)flags.push('Check small enclosed area');
       if(region.printed.length>1||region.printed.some(t=>Math.round(region.area/0.09290304)!==t.sqft))flags.push('Check area label');
-      if(region.rings.length===1&&region.area>0)outline=region.rings[0]!;
+      if(region.rings.length&&region.area>0&&region.rings.every(r=>r.length>=3&&r.every(finite))){
+        outline=region.rings[0]!;
+        if(region.rings.slice(1).some(r=>inside(tag.point,r,scale,true)))flags.push('Label at internal void');
+        if(kind&&region.rings.length>1)flags.push('Verify compound opening');
+      }
       else flags.push('Compound or invalid outline');
     }else if(envelope&&envelope.walls.length>=4&&valid(envelope.gap)&&envelope.edgeGaps.every(valid)&&
       checkedRectangle(envelope,grid?p=>sheetToWorldRaw(p,grid.transform):mm)){
@@ -133,9 +168,22 @@ function level(v:DrawingView){
     }));
     const water=flags.length?undefined:categories.some(a=>a.name==='Kitchen')?domesticRules.kitchen:
       /\bBATH(?:ROOM)?\b/i.test(name)?domesticRules.bathroom:undefined;
-    return {boundary,handles,name,unit,kind,flags,outline,requirements,water,region};
+    return {boundary,handles,name,unit,kind,flags,outline,requirements,water,region,labelPoint:tag.point};
   }));
   const unassigned:string[]=[];
+  const assignments:{handle:string;trade:string;code:string;owner:string;held:boolean}[]=[];
+  const seen=new Set<string>();
+  const duplicate=new Set<string>();
+  for(const m of g?.marks??[])if(m.mode!=='concept'){
+    if(seen.has(m.handle))duplicate.add(m.handle);
+    seen.add(m.handle);
+  }
+  const contains=(s:typeof spaces[number],point:Point)=>{
+    const rings=s.region?.rings??[s.outline];
+    if(!rings[0]?.length||!inside(point,rings[0],scale))return false;
+    // Reject points in a void or within its tolerance band.
+    return rings.slice(1).every(r=>r.length>=3&&!inside(point,r,scale,true));
+  };
   for(const mark of g?.marks??[]){
 
     const index=tradeCodes.findIndex(code=>code===mark.trade);
@@ -144,15 +192,26 @@ function level(v:DrawingView){
       if(owners.length===1)owners[0]!.requirements[index]?.concepts.push(mark.code+' · '+mark.handle);
       continue;
     }
-    const matches=spaces.filter(s=>s.outline.length&&inside(mark.point,s.outline,scale));
-    const row=matches.length===1?matches[0]?.requirements[index]:undefined;
-    if(!row||matches[0]!.flags.length||!checksOk||!grid){
+    if(!mark.handle||duplicate.has(mark.handle)||mark.mode!=='block'){
+      if(!unassigned.includes(mark.handle))unassigned.push(mark.handle);
+      continue;
+    }
+    const matches=spaces.filter(s=>contains(s,mark.point));
+    const room=matches.length===1?matches[0]:undefined;
+    const row=room?.requirements[index];
+    const centered=!mark.strokeCenter||(room&&contains(room,mark.strokeCenter));
+    if(!room||!row||!centered||!checksOk||!floorTransform||!room.region||room.region.supplemental||
+        room.region.doors.some(uncertainDoor)||!room.region.walls.length||!contains(room,room.labelPoint)){
       if(row)row.candidates.push(mark.code+' · '+mark.handle);
       unassigned.push(mark.handle);
       continue;
     }
-    row.marks.push(mark.code+' · '+mark.handle);
+    const held=!!room.flags.length||!!room.kind;
+    assignments.push({handle:mark.handle,code:mark.code,trade:mark.trade,owner:room.handles[0]!,held});
+    (held?row.candidates:row.marks).push(mark.code+' · '+mark.handle);
   }
+  const candidates=assignments.filter(a=>a.held);
+  if(candidates.length)holds.push(candidates.length+' CAD candidates need boundary review');
   if(unassigned.length)holds.push(unassigned.length+' CAD symbols need room assignment');
   const title=g?.title||(g?.viewport?'Untitled '+g.viewport:v.sheet.floor||v.sheet.number);
   if(!g?.title&&g?.viewport)holds.push('Verify viewport floor assignment');
@@ -167,12 +226,13 @@ function level(v:DrawingView){
   if(!spaces.length)holds.push('No classified rooms');
   const unresolved=spaces.filter(s=>s.flags.length);
   if(unresolved.length)holds.push(unresolved.length+' room outlines need review');
-  const projectPoint=(p:Point)=>grid?sheetToWorldRaw(p,grid.transform):mm(p);
-  const geometry={frame:grid?'Project grid':'Local millimetres',zMm:z??null,
+  const projectPoint=(p:Point)=>floorTransform?sheetToWorldRaw(p,floorTransform):mm(p);
+  const geometry={frame:grid?'Project grid':registration?'DWG model grid':'Local millimetres',zMm:z??null,
     walls:g?.walls.map(([a,b],i)=>({handle:g.wallHandles?.[i],a:projectPoint(a),b:projectPoint(b)}))??[],
     outlines:boundaries.map((group,i)=>({handles:group.map(t=>t.handle),
-      points:spaces.find(s=>s.boundary===i)!.outline.map(projectPoint)}))};
-  return {id,title,geometry,unassigned,grid,mm,columns,spaces,units,structural,holds:unique(holds),checksOk,review,elevations,z,source:v};
+      points:spaces.find(s=>s.boundary===i)!.outline.map(projectPoint),
+      voids:group[0]?.region?.rings.slice(1).map(r=>r.map(projectPoint))??[]}))};
+  return {id,title,geometry,unassigned,assignments,grid,registration,floorTransform,mm,columns,spaces,units,structural,holds:unique(holds),checksOk,review,elevations,z,source:v};
 }
 
 type Level=ReturnType<typeof level>;

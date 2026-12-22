@@ -31,6 +31,8 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
     discipline,ready:decisions.filter(rows=>rows[i]!.proposal).length,
     geometry:decisions.filter(rows=>rows[i]!.geometryHeld).length
   }));
+  const assigned=level.assignments.filter(a=>!a.held).length;
+  const resolved=level.spaces.filter(r=>!r.flags.length).length;
   const readings=level.source.geometry?.building?.checks??[];
   const recovered=readings.filter(c=>c.display!==undefined&&c.display!==c.label&&c.delta!==null);
   const issues=[...level.review.failed,...level.review.unknown];
@@ -72,6 +74,18 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
       </select>
     </label>
     <p>{level.geometry.frame} · {level.geometry.walls.length} wall segments · {level.geometry.outlines.filter(o=>o.points.length).length} traced outlines · {level.units.length} unit outlines · {level.structural.size} structural candidates · {level.geometry.zMm===null?'Floor elevation missing':'FFE candidate '+level.geometry.zMm+' mm'}</p>
+    <section aria-label="Floor registration and room boundaries">
+      <strong>Floor registration · {level.geometry.frame}</strong>
+      <p>{level.registration?
+        level.registration.count+' structural grid intersections · maximum residual '+level.registration.error.toFixed(4)+' mm · local to this DWG. Confirm the project grid before connecting floors.':
+        level.grid?'Using the saved project registration.':'Registration held. Check the source axes, dimensions and floor title.'}</p>
+      <p>Room labels · {resolved} clear · {level.spaces.length-resolved} held</p>
+      <details><summary>CAD symbols · {assigned} assigned · {level.assignments.length-assigned} candidates · {level.unassigned.length} unresolved</summary>
+        <p>Only unique insertions outside the 2 mm boundary band can be assigned. Candidates stay on hold.</p>
+        {level.assignments.map(a=><div key={a.handle}>{a.trade} · {a.code} · CAD {a.handle} → {level.spaces.find(s=>s.handles[0]===a.owner)?.name} · CAD {a.owner} · {a.held?'Candidate':'Assigned'}</div>)}
+        <p>Unresolved · {level.unassigned.join(', ')||'None'}</p>
+      </details>
+    </section>
     <section aria-label="Automatic engineering decisions">
       <strong>Automatic engineering decisions · {level.title}</strong>
       <p>Saved sizing proposals · {level.spaces.length} room labels · {totals[0]?.geometry??0} pending verified geometry</p>

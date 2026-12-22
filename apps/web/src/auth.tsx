@@ -13,14 +13,24 @@ export function AuthPage({ mode }: { mode: Mode }) {
   const write = useWrite();
   const [visible, setVisible] = useState(false);
   const [sent, setSent] = useState(false);
-  const token = new URLSearchParams(window.location.hash.slice(1)).get('token');
+  const fragment=new URLSearchParams(window.location.hash.slice(1));
+  const token=fragment.get('token');
+  const invite=mode==='reset'&&fragment.get('kind')==='invite';
+  const title=invite?'Set your password':titles[mode];
+  const [mismatch,setMismatch]=useState(false);
+  const done=mode==='sign-in'?new URLSearchParams(window.location.search).get('completed'):null;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const payload = Object.fromEntries(new FormData(event.currentTarget));
-    if (mode === 'reset') Object.assign(payload, { token });
+    if(mode==='reset'){
+      if(payload.password!==payload.confirm){setMismatch(true);return;}
+      delete payload.confirm;
+      Object.assign(payload,{token});
+    }
     void write.run(`/auth/${mode}`, payload, () => {
       if (mode === 'forgot') setSent(true);
+      else if(mode==='reset')window.location.replace('/sign-in?completed='+(invite?'activation':'reset'));
       else window.location.assign(mode === 'sign-in' ? '/projects' : '/sign-in');
     });
   }
@@ -29,7 +39,10 @@ export function AuthPage({ mode }: { mode: Mode }) {
     <main className="auth-layout">
       <h1 className="auth-brand"><Wordmark /></h1>
       <section className="panel auth-panel">
-        <h2 className={mode === 'sign-in' ? 'auth-title sign-in-title' : 'auth-title'}>{titles[mode]}</h2>
+        <h2 className={mode === 'sign-in' ? 'auth-title sign-in-title' : 'auth-title'}>{title}</h2>
+        {done==='activation'&&<p role="status">Account activated. Sign in with your invitation email and password.</p>}
+        {done==='reset'&&<p role="status">Password updated. Sign in with your new password.</p>}
+        {mode==='reset'&&token&&<p>{invite?'Welcome to WPR Drafting. ':''}Use 12 to 128 characters.</p>}
         {sent ? <p role="status">If an account exists for that address, a reset link will arrive by email.</p> :
           mode === 'reset' && !token ? <p role="alert">Open the one-time link from your email.</p> :
           mode === 'setup' && !setup.data?.available ? (
@@ -47,10 +60,13 @@ export function AuthPage({ mode }: { mode: Mode }) {
                 </span>
               </div>}
               {mode === 'setup' && <label>Setup token<input name="token" type="password" autoComplete="off" required /></label>}
+              {mode==='reset'&&<label>Confirm password<input type={visible?'text':'password'} name="confirm" autoComplete="new-password" required minLength={12} maxLength={128} onChange={()=>setMismatch(false)}/></label>}
+              {mismatch&&<p role="alert">Passwords do not match. Enter the same password twice.</p>}
               {write.error && <p className="error" role="alert">{write.error}</p>}
-              <button disabled={write.busy}>{write.busy ? 'Submitting…' : mode === 'forgot' ? 'Send reset link' : titles[mode]}</button>
+              <button disabled={write.busy}>{write.busy ? 'Submitting…' : mode === 'forgot' ? 'Send reset link' : invite?'Activate account':title}</button>
             </form>}
         <div className="auth-links">
+          {mode==='reset'&&(!token||write.error)&&(invite?<p>Use your latest invitation or ask your administrator to resend it.</p>:<a href="/forgot">Request a new reset link</a>)}
           {mode === 'sign-in' ? <>
             <a href="/forgot">Forgot password?</a>
             {setup.data?.available && <a href="/setup">First-time setup</a>}

@@ -106,13 +106,16 @@ export function Settings(props:Props){
         <button className="plain" aria-label="Close" disabled={write.busy} onClick={()=>modal.current?.close()}><Icon k="x"/></button></div>
         {panel?.kind==='invite'?<form className="choices2" onSubmit={invite}>
           <label>Name<input required name="name" maxLength={120}/></label><label>Email<input required name="email" type="email"/></label>
+          <small>The drafter will receive a one-time link to create a password within 24 hours.</small>
           <button disabled={write.busy} className="primary">Send invitation</button></form>:current&&<>
           {(current.invited||current.inviteDelivery)&&<small>Invitation email · {current.inviteDelivery??'Delivery unknown'} · {current.invited?'Awaiting activation':'Activated'}</small>}
           <p>{panel?.kind==='history'&&current.name+' · '}{current.email}</p>
           {panel?.kind==='history'?<History path={'/users/'+current.id}/>:<div className="choices2">
             <small>{current.isSuperAdmin?'SyncCOS Super Admin':current.role==='admin'?'Administrator':'Drafter'} · {statusOf(current)}</small>
             <button onClick={()=>open({kind:'history',id:current.id})}>Change history</button>
-            {current.active&&current.invited&&<button disabled={write.busy} onClick={()=>save('/users/'+current.id+'/invite',{},'Invitation submitted.')}>Resend invitation</button>}
+            {current.active&&!current.invited&&(!current.isSuperAdmin||actor.isSuperAdmin)&&
+              <button disabled={write.busy} onClick={()=>save('/users/'+current.id+'/send-reset',{},'Password reset submitted. The link expires in 30 minutes.')}>Send password reset</button>}
+            {current.active&&current.invited&&<button disabled={write.busy} onClick={()=>save('/users/'+current.id+'/invite',{},'New invitation submitted. Use the latest email.')}>Resend invitation</button>}
             {current.id!==actor.id&&!current.isSuperAdmin&&<button disabled={write.busy} onClick={()=>save('/users/'+current.id,{role:current.role,active:!current.active})}>{current.active?'Deactivate':'Reactivate'} account</button>}
           </div>}
         </>}
@@ -132,4 +135,3 @@ function History({ path }: { path: string }) {
     )}</ul>
   </li>)}</ul>;
 }
-

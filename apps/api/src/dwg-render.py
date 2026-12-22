@@ -393,6 +393,7 @@ def floor_regions(drawing, visible, project, exterior=False):
     if not mm:
         return lambda p: None
     frames={}
+    elevator_doors=[]
     edges, handles, arcs, doors, straight = [], [], set(), [], [[], []]
 
     def xy(p):
@@ -436,6 +437,9 @@ def floor_regions(drawing, visible, project, exterior=False):
         if e.dxftype()=="INSERT":
             if re.fullmatch(r"A-DOOR(?:-HDLN|-GLAZ)?",layer) or (layer=="A-DETL-GENF" and re.search(r"(?:^|[^A-Z])DOOR(?:[^A-Z]|$)",e.dxf.name.upper())):
                 if e.mcount!=1:continue
+                if re.search(r"\b(?:ELEVATOR|LIFT) DOORS?\b",re.sub("[^A-Z]+"," ",e.dxf.name.upper())):
+                    box=bbox.extents([e],fast=True)
+                    if box.has_data:elevator_doors.append((handle,xy(box.extmin),xy(box.extmax)))
                 frame=[p for p in e.virtual_entities() if p.dxftype()=="LINE" and
                        p.dxf.layer.upper()=="A-DOOR-FRAM" and visible(p)]
                 if not frame:continue
@@ -497,6 +501,26 @@ def floor_regions(drawing, visible, project, exterior=False):
             bridges[len(edges)]=dict(handle=handle,width=math.dist(*pts),error=error)
             edges.append(LineString(pts))
             handles.append(handle)
+    # Topology only. Use an elevator door footprint across collinear
+    # jamb seams. Never extend the physical wall or infer a penetration.
+    for handle,a,b in elevator_doors:
+        axis=0 if b[0]-a[0]<b[1]-a[1] else 1
+        if b[axis]-a[axis]>450 or b[1-axis]-a[1-axis]<600:
+            continue
+        rows={}
+        for x,lo,hi in straight[axis]:
+            if a[axis]<=x<=b[axis]:
+                rows.setdefault(round(x,2),[]).append((lo,hi))
+        for x,row in rows.items():
+            end=None
+            for lo,hi in sorted(row):
+                if end is not None and 2<lo-end<100 and a[1-axis]<=end<lo<=b[1-axis]:
+                    pts=[(x,y) if axis==0 else (y,x) for y in (end,lo)]
+                    # Keep rooms distinct, but never certify an oversized seam.
+                    bridges[len(edges)]=dict(handle=handle,width=lo-end,error=lo-end)
+                    edges.append(LineString(pts))
+                    handles.append(handle)
+                end=hi if end is None else max(end,hi)
     edge_index=STRtree(edges)
     # Leave room for rounding on the 0.01 mm topology grid.
     links=set()

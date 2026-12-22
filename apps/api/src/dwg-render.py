@@ -669,10 +669,10 @@ def layer_visible(drawing, entity, frozen):
     return True
 
 
-def building_evidence(drawing, viewport_layout, bounds, unit, mm, visible, project):
+def building_evidence(drawing, viewport, bounds, unit, mm, visible, project):
     # Layer names identify review candidates, never load capacity or clear height.
     restrictions, notes, checks = [], [], []
-    for e in drawing.modelspace().query("LINE LWPOLYLINE TEXT MTEXT"):
+    for e in drawing.modelspace().query("LINE LWPOLYLINE TEXT MTEXT INSERT"):
         if not visible(e):
             continue
         layer = e.dxf.layer.upper()
@@ -682,31 +682,183 @@ def building_evidence(drawing, viewport_layout, bounds, unit, mm, visible, proje
                 pos = project(Vec2(e.dxf.insert))
                 if pos:
                     notes.append(dict(handle=e.dxf.handle, point=pos, text=value[:180]))
-        elif re.fullmatch(r"[AS]-COLS|S-(?:BEAM|FRAM|WALL|SLAB)", layer):
-            for part in e.virtual_entities() if e.dxftype()=="LWPOLYLINE" else [e]:
-                if part.dxftype() != "LINE":
+        elif re.fullmatch(r"[AS]-COLS|S-(?:BEAM|FRAM|WALL|SLAB)(?:-FULL)?", layer):
+            for part in e.virtual_entities() if e.dxftype() in ("LWPOLYLINE","INSERT") else [e]:
+                if part.dxftype() != "LINE" or not visible(part):
                     continue
                 a,b = project(Vec2(part.dxf.start)),project(Vec2(part.dxf.end))
                 if a and b and a != b:
                     restrictions.append(dict(handle=e.dxf.handle, layer=layer, start=a, end=b))
-    # Other viewports may depict different floors. Keep coordinates and room
-    # geometry on the primary view, and identify each measurement by viewport.
-    for viewport in model_views(viewport_layout):
-        v = viewport.dxf
-        if not viewport.is_top_view or v.view_height<=0 or v.height<=0:
+    v = viewport.dxf
+    frozen = {layer.upper() for layer in viewport.frozen_layers}
+    for dim in cad_dimensions(drawing,viewport,bounds,unit*25.4/72,mm):
+        entity = drawing.entitydb[dim["id"]]
+        if not layer_visible(drawing,entity,frozen):
             continue
-        frozen = {layer.upper() for layer in viewport.frozen_layers}
-        for dim in cad_dimensions(drawing,viewport,bounds,unit*25.4/72,mm):
-            entity = drawing.entitydb[dim["id"]]
-            if not layer_visible(drawing,entity,frozen):
-                continue
-            label = dim["label"]
-            shown = printed_inches(label) if mm == 25.4 else None
-            delta = abs(dim["lengthMm"]-shown*25.4) if shown is not None else None
-            checks.append(dict(viewport=v.handle,handle=dim["id"],label=label,delta=delta))
-            if len(checks)>40000:
-                raise ValueError("Too many viewport dimensions. Split the layout.")
+        label = dim["label"]
+        shown = printed_inches(label) if mm == 25.4 else None
+        delta = abs(dim["lengthMm"]-shown*25.4) if shown is not None else None
+        checks.append(dict(viewport=v.handle,handle=dim["id"],label=label,delta=delta))
+        if len(checks)>40000:
+            raise ValueError("Too many viewport dimensions. Split the layout.")
     return dict(restrictions=restrictions, notes=notes, checks=checks)
+
+
+def unit_boundaries(drawing, visible, project, scale, labels):
+    """Area outlines are not wall faces. Only use explicit area boundary layers."""
+    from shapely import LineString, Point, get_parts, polygonize, union_all
+    edges = []
+    for e in drawing.modelspace().query("LINE LWPOLYLINE"):
+        if not re.fullmatch(r"A-(?:AREA|UNIT|APT)-BNDY", e.dxf.layer, re.I) or not visible(e):
+            continue
+        for segment in e.virtual_entities() if e.dxftype()=="LWPOLYLINE" else [e]:
+            if segment.dxftype()!="LINE":
+                continue
+            pts = [project(Vec2(p)) for p in (segment.dxf.start,segment.dxf.end)]
+            if all(pts):
+                edges.append(LineString([(p["x"]*scale,p["y"]*scale) for p in pts]))
+                if len(edges)>20000:
+                    raise ValueError("Too many area boundaries.")
+    if not edges:
+        return []
+    from shapely import STRtree
+    from shapely.ops import nearest_points
+    index=STRtree(edges)
+    links=[]
+    for edge in edges:
+        for xy in edge.coords:
+            point=Point(xy)
+            near=[edges[j] for j in index.query(point,predicate="dwithin",distance=1.999)
+                  if edges[j].distance(point)>.001]
+            if len(near)==1:
+                links.append(LineString(nearest_points(point,near[0])))
+    result=[]
+    for poly in get_parts(polygonize(get_parts(union_all(edges+links,grid_size=.001)))):
+        if not poly.is_valid or poly.area<1e6:
+            continue
+        inside=[l for l in labels if poly.contains(Point(l["point"]["x"]*scale,l["point"]["y"]*scale))]
+        ids=[l for l in inside if re.match(r"^(?:NET\s*:|UNIT\b|APT\b|APARTMENT\b)",l["reason"],re.I)]
+        if len(ids)!=1:
+            continue
+        rings=[[dict(x=x/scale,y=y/scale) for x,y in ring.coords[:-1]] for ring in [poly.exterior,*poly.interiors]]
+        result.append(dict(handle=ids[0]["handle"],label=ids[0]["reason"],area=poly.area/1e6,
+                           rooms=[l["handle"] for l in inside if l["region"] and l not in ids],rings=rings))
+    return result
+
+
+def shape_modes(a,b):
+    """Compare complete outlines, including holes, using a symmetric 2 mm envelope."""
+    from shapely.affinity import scale, translate
+    if not a.is_valid or not b.is_valid or len(a.interiors)!=len(b.interiors):
+        return []
+    result=[]
+    for x,y,name in [(1,1,"translated"),(-1,1,"mirrored X"),(1,-1,"mirrored Y")]:
+        moved=scale(a,xfact=x,yfact=y,origin="center")
+        moved=translate(moved,b.centroid.x-moved.centroid.x,b.centroid.y-moved.centroid.y)
+        if moved.boundary.buffer(2).covers(b.boundary) and b.boundary.buffer(2).covers(moved.boundary):
+            result.append(name)
+    return result
+
+
+def compare_views(drawings,hits):
+    from shapely import Polygon
+    from shapely.affinity import scale, translate
+    def polygon(rings,d):
+        pts=[[(p["x"]*d["mmPerPoint"],p["y"]*d["mmPerPoint"]) for p in ring] for ring in rings]
+        return Polygon(pts[0],pts[1:])
+    def features(view):
+        relevant=[l for l in hits if l["layout"]==view["layout"] and l["viewport"]==view["viewport"]]
+        units=[]
+        for unit in view["units"]:
+            regions={l["handle"]:l["region"] for l in relevant if l["handle"] in unit["rooms"] and l["region"]}
+            rooms={tuple((p["x"],p["y"]) for p in r["rings"][0]):polygon(r["rings"],view)
+                   for r in regions.values() if not r["supplemental"]}
+            units.append((unit["handle"],polygon(unit["rings"],view),list(rooms.values())))
+        shafts=[]
+        for l in relevant:
+            tag=l["reason"].upper()
+            match=re.search(r"\b(ELEVATOR|ELEV|FSAE|SHAFT|RISER|OPENING)\b",tag)
+            if not match or re.search(r"\b(LOBBY|ROOM|CONTROL|MACHINE|EQUIPMENT)\b",tag):
+                continue
+            kind=match[1] if match[1] not in ("FSAE","ELEV") else "ELEVATOR"
+            r=l["region"]
+            if r and not r["supplemental"]:
+                shafts.append((kind,l["handle"],polygon(r["rings"],view)))
+            else:
+                view["coordination"].append(l["handle"]+" · "+kind+" needs a closed outline")
+        return units,shafts
+    for d in drawings:
+        d["coordination"]=[]
+    records=[features(d) for d in drawings]
+    if sum(len(u)+len(s) for u,s in records)>200:
+        raise ValueError("Split the layout for unit and shaft review.")
+    for i,a in enumerate(drawings):
+        units,shafts=records[i]
+        resolved={u[0] for u in units}
+        for tag in hits:
+            if tag["layout"]==a["layout"] and tag["viewport"]==a["viewport"] and tag["handle"] not in resolved and re.match(r"^(?:NET\s*:|UNIT\b|APT\b|APARTMENT\b)",tag["reason"],re.I):
+                a["coordination"].append(tag["handle"]+" · "+tag["reason"]+" · missing or ambiguous unit boundary")
+        for j,b in enumerate(drawings):
+            if a["layout"]!=b["layout"]:
+                continue
+            targets,other=records[j]
+            for handle,p,rooms in units:
+                for dest,q,inner in targets:
+                    if i==j and handle==dest:
+                        continue
+                    modes=shape_modes(p,q)
+                    if not modes:
+                        if round(p.area/92903.04)==round(q.area/92903.04):
+                            a["coordination"].append(handle+" ↔ view "+b["viewport"]+" / "+dest+" · similar area, different outlines · hold")
+                        continue
+                    verified=[]
+                    for mode in modes:
+                        if len(rooms)<2 or len(rooms)!=len(inner):
+                            continue
+                        used=set()
+                        for room in rooms:
+                            moved=scale(room,xfact=-1 if mode=="mirrored X" else 1,yfact=-1 if mode=="mirrored Y" else 1,origin=p.centroid)
+                            moved=translate(moved,q.centroid.x-p.centroid.x,q.centroid.y-p.centroid.y)
+                            matches=[k for k,t in enumerate(inner) if k not in used and moved.boundary.buffer(2).covers(t.boundary) and t.boundary.buffer(2).covers(moved.boundary)]
+                            if len(matches)!=1:
+                                break
+                            used.add(matches[0])
+                        if len(used)==len(inner):
+                            verified.append(mode)
+                    status="room pattern candidate "+", ".join(verified) if verified else "outline only · room layout unconfirmed"
+                    a["coordination"].append(handle+" ↔ view "+b["viewport"]+" / "+dest+" · "+status)
+            if i==j:
+                continue
+            for kind,handle,p in shafts:
+                matches=[dest for k,dest,q in other if k==kind and "translated" in shape_modes(p,q)]
+                if matches:
+                    a["coordination"].append(kind+" "+handle+" ↔ view "+b["viewport"]+" / "+", ".join(matches)+" · shape only · verify XY, openings and elevations")
+                elif other or targets or b["marks"]:
+                    a["coordination"].append(kind+" "+handle+" · no matching outline in view "+b["viewport"])
+
+
+def floor_titles(layout, views):
+    # Paper titles are hints only. Require a single nearby viewport and level.
+    candidates = {}
+    for e in layout.query("TEXT MTEXT"):
+        if not layer_visible(layout.doc,e,set()):
+            continue
+        title = " ".join(text(e).upper().split())
+        match = re.fullmatch(r"(?:PROPOSED )?(?:PLAN - )?(?:(\d+)(?:ST|ND|RD|TH) FLOOR|FLOOR (\d+))(?: PLAN)?",title)
+        if not match:
+            continue
+        distances = []
+        for view in views:
+            v = view.dxf
+            p = Vec2(e.dxf.insert)-Vec2(v.center)
+            distance = math.hypot(max(0,abs(p.x)-v.width/2),max(0,abs(p.y)-v.height/2))
+            if distance<=max(v.width,v.height)*.12:
+                distances.append((distance,v.handle))
+        distances.sort()
+        if not distances or (len(distances)>1 and distances[0][0]>=distances[1][0]*.8):
+            continue
+        candidates.setdefault(distances[0][1],set()).add(match[1] or match[2])
+    return {h:"Floor "+next(iter(values)) for h,values in candidates.items() if len(values)==1}
 
 
 def architecture_scan(drawing):
@@ -719,77 +871,96 @@ def architecture_scan(drawing):
         views = [v for v in model_views(layout) if v.is_top_view and v.dxf.view_height > 0 and v.dxf.height > 0]
         if not views:
             continue
-        view = max(views, key=lambda item: item.dxf.width * item.dxf.height)
-        v = view.dxf
-        bounds = paper_bounds(layout)
-        ratio = v.height / v.view_height
-        unit = 72 if layout.dxf_layout.dxf.plot_paper_units == 0 else 72 / 25.4
-        frozen = {layer.upper() for layer in view.frozen_layers}
+        # A redundant 1:1 paper-space viewport can survive in exported DXFs.
+        if len(views)>1:
+            views=[v for v in views if not (v.dxf.id==1 and v.dxf.status==1 and
+                   Vec2(v.dxf.center).isclose(Vec2(v.dxf.view_center_point)) and
+                   math.isclose(v.dxf.height,v.dxf.view_height))] or views
+        if len(views)>32:
+            raise ValueError("Split layouts containing more than 32 top views.")
+        views.sort(key=lambda item: item.dxf.width * item.dxf.height, reverse=True)
+        titles = floor_titles(layout, views)
+        for view in views:
+            first = len(hits)
+            v = view.dxf
+            bounds = paper_bounds(layout)
+            ratio = v.height / v.view_height
+            unit = 72 if layout.dxf_layout.dxf.plot_paper_units == 0 else 72 / 25.4
+            frozen = {layer.upper() for layer in view.frozen_layers}
 
-        def visible(entity):
-            return layer_visible(drawing,entity,frozen)
+            def visible(entity):
+                return layer_visible(drawing,entity,frozen)
 
-        def project(p):
-            rel = (p-Vec2(v.view_center_point)).rotate(v.view_twist_angle)*ratio
-            if abs(rel.x)>v.width/2 or abs(rel.y)>v.height/2:
-                return None
-            pos = Vec2(v.center)+rel
-            return dict(x=(pos.x-bounds[0])*unit, y=(bounds[3]-pos.y)*unit)
+            def project(p):
+                rel = (p-Vec2(v.view_center_point)).rotate(v.view_twist_angle)*ratio
+                if abs(rel.x)>v.width/2 or abs(rel.y)>v.height/2:
+                    return None
+                pos = Vec2(v.center)+rel
+                return dict(x=(pos.x-bounds[0])*unit, y=(bounds[3]-pos.y)*unit)
 
-        locate = room_finder(drawing, visible, project)
-        trace = floor_regions(drawing, visible, project)
-        supplemental = None
-        def boundary(p):
-            nonlocal supplemental
-            core = trace(p)
-            if core is not None:
-                return core
-            if supplemental is None:
-                supplemental = floor_regions(drawing, visible, project, True)
-            return supplemental(p)
+            locate = trace = None
+            supplemental = None
+            def boundary(p):
+                nonlocal supplemental, trace
+                if trace is None:
+                    trace = floor_regions(drawing, visible, project)
+                core = trace(p)
+                if core is not None:
+                    return core
+                if supplemental is None:
+                    supplemental = floor_regions(drawing, visible, project, True)
+                return supplemental(p)
 
-        def record(entity, handle):
-            if not re.search(r"(?:^|-)(?:AREA|ROOM|RM|SPACE)(?:-|$)", entity.dxf.layer, re.I):
-                return
-            if not visible(entity):
-                return
-            label = " ".join(text(entity).split())
-            if not label or len(label) > 68 or not re.search("[a-zA-Z]", label):
-                return
-            point = project(Vec2(entity.dxf.insert))
-            if point is None:
-                return
-            room = locate(Vec2(entity.dxf.insert)) if re.match("[a-zA-Z]",label) and not label.startswith("REQ") else None
-            printed = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(?:SF|SQ\.?\s*FT\.?)",label,re.I)
-            if printed:
-                region = boundary(Vec2(entity.dxf.insert))
-                if region is not None:
-                    region["printed"].append(dict(handle=handle,sqft=float(printed.group(1))))
-            hits.append(dict(layout=layout.name, handle=handle, kind="label", point=point,
-                             reason=label, check=None, method="CAD text", room=room, region=boundary(Vec2(entity.dxf.insert)) if re.match("[a-zA-Z]",label) and not label.startswith("REQ") else None))
-            if len(hits)>10000:
-                raise ValueError("Too many labels. Split the architectural file.")
+            def record(entity, handle):
+                if not re.search(r"(?:^|-)(?:AREA|ROOM|RM|SPACE|UNIT|APTS?)(?:-|$)", entity.dxf.layer, re.I):
+                    return
+                if not visible(entity):
+                    return
+                label = " ".join(text(entity).split())
+                if not label or len(label) > 68 or not re.search("[a-zA-Z]", label):
+                    return
+                point = project(Vec2(entity.dxf.insert))
+                if point is None:
+                    return
+                nonlocal locate
+                if locate is None:
+                    locate = room_finder(drawing, visible, project)
+                room = locate(Vec2(entity.dxf.insert)) if re.match("[a-zA-Z]",label) and not label.startswith("REQ") else None
+                printed = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(?:SF|SQ\.?\s*FT\.?)",label,re.I)
+                if printed:
+                    region = boundary(Vec2(entity.dxf.insert))
+                    if region is not None:
+                        region["printed"].append(dict(handle=handle,sqft=float(printed.group(1))))
+                hits.append(dict(viewport=v.handle,layout=layout.name, handle=handle, kind="label", point=point,
+                                 reason=label, check=None, method="CAD text", room=room, region=boundary(Vec2(entity.dxf.insert)) if re.match("[a-zA-Z]",label) and not label.startswith("REQ") else None))
+                if len(hits)>10000:
+                    raise ValueError("Too many labels. Split the architectural file.")
 
-        for item in drawing.modelspace().query("TEXT MTEXT INSERT"):
-            if not visible(item):
-                continue
-            if item.dxftype() != "INSERT":
-                record(item, item.dxf.handle)
-                continue
-            for attr in item.attribs:
-                if not attr.is_invisible:
-                    record(attr, attr.dxf.handle)
-            block = item.block()
-            if block is not None and any(e.dxftype() in ("TEXT","MTEXT") for e in block):
-                for child in item.virtual_entities():
-                    if child.dxftype() in ("TEXT","MTEXT"):
-                        record(child, item.dxf.handle)
-        mm=MM_PER_UNIT.get(drawing.header.get("$INSUNITS"))
-        if mm and ratio>0:
-            drawings.append(trade_geometry(drawing,layout,visible,project,
-                [h for h in hits if h["layout"]==layout.name],mm/(ratio*unit)))
-            evidence = building_evidence(drawing,layout,bounds,unit,mm,visible,project)
-            drawings[-1]["building"] = evidence
+            for item in drawing.modelspace().query("TEXT MTEXT INSERT"):
+                if not visible(item):
+                    continue
+                if item.dxftype() != "INSERT":
+                    record(item, item.dxf.handle)
+                    continue
+                for attr in item.attribs:
+                    if not attr.is_invisible:
+                        record(attr, attr.dxf.handle)
+                block = item.block()
+                if block is not None and any(e.dxftype() in ("TEXT","MTEXT") for e in block):
+                    for child in item.virtual_entities():
+                        if child.dxftype() in ("TEXT","MTEXT"):
+                            record(child, item.dxf.handle)
+            mm=MM_PER_UNIT.get(drawing.header.get("$INSUNITS"))
+            if mm and ratio>0:
+                drawings.append(trade_geometry(drawing,layout,visible,project,
+                    hits[first:],mm/(ratio*unit)))
+                evidence = building_evidence(drawing,view,bounds,unit,mm,visible,project)
+                drawings[-1]["building"] = evidence
+                drawings[-1]["units"]=unit_boundaries(drawing,visible,project,mm/(ratio*unit),hits[first:])
+                drawings[-1].update(viewport=v.handle,title=titles.get(v.handle,""))
+                if len(drawings)>64:
+                    raise ValueError("Split drawings with more than 64 top views.")
+    compare_views(drawings,hits)
     return dict(hits=hits, dimensions=[],drawings=drawings)
 
 

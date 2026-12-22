@@ -19,6 +19,9 @@ const dwgSheets = z.array(z.object({
 export type CadSheet = z.infer<typeof dwgSheets>[number];
 
 const drawing = z.object({
+  viewport:z.string().optional(),title:z.string().optional(),
+  units:z.array(z.object({handle:z.string(),label:z.string(),area:z.number().positive(),rooms:z.array(z.string()),rings:z.array(z.array(point).min(3)).nonempty()})).optional(),
+  coordination:z.array(z.string()).optional(),
   building:z.object({
     checks:z.array(z.object({viewport:z.string(),handle:z.string(),label:z.string(),delta:z.number().nonnegative().nullable()})).max(40000),
     restrictions:z.array(z.object({handle:z.string(),layer:z.string(),start:point,end:point})).max(30000),
@@ -28,7 +31,7 @@ const drawing = z.object({
   walls:z.array(z.tuple([point,point])).max(30000),wallHandles:z.array(z.string()).max(30000).optional(),
   marks:z.array(z.object({trade:z.string(),code:z.string(),point,strokeCenter:point.optional(),handle:z.string(),source:z.string(),mode:z.enum(['block','concept'])})).max(5000),
 });
-const hits = z.object({drawings:z.array(drawing).max(20).optional(),dimensions:z.array(z.object({layout:z.string(),handle:z.string(),label:z.string(),native:z.number(),delta:z.number(),step:z.number(),explained:z.boolean()})).max(40000),hits:z.array(z.object({layout:z.string(),kind:z.string(),handle:z.string(),point,region:z.object({supplemental:z.boolean(),layers:z.array(z.string()),printed:z.array(z.object({handle:z.string(),sqft:z.number().nonnegative()})),rings:z.array(z.array(point).min(3).max(4096)).nonempty(),area:z.number().positive(),curved:z.boolean(),doors:z.array(z.object({handle:z.string(),width:z.number().positive()})),walls:z.array(z.string())}).nullish(),room:z.object({points:z.array(point).length(4),width:z.number().positive(),depth:z.number().positive(),gap:z.number().nonnegative(),edgeGaps:z.array(z.number().nonnegative()).length(4),walls:z.array(z.string())}).nullish(),reason:z.string(),check:point.nullable(),method:z.string()})).max(10000)});
+const hits = z.object({drawings:z.array(drawing).max(64).optional(),dimensions:z.array(z.object({layout:z.string(),handle:z.string(),label:z.string(),native:z.number(),delta:z.number(),step:z.number(),explained:z.boolean()})).max(40000),hits:z.array(z.object({viewport:z.string().optional(),layout:z.string(),kind:z.string(),handle:z.string(),point,region:z.object({supplemental:z.boolean(),layers:z.array(z.string()),printed:z.array(z.object({handle:z.string(),sqft:z.number().nonnegative()})),rings:z.array(z.array(point).min(3).max(4096)).nonempty(),area:z.number().positive(),curved:z.boolean(),doors:z.array(z.object({handle:z.string(),width:z.number().positive()})),walls:z.array(z.string())}).nullish(),room:z.object({points:z.array(point).length(4),width:z.number().positive(),depth:z.number().positive(),gap:z.number().nonnegative(),edgeGaps:z.array(z.number().nonnegative()).length(4),walls:z.array(z.string())}).nullish(),reason:z.string(),check:point.nullable(),method:z.string()})).max(10000)});
 export function convertDwg(bytes: Buffer, sha256: string) { return processCad(bytes,sha256,false); }
 export function scanFixtures(bytes: Buffer, sha256: string) { return processCad(bytes,sha256,true); }
 export function scanArchitecture(bytes:Buffer,sha256:string){return processCad(bytes,sha256,'architecture');}

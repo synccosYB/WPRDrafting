@@ -81,3 +81,17 @@ assert parse_inches("""2' - 8\"""") == 32
 assert parse_inches("""2'-8 1/2\"""") == 32.5
 assert parse_inches('3" S.G.') is None
 assert parse_inches('<>') is None
+
+# A second viewport must not inherit the primary view's tag list.
+second=layout.add_viewport(center=(320,150),size=(90,90),view_center_point=(500,500),view_height=90,status=3)
+pair=architecture_scan(doc)
+assert [h['reason'] for h in pair['hits'] if h["viewport"]==second.dxf.handle]==["OUTSIDE"]
+assert all(h['reason']!="OUTSIDE" for h in pair['hits'] if h["viewport"]==vp.dxf.handle)
+from shapely import Polygon
+from shapely.affinity import translate,scale
+modes=architecture_scan.__globals__["shape_modes"]
+outline=Polygon([(0,0),(1000,0),(1000,700),(400,700),(400,1600),(0,1600)])
+assert modes(outline,translate(outline,9000,2000))==["translated"]
+assert modes(outline,scale(outline,xfact=-1,origin="center"))==["mirrored X"]
+assert not modes(outline,scale(outline,xfact=1.1))
+assert not modes(outline,Polygon(outline.exterior,[[(40,40),(120,40),(120,90),(40,90)]]))

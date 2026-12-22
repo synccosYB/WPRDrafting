@@ -11,7 +11,7 @@ export function SyncCosAgents(){
   const data=state.data;
   return <><div className="page-title"><h1>SyncCOS Agents</h1></div><SettingsTabs active="agents" superAdmin/>
     {!data?<LoadState {...state}/>:<>
-      <section className="panel"><h2>Private agent configuration</h2>
+      <section className="panel"><h2>Private agent configuration</h2><div className="workflow-note">Check the current configuration before editing. Review validation history below for previous results.</div>
       <p>Only the SyncCOS Super Admin can view this information. Model assignments are managed by the deployment configuration; changes require the existing validation gates.</p>
       <table className="responsive-table" aria-label="Private agent assignments"><thead><tr><th>Specialist</th><th>Provider</th><th>Configured model</th></tr></thead>
       <tbody>{data.assignments.map(a=><tr key={a.agent}><td>{agentNames[a.agent]}</td><td>{a.provider??(a.agent==='clash-detection'?'Deterministic engine':'Unavailable')}</td><td>{a.model??'—'}</td></tr>)}</tbody></table>

@@ -3,12 +3,12 @@ import type { FastifyInstance } from 'fastify';
 import { compareFloorNames } from '../../../src/domain/sheet-order.ts';
 import type { ReviewStatus } from '../../../src/domain/review.ts';
 import { z } from 'zod';
-import { createPasswordLink, email, name, publicUserFields, readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
+import { supersedeLinks, createPasswordLink, email, name, publicUserFields, readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
 import type { Database } from './db.ts';
 import type { AccountOptions } from './accounts.ts';
 import { digest } from './password.ts';
 import { registerRisers } from './risers.ts';
-import { planFiles, planSets, planSheets, floors, permissionChanges, projectChangeReceipts, projectHeatingSettings, projectMembers, projects, sessions, userPermissions, users } from './schema.ts';
+import { passwordLinks, planFiles, planSets, planSheets, floors, permissionChanges, projectChangeReceipts, projectHeatingSettings, projectMembers, projects, sessions, userPermissions, users } from './schema.ts';
 
 const projectInput = requestSchema.extend({
   code: z.string().trim().min(1).max(40),
@@ -239,10 +239,27 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
     const token = await createPasswordLink(db, secret, 'invite', id, requestId);
     try {
       await sendLink({ userId: id, to: pending.email, kind: 'invite', requestId, token });
+      await supersedeLinks(db,id,token);
     } catch {
       throw new RequestError(503, 'The invitation could not be sent. Try again.');
     }
     return { invited: true };
+  });
+
+  app.post('/api/users/:id/send-reset',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async request=>{
+    const actor=await requireUser(db,request,true);
+    const {id}=readInput(idParam,request.params);
+    const {requestId}=writeInput(requestSchema,request);
+    if(!sendLink)throw new RequestError(503,'Password email is unavailable.');
+    const [target]=await db.select({email:users.email,superAdmin:users.isSuperAdmin}).from(users)
+      .where(and(eq(users.id,id),eq(users.active,true)));
+    if(!target||target.superAdmin&&!actor.isSuperAdmin)throw new RequestError(403,'Account unavailable.');
+    const token=await createPasswordLink(db,secret,'reset',id,requestId);
+    try{
+      await sendLink({userId:id,to:target.email,kind:'reset',requestId,token,signal:AbortSignal.timeout(8000)});
+      await supersedeLinks(db,id,token);
+    }catch{throw new RequestError(503,'Could not submit reset email. Retry this request.');}
+    return {submitted:true};
   });
 
   const userChange = requestSchema.extend({ role: z.enum(['drafter', 'admin']), active: z.boolean() });
@@ -268,6 +285,7 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
       }
       if (id === actor.id && (!active || role !== 'admin')) throw new RequestError(409, 'Ask another administrator to change your role or deactivate your account.');
       await tx.update(users).set(newValue).where(eq(users.id, id));
+      if (!active) await tx.update(passwordLinks).set({expiresAt:new Date()}).where(eq(passwordLinks.userId,id));
       if (!active) await tx.update(sessions).set({ expiresAt: new Date() }).where(eq(sessions.userId, id));
       await tx.insert(permissionChanges).values({
         id: requestId, targetId: id, actorId: actor.id, oldValue: { role: old.role, active: old.active }, newValue,

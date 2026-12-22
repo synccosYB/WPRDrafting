@@ -1,3 +1,4 @@
+import { registerMailEvents } from './mail-events.ts';
 import { crossCheckFixtures, fixtureModels } from './ai-cross-check.ts';
 import { openAiCoordination } from './coordination-advisor.ts';
 import { openAiFixtures } from './ai-provider.ts';
@@ -13,7 +14,7 @@ const setupToken = process.env.SETUP_TOKEN;
 const mailKey = process.env.RESEND_API_KEY;
 const mailFrom = process.env.MAIL_FROM;
 const appOrigin = process.env.APP_ORIGIN;
-const sendLink = mailKey && mailFrom && appOrigin ? resendMailer({ apiKey: mailKey, from: mailFrom, origin: appOrigin }) : undefined;
+const sendLink = database && mailKey && mailFrom && appOrigin ? resendMailer({ db: database.db, apiKey: mailKey, from: mailFrom, origin: appOrigin }) : undefined;
 const bucketId = process.env.PLAN_STORAGE_BUCKET_ID;
 const release = process.env.RELEASE_COMMIT ?? 'unknown';
 const planAiKey = process.env.AI_API_KEY ?? process.env.OPENAI_API_KEY;
@@ -39,6 +40,9 @@ const app = createServer({
     await database.db.select({ id: userPermissions.id }).from(userPermissions).limit(1);
   },
 });
+if (database && mailFrom && process.env.RESEND_WEBHOOK_SECRET) {
+  registerMailEvents(app, database.db, process.env.RESEND_WEBHOOK_SECRET, mailFrom);
+}
 app.addHook('onClose', async () => database?.pool.end());
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

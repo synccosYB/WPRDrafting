@@ -7,7 +7,7 @@ import './settings-users.css';
 import { dateFormat, LoadState } from './projects.tsx';
 import { SettingsTabs } from './settings-tabs.tsx';
 
-type User = Account & { canReviewDrawings: boolean; version: number; invited: boolean };
+type User = Account & { canReviewDrawings: boolean; version: number; inviteDelivery?: string | null; invited: boolean };
 type Change = { id: string; actor: string; oldValue: Record<string, unknown>; newValue: Record<string, unknown>; createdAt: string };
 
 const states=['All statuses','Active','Invited','Inactive'];
@@ -60,7 +60,7 @@ export function Settings(props:Props){
     });
   }
   function invite(e:FormEvent<HTMLFormElement>){
-    e.preventDefault();save('/users',Object.fromEntries(new FormData(e.currentTarget)),'Invitation sent.');
+    e.preventDefault();save('/users',Object.fromEntries(new FormData(e.currentTarget)),'Invitation submitted.');
   }
   const shortcuts=<section><label>Quick filters</label><div className="shortcuts">
     {states.map((v,i)=><button key={v} className={v===state?'active':''} onClick={()=>reset(v)}>
@@ -92,7 +92,7 @@ export function Settings(props:Props){
                 <option value="drafter">Drafter</option><option value="admin">Administrator</option></select>
               <label className="flag" title="Review and approve drawings"><input type="checkbox" aria-label={'Review and approve drawings for '+u.name} checked={u.canReviewDrawings} disabled={write.busy||!!u.isSuperAdmin&&!actor.isSuperAdmin}
                 onChange={e=>save(path+'/permissions',{canReviewDrawings:e.target.checked,version:u.version})}/><span>Approve</span></label>
-              <span className={'chip '+status}>{status}</span>
+              <span className={'chip '+status}>{status==='Invited'?(u.inviteDelivery??'Pending'):status}</span>
               <div className="ops"><button disabled={write.busy} onClick={()=>present({kind:'history',id:u.id})}>History</button>
                 <button disabled={write.busy} aria-label={'Actions for '+u.name} onClick={()=>present({kind:'actions',id:u.id})}>•••</button></div>
             </article>
@@ -107,11 +107,12 @@ export function Settings(props:Props){
         {panel?.kind==='invite'?<form className="choices2" onSubmit={invite}>
           <label>Name<input required name="name" maxLength={120}/></label><label>Email<input required name="email" type="email"/></label>
           <button disabled={write.busy} className="primary">Send invitation</button></form>:current&&<>
+          {(current.invited||current.inviteDelivery)&&<small>Invitation email · {current.inviteDelivery??'Delivery unknown'} · {current.invited?'Awaiting activation':'Activated'}</small>}
           <p>{panel?.kind==='history'&&current.name+' · '}{current.email}</p>
           {panel?.kind==='history'?<History path={'/users/'+current.id}/>:<div className="choices2">
             <small>{current.isSuperAdmin?'SyncCOS Super Admin':current.role==='admin'?'Administrator':'Drafter'} · {statusOf(current)}</small>
             <button onClick={()=>open({kind:'history',id:current.id})}>Change history</button>
-            {current.active&&current.invited&&<button disabled={write.busy} onClick={()=>save('/users/'+current.id+'/invite',{},'Invitation sent.')}>Resend invitation</button>}
+            {current.active&&current.invited&&<button disabled={write.busy} onClick={()=>save('/users/'+current.id+'/invite',{},'Invitation submitted.')}>Resend invitation</button>}
             {current.id!==actor.id&&!current.isSuperAdmin&&<button disabled={write.busy} onClick={()=>save('/users/'+current.id,{role:current.role,active:!current.active})}>{current.active?'Deactivate':'Reactivate'} account</button>}
           </div>}
         </>}

@@ -28,7 +28,8 @@ export async function readKeyDays(secret:string,start:number,end:number,kind:'co
   const days=new Map<number,Daily>();
   const cursors=new Set<string>();
   const url=new URL('https://api.openai.com/v1/organization/'+kind);
-  url.search=new URLSearchParams({start_time:String(start),end_time:String(end),bucket_width:'1d',
+  // Costs are reported in whole UTC days. Keep usage and the sync timestamp at the actual cutoff.
+  url.search=new URLSearchParams({start_time:String(start),end_time:String(kind==='costs'?Math.ceil(end/day)*day:end),bucket_width:'1d',
     api_key_ids:key,group_by:'api_key_id',limit:'30'}).toString();
   const signal=AbortSignal.timeout(20000);
   for(;;){

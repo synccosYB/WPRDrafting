@@ -71,6 +71,7 @@ export function AiUsage({ admin = false,internal=false,superAdmin=false }: { adm
       </section>
       <section className="panel">
         <h2>Recent analyses</h2>
+        {data.requests.length>0&&<div className="workflow-note">{internal?'Compare recorded provider costs and WPR charges with the reconciliation above.':'Check each analysis and its charge below.'} <a href="/projects">Return to projects →</a></div>}
         <p>Individual estimates are included in the usage breakdown. Do not add them to the total.</p>
         {!data.requests.length ? <p>No completed or failed analyses yet.</p> :
           <ul className="usage-list">{data.requests.map((row) => <li key={row.id}>

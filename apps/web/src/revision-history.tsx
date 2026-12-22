@@ -33,8 +33,9 @@ export function RevisionHistory({ projectId, floorId }: { projectId: string; flo
       <div><h1>Revisions &amp; output</h1><p className="page-subtitle">{details.projectName} · {details.floorName}</p></div>
       <a href={`/projects/${projectId}/floors/${floorId}/draft`}>Back to drawing</a>
     </header>
+    {details.revisions.length>0&&<div className="workflow-note"><strong>Latest saved revision · {details.latestNumber}</strong> · {selected?'Check the selected drawing and review status below.':'Select a revision to inspect checks and output.'} <a href={'/projects/'+projectId}>Project overview →</a></div>}
     <div className="panel revision-panel">
-      {details.revisions.length === 0 ? <p className="empty-state">Saved drawings will appear here.</p> : <>
+      {details.revisions.length === 0 ? <p className="empty-state">No revisions saved. Go back to the drawing and save your work.</p> : <>
         <table className="responsive-table" role="table">
           <thead role="rowgroup"><tr role="row">
             <th role="columnheader">Revision</th><th role="columnheader">Saved by</th><th role="columnheader">Date</th>
@@ -126,6 +127,7 @@ function ReviewControls({ review, submitPath, editingChecks, refresh }: {
   return <section className="revision-review" aria-label="Review status">
     <div className="actions">
       <strong>{reviewLabels[review.status]}</strong>
+      <span>{review.canDecide?'Check accuracy and record your decision.':review.status==='draft'?'Check the drawing before submitting.':review.status==='submitted'?'Waiting for a reviewer.':review.status==='rejected'?'Read the feedback and save a corrected revision.':'Review complete.'}</span>
       {review.status === 'draft' && <button type="button" disabled={write.busy} onClick={() => void write.run(submitPath, {}, refresh)}>Submit for review</button>}
     </div>
     {review.reason && <p>{review.reason}</p>}

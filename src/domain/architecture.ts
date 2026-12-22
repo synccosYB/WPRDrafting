@@ -228,7 +228,7 @@ function cornerError(a:Point[],b:Point[]){
 }
 
 export type BuildingEvidence={
-  checks:{viewport?:string;handle:string;label:string;delta:number|null}[];
+  checks:{viewport?:string;handle:string;label:string;display?:string;measuredMm?:number;delta:number|null}[];
   restrictions:{handle:string;layer:string;start:Point;end:Point}[];
   notes:{handle:string;text:string;point:Point}[];
 };

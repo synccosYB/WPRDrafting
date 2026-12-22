@@ -1,3 +1,4 @@
+import {gridToleranceMm} from '../../../src/domain/grid-alignment.ts';
 import {domesticRules,type RoomLabel} from '../../../src/domain/domestic.ts';
 import {envelopeFields,type Envelope} from '../../../src/domain/vertical.ts';
 import {previewPoints} from '../../../src/domain/clarifications.ts';
@@ -30,26 +31,69 @@ export function Architecture({projectId}:{projectId:string}){
   </section>;
 }
 
+type ViewGeometry=Geometry & {
+  building?:BuildingEvidence;viewport?:string;title?:string;coordination?:string[];
+  units?:{handle:string;label:string;area:number;rooms:string[];rings:XY[][]}[];
+};
+type ModelView=Assessment & {geometry?:ViewGeometry;prompts:Question[]};
+
+function Coordination({g}:{g:ViewGeometry}){
+  const units=g.units??[];
+  const edges=g.building?.restrictions??[];
+  const pts=[...units.flatMap(u=>u.rings.flat()),...edges.flatMap(e=>[e.start,e.end])];
+  const extent=pts.reduce((b,p)=>({x:Math.min(p.x,b.x),y:Math.min(p.y,b.y),r:Math.max(p.x,b.r),t:Math.max(p.y,b.t)}),
+    {x:Infinity,y:Infinity,r:-Infinity,t:-Infinity});
+  return <details style={{overflowWrap:'anywhere'}}>
+    <summary>Coordination · {units.length} unit outlines · {edges.length} structural segments</summary>
+    <p>Blue outlines show CAD area boundaries. Orange lines need structural review. Confirm heights, openings and riser continuity before routing.</p>
+    {!!pts.length&&<svg width="100%" height="220" aria-label="Unit boundaries and structural candidates" viewBox={[extent.x-5,extent.y-5,extent.r-extent.x+10,extent.t-extent.y+10].join(' ')}>
+      {units.map((u,i)=><path key={i} fill="#e5f2fa" stroke="#18557b" fillRule="evenodd" vectorEffect="non-scaling-stroke"
+        d={u.rings.map(r=>'M'+r.map(p=>p.x+','+p.y).join(' L')+' Z').join(' ')}><title>{u.label}</title></path>)}
+      {edges.map((e,i)=><line key={i} x1={e.start.x} y1={e.start.y} x2={e.end.x} y2={e.end.y} stroke="#b55209" strokeWidth="2" vectorEffect="non-scaling-stroke"><title>{e.layer+' · '+e.handle}</title></line>)}
+    </svg>}
+    {units.map((u,i)=><p key={i}>{u.label} · CAD {u.handle} · traced {(u.area/0.09290304).toFixed(1)} ft² · {u.rooms.length} room tags</p>)}
+    {!units.length&&<p>No closed, uniquely labeled unit boundary. Verify apartment limits.</p>}
+    {g.coordination?.map((m,i)=><p key={i}>{m}</p>)}
+    <p>Shape comparisons use a 2 mm limit. Registration, levels and orientation require review. No automatic copying.</p>
+  </details>;
+}
+
 function Review({path,sheets}:{path:string;sheets:Sheet[]}){
-  const state=useLoad<Assessment & {geometry?:Geometry & {building?:BuildingEvidence};register:Register;prompts:Question[]}>(path);
+  const state=useLoad<ModelView & {additional?:ModelView[];register:Register}>(path);
   const [other,setOther]=useState('');
+  const [view,setView]=useState(0);
   const [updated,save]=useState<Register>();
   const [trade,choose]=useState(0);
   if(state.error)return <div role="alert">{state.error.message} <button onClick={state.reload}>Retry</button></div>;
   if(!state.data)return <p role="status">Scanning original DWG labels…</p>;
-  const register=updated&&updated.source===state.data.register.source&&updated.version>state.data.register.version?updated:state.data.register;
-  const found=rooms(state.data);
-  const evidence=state.data.geometry?.building;
-  const review=buildingReview(state.data,evidence);
-  const traced=spaces(state.data);
-  const {sheet,areas,common,disciplines,unmatched}=state.data;
+  const views=[state.data,...(state.data.additional??[])];
+  const data=views[view]??state.data;
+  const primary=data===state.data;
+  const register:Register=primary?(updated&&updated.source===state.data.register.source&&updated.version>state.data.register.version?updated:state.data.register):
+    {source:state.data.register.source+'-'+data.geometry?.viewport,version:0,answers:{},canEdit:false};
+  const checks=views.flatMap(v=>v.geometry?.building?.checks??[]);
+  const found=rooms(data);
+  const evidence=data.geometry?.building;
+  const review=buildingReview(data,evidence);
+  const traced=spaces(data);
+  const {sheet,areas,common,disciplines,unmatched}=data;
   return <>
-    {state.data.geometry&&<Clarifications path={path} g={state.data.geometry} register={register} prompts={state.data.prompts}
+    {views.length>1&&<>
+      <label className="form-field">Drawing view
+        <select value={primary?0:view} onChange={e=>{setView(Number(e.target.value));setOther('');}}>
+          {views.map(({geometry:g},i)=><option key={i} value={i}>{g?.title||'Untitled'} · CAD {g?.viewport} · {g?.building?.checks.length??0} dimensions</option>)}
+        </select>
+      </label>
+      <p>Sheet total · {checks.length} annotations · {checks.filter(c=>c.delta!==null&&c.delta>gridToleranceMm).length} over 2 mm · {checks.filter(c=>c.delta===null).length} unreadable. Confirm floor titles against the source.</p>
+    </>}
+    {!primary&&<p>Separate viewport preview. Saved clarifications and floor grids apply only to the primary view.</p>}
+    {data.geometry&&<Coordination key={view} g={data.geometry}/>}
+    {primary&&data.geometry&&<Clarifications path={path} g={data.geometry} register={register} prompts={data.prompts}
       onSave={(r,t)=>{save(r);choose(Math.max(0,trades.findIndex(v=>v===t)));}}/>}
     <p><strong>On hold · Review only</strong> — {sheet.layout} · page {sheet.page} · {areas.length} use categories · {unmatched} unclassified labels</p>
     <details style={{overflowWrap:'anywhere'}}>
       <summary>Building checks · {review.checked} dimensions checked · {review.failed.length} over 2 mm · {review.unknown.length} unreadable</summary>
-      <p>Linear dimensions across top views. Room and structural evidence covers the primary view only. Confirm structural limits and clear heights independently before routing.</p>
+      <p>Measurements and outlines apply to this view. Confirm structural limits and clear heights independently before routing.</p>
       {[...review.layers].map(([name,ids])=><details key={name}>
         <summary>{name} · {ids.size} possible structural objects</summary>
         <p>{[...ids].join(', ')}</p>
@@ -95,7 +139,7 @@ function Review({path,sheets}:{path:string;sheets:Sheet[]}){
     </details>
     <div className="actions" style={{flexWrap:'wrap'}}>{disciplines.map((name,i)=>
       <button type="button" key={name} className={trade===i?'primary':'secondary'} aria-pressed={trade===i} onClick={()=>choose(i)}>{name}</button>)}</div>
-    {state.data.geometry&&<TradeDraft labels={areas.flatMap(a=>a.evidence)} key={register.source+":"+register.version+":"+trade} prompts={state.data.prompts} register={register} geometry={state.data.geometry} sheet={sheet} index={trade}/>}
+    {data.geometry&&<TradeDraft labels={areas.flatMap(a=>a.evidence)} key={register.source+":"+register.version+":"+trade} prompts={data.prompts} register={register} geometry={data.geometry} sheet={primary?sheet:{...sheet,number:sheet.number+'-view-'+data.geometry.viewport,floor:data.geometry.title||'Unconfirmed'}} index={trade}/>}
     <p><strong>Inputs needed</strong> · {common[trade]}</p>
     {!areas.length&&<p role="alert">No recognized room labels. Inspect the DWG for outlined text, nested blocks or missing references.</p>}
     <div style={{maxHeight:'34vh',overflowY:'auto',overflowWrap:'anywhere'}}>
@@ -104,13 +148,13 @@ function Review({path,sheets}:{path:string;sheets:Sheet[]}){
         {a.evidence.map((e,i)=><p key={i}>{e.reason} · CAD {e.handle} · sheet X {e.point.x.toFixed(1)} Y {e.point.y.toFixed(1)} pt</p>)}
       </details>)}
     </div>
-    <label className="form-field">Compare floor footprints
+    {primary&&<label className="form-field">Compare floor footprints
       <select value={other} onChange={e=>setOther(e.target.value)}>
         <option value="">Select a second DWG</option>
         {sheets.filter(s=>s.id!==sheet.id).map(s=><option key={s.id} value={s.id}>{s.number} · {s.floor}</option>)}
       </select>
-    </label>
-    {other&&<Comparison a={state.data} path={path.slice(0,path.lastIndexOf('/')+1)+other} trade={trade}/>}
+    </label>}
+    {primary&&other&&<Comparison a={data} path={path.slice(0,path.lastIndexOf('/')+1)+other} trade={trade}/>}
     <button className="secondary" onClick={state.reload}>Rescan source</button>
   </>;
 }

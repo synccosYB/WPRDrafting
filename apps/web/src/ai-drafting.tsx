@@ -90,7 +90,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
       {referenceCount > data.references.perBatch && <small>
         AI will check {referenceCount} reference pages in {Math.ceil(referenceCount / data.references.perBatch)} batches.
       </small>}
-      <small>Your charge appears in AI Usage after the analysis. Verified usage is billable even when an analysis is partial or fails.</small>
+      <small>Your charge appears in AI Usage as an estimate until reconciliation. Verified usage is billable even when an analysis is partial or fails.</small>
       <button type="submit" disabled={alignment===null || Boolean(alignment && (alignment.fingerprint!==data.references.fingerprint || alignment.sourceId!==data.references.sourceId)) || write.busy || busy || active || Boolean(staged) || !prompt.trim()}>{effectiveDraftingAgent(agent)==='plan-analyst'?'Analyze plan evidence':'Detect plumbing fixtures'}</button>
     </form>}
     {data && data.jobs.length > 1 && <label>Analysis history<select value={current?.id} onChange={(event) => setSelected(event.target.value)}>
@@ -104,7 +104,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
           current.status === 'failed' ? current.error ?? 'Analysis failed.' : 'Analysis ready to review'}</p>
       {current.progress && !current.stale && (current.status === 'queued' || current.status === 'running') &&
         <small>{current.progress.batchesDone} of {current.progress.batchesTotal} batches finished · {current.progress.referencesReviewed} of {current.progress.referencesTotal} selected pages reviewed</small>}
-      <small>{agentNames[current.agent]}{current.chargeNanoUsd != null && ` · ${formatAiCharge(current.chargeNanoUsd)} charged`}</small>
+      <small>{agentNames[current.agent]}{current.chargeNanoUsd != null && ` · ${formatAiCharge(current.chargeNanoUsd)} estimated`}</small>
       {current.registration && <details><summary>Saved sheet alignment · {current.registration.result.passed?'Passed':'Blocked'}</summary>
         <AlignmentReport registration={current.registration}/></details>}
       {!current.decision && (current.status === 'succeeded' || current.status === 'failed') && <>

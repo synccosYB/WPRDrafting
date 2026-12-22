@@ -219,7 +219,7 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
       }
       if (pending.passwordHash !== '!') return reply.code(201).send({ invited: true });
     }
-    const token = await createPasswordLink(db, secret, 'invite', input.requestId, input.requestId);
+    const token = await createPasswordLink(db, secret, 'invite', input.requestId, input.requestId, input.email);
     try {
       await sendLink({ userId: input.requestId, to: input.email, kind: 'invite', requestId: input.requestId, token });
     } catch {
@@ -236,7 +236,7 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
     const [pending] = await db.select({ email: users.email }).from(users)
       .where(and(eq(users.id, id), eq(users.active, true), eq(users.passwordHash, '!')));
     if (!pending) throw new RequestError(409, 'This user does not have an active invitation.');
-    const token = await createPasswordLink(db, secret, 'invite', id, requestId);
+    const token = await createPasswordLink(db, secret, 'invite', id, requestId, pending.email);
     try {
       await sendLink({ userId: id, to: pending.email, kind: 'invite', requestId, token });
       await supersedeLinks(db,id,token);
@@ -254,7 +254,7 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
     const [target]=await db.select({email:users.email,superAdmin:users.isSuperAdmin}).from(users)
       .where(and(eq(users.id,id),eq(users.active,true)));
     if(!target||target.superAdmin&&!actor.isSuperAdmin)throw new RequestError(403,'Account unavailable.');
-    const token=await createPasswordLink(db,secret,'reset',id,requestId);
+    const token=await createPasswordLink(db,secret,'reset',id,requestId,target.email);
     try{
       await sendLink({userId:id,to:target.email,kind:'reset',requestId,token,signal:AbortSignal.timeout(8000)});
       await supersedeLinks(db,id,token);
@@ -264,6 +264,59 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
 
   const userChange = requestSchema.extend({ role: z.enum(['drafter', 'admin']), active: z.boolean() });
   const permissionChange = requestSchema.extend({ canReviewDrawings: z.boolean(), version: z.number().int().min(0) });
+
+  const profile = permissionChange.extend({
+    name, email, role: z.enum(['admin','drafter']),
+    previous: userChange.omit({requestId:true}).extend({name,email,invited:z.boolean()}),
+  });
+  app.post('/api/users/:id/profile', async request => {
+    const actor = await requireUser(db,request,true);
+    const {id} = readInput(idParam,request.params);
+    const input = writeInput(profile,request);
+    const {requestId,previous,version,canReviewDrawings,role} = input;
+    const next = {name:input.name,email:input.email,role,canReviewDrawings,version:version+1};
+    const changed = previous.email !== input.email;
+    const invite = await db.transaction(async tx => {
+      await tx.execute(sql`select pg_advisory_xact_lock(818224445)`);
+      const [old] = await tx.select().from(users).where(eq(users.id,id)).for('update');
+      if (!old) throw new RequestError(404,'User was not found.');
+      if (actor.id===id || old.isSuperAdmin) throw new RequestError(403,'This account is protected.');
+      const [receipt] = await tx.select().from(permissionChanges).where(eq(permissionChanges.id,requestId));
+      if (receipt) {
+        const saved = receipt.newValue as Record<string,unknown>;
+        if (receipt.actorId!==actor.id || receipt.targetId!==id || Object.entries(next).some(([k,v])=>saved[k]!==v))
+          throw new RequestError(409,'That request ID was already used.');
+        return false;
+      }
+      const [perm] = await tx.select().from(userPermissions).where(eq(userPermissions.userId,id));
+      if (old.email!==previous.email || old.name!==previous.name || old.role!==previous.role ||
+          old.active!==previous.active || (old.passwordHash==='!')!==previous.invited || (perm?.version??0)!==version)
+        throw new RequestError(409,'User changed. Refresh before editing.');
+      if (changed) {
+        const [taken] = await tx.select({id:users.id}).from(users).where(sql`lower(${users.email})=${input.email}`);
+        if (taken) throw new RequestError(409,'That email is already in use.');
+        await tx.update(passwordLinks).set({expiresAt:new Date()}).where(eq(passwordLinks.userId,id));
+      }
+      if (changed || role!==old.role)
+        await tx.update(sessions).set({expiresAt:new Date()}).where(eq(sessions.userId,id));
+      await tx.update(users).set({name:input.name,email:input.email,role,...(changed?{passwordHash:'!'}:{})}).where(eq(users.id,id));
+      const access = {canReviewDrawings,version:version+1};
+      await tx.insert(userPermissions).values({userId:id,...access}).onConflictDoUpdate({target:userPermissions.userId,set:access});
+      await tx.insert(permissionChanges).values({id:requestId,targetId:id,actorId:actor.id,
+        oldValue:{name:old.name,email:old.email,role:old.role,canReviewDrawings:perm?.canReviewDrawings??false,version},newValue:next});
+      return changed && old.active;
+    });
+    if (invite && sendLink) {
+      try {
+        const token = await createPasswordLink(db,secret,'invite',id,requestId,input.email);
+        await sendLink({userId:id,to:input.email,kind:'invite',requestId,token,signal:AbortSignal.timeout(8000)});
+        await supersedeLinks(db,id,token);
+        return {message:'Saved. Activation email submitted to the new address.'};
+      } catch { return {message:'Saved. Activation email unconfirmed. Use Resend invitation.'}; }
+    }
+    return {message:changed ? previous.active ? 'Saved. Check invitation status and resend if needed.' :
+      'Saved. Account remains inactive. Reactivate and resend the invitation when ready.' : 'User updated.'};
+  });
 
   app.post('/api/users/:id', async (request) => {
     const actor = await requireUser(db, request, true);

@@ -30,6 +30,7 @@
 .plot>div { display:grid; grid-template-rows:auto minmax(0,1fr); }
 
 .plan-picker { margin:14px 0 0; }
+.split-head.split-head .plan-picker select, .sheet-scope-controls>button { width:100%; max-width:none; }
 .sheet-scope-controls { padding:0 24px 12px; margin:0; }
 .sheet-scope-controls p { margin:4px 0 8px; font-size:13.5px; }
 .rail .sheet-list { max-height:none; padding:0 24px 24px; }
@@ -163,7 +164,7 @@
 .drafts-head { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; }
 .drafts-head h2 { flex:1; min-width:180px; font-size:20px; }
 .drafts-head select { width:auto; max-width:100%; }
-.drafts-grid { display:grid; grid-template-columns:minmax(0,1fr) 330px; align-items:start; gap:24px; }
+.drafts-grid { display:grid; grid-template-columns:minmax(0,1fr) 330px; align-items:start; gap:20px; }
 .draft-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); gap:20px; }
 .draft-card { display:flex; flex-direction:column; min-width:0; background:#fff; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
 .draft-card header, .draft-card footer { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; }
@@ -173,8 +174,9 @@
 .draft-card>:is(p,details):last-of-type { padding-bottom:10px; }
 .project-dashboard .draft-image { height:auto; width:100%; padding:12px; border:0; border-block:1px solid var(--line); border-radius:0; background:#fff; cursor:zoom-in; }
 .draft-image img { display:block; width:100%; height:270px; object-fit:contain; }
-.drafts aside .panel { padding:18px 20px; }
-.drafts aside h3 { font-size:18px; }
+.drafts aside { display:grid; gap:20px; }
+.drafts aside .panel { margin:0; padding:12px 16px 16px; }
+.drafts aside h3 { font-size:16px; }
 .drafts aside :is(p,small) { color:var(--muted); font-size:13.5px; }
 .drafts aside .panel p { margin-top:6px; }
 .drafts aside b { color:var(--ink); font-weight:600; }
@@ -184,7 +186,6 @@
 .todo label { margin-top:10px; }
 .todo .row { gap:20px; }
 .largest .mono { color:var(--ink); font-size:22px; font-weight:600; margin-right:6px; }
-.drafts aside>.subtle { margin-top:10px; }
 .project-dashboard .draft-large { width:min(1900px,96vw); }
 .draft-large>div { margin-top:14px; overflow:auto; max-height:76dvh; }
 .draft-large img { display:block; width:1900px; max-width:none; }

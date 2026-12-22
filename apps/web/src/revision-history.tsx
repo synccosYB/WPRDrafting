@@ -60,18 +60,18 @@ function RevisionDetails({ path, selected, latest, refresh }: { path: string; se
   const calibrated = output.revision.transform?.status === 'confirmed';
   const exportPath = '/api' + path + '/' + selected;
   return <section className="revision-grid" aria-label={`Revision ${selected}`}>
+    <div className="actions">
+      {calibrated && output.source ?
+        <a className="button-link primary" href={exportPath + '/pdf'}>Download PDF</a> :
+        <button type="button" disabled>Download PDF</button>}
+      {calibrated && output.source && <HtmlDownload url={exportPath+'/pdf'}/>}
+      {calibrated && output.source && <button type="button" aria-expanded={preview}
+        onClick={() => setPreview(!preview)}>Preview PDF</button>}
+      <button type="button" aria-expanded={takeoff} onClick={() => setTakeoff(!takeoff)}>Material takeoff</button>
+      {latest && latest !== selected && <button type="button" aria-pressed={comparing}
+        onClick={() => setComparing(!comparing)}>Compare with latest</button>}
+    </div>
     <div className="revision-drawing">
-      <div className="actions">
-        {calibrated && output.source ?
-          <a className="button-link primary" href={exportPath + '/pdf'}>Download PDF</a> :
-          <button type="button" disabled>Download PDF</button>}
-        {calibrated && output.source && <HtmlDownload url={exportPath+'/pdf'}/>}
-        {calibrated && output.source && <button type="button" aria-expanded={preview}
-          onClick={() => setPreview(!preview)}>Preview PDF</button>}
-        <button type="button" aria-expanded={takeoff} onClick={() => setTakeoff(!takeoff)}>Material takeoff</button>
-        {latest && latest !== selected && <button type="button" aria-pressed={comparing}
-          onClick={() => setComparing(!comparing)}>Compare with latest</button>}
-      </div>
       {!calibrated ? <p>Confirm the scale before exporting.</p> : !output.source && <p>The original plan for this revision is unavailable.</p>}
       {comparing && latest ? <Comparison path={path} before={output} latest={latest} /> : <ReadOnlyCanvas output={output} />}
       {output.riserSnapshot&&<p className="subtle">Saved with riser draft version {output.riserSnapshot.version}, {output.riserSnapshot.layout.risers.length} risers.</p>}

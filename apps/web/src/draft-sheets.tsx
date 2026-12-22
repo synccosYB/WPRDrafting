@@ -65,8 +65,8 @@ export function DraftSheets({level,register,project,picker}:{level:Level;registe
           {set&&<div><span className="mono">{set.maxError.toFixed(3)} mm</span> largest error</div>}
           <p>{count(checked,'readable dimension')} on the plan. The limit is 2 mm.</p>
         </div>
-        <p className="subtle">Blue is a CAD origin and orange is a concept. Red touches a wall and purple is within 2 mm of one. Dashed routes need review.</p>
-        <p className="subtle">Not for construction. Verify sizes, coverage, openings, elevations and three independent checkpoints before approval. Only saved routing answers are used. To answer routing questions, open Building model on the <a href={project}>Building</a> page.</p>
+        <div className="panel"><p>Blue is a CAD origin and orange is a concept. Red touches a wall and purple is within 2 mm of one. Dashed routes need review.</p>
+        <p>Not for construction. Verify sizes, coverage, openings, elevations and three independent checkpoints before approval. Only saved routing answers are used. To answer routing questions, open Building model on the <a href={project}>Building</a> page.</p></div>
       </aside>
     </div>
     <dialog className="draft-large" ref={dialog} aria-label="Enlarged sheet" onClose={()=>enlarge(undefined)}>

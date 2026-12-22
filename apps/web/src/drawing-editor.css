@@ -33,24 +33,24 @@
 .editor-canvas .drawing-stage canvas { position:absolute; inset:0; }
 .canvas-note { position:absolute; inset:0 0 104px; display:grid; place-content:center; justify-items:center; gap:14px; text-align:center; pointer-events:none; padding:16px; }
 .canvas-note a { pointer-events:auto; }
-.floor-switch { position:absolute; left:16px; bottom:60px; width:104px; max-height:calc(100% - 90px); overflow:auto; border:1px solid #AEBBC4; border-bottom:0; background:#fff; }
+.floor-switch { position:absolute; left:16px; bottom:64px; width:104px; max-height:calc(100% - 90px); overflow:auto; border:1px solid #AEBBC4; border-bottom:0; background:#fff; }
 .floor-switch a { display:flex; align-items:center; min-height:44px; padding:4px 10px; border-bottom:4px solid var(--slab); color:var(--ink); font-size:13.5px; font-weight:600; line-height:1.2; text-decoration:none; overflow-wrap:anywhere; }
 .floor-switch a:hover { background:var(--subtle); }
 .floor-switch a[aria-current] { background:var(--navy); color:#fff; }
 .floor-picker.floor-picker { display:none; }
-.canvas-dock { position:absolute; right:16px; bottom:60px; display:flex; align-items:center; gap:8px; }
+.canvas-dock { position:absolute; right:16px; bottom:64px; display:flex; align-items:center; gap:8px; }
 .canvas-dock .drawing-zoom { position:static; max-width:none; flex:none; display:flex; gap:0; background:#fff; border:1px solid #AEBBC4; border-radius:4px; }
-.canvas-dock .drawing-zoom button { min-width:40px; height:40px; padding:0 8px; border:0; }
+.canvas-dock .drawing-zoom button { min-width:40px; height:42px; padding:0 8px; border:0; }
 .compare-tools { display:flex; align-items:center; gap:8px; padding-left:10px; background:#fff; border:1px solid #AEBBC4; border-radius:4px; font-size:13px; }
 .compare-tools:not(:has(input)) { padding:0; }
-.compare-tools button { border:0; height:40px; }
+.compare-tools button { border:0; height:42px; }
 .compare-tools input { height:24px; padding:0; border:0; accent-color:var(--navy); }
-.editor-canvas .drawing-status { flex:none; justify-content:flex-start; align-items:center; gap:4px 28px; min-height:44px; padding:4px 16px; background:#fff; border-top:1px solid var(--line); font-size:13.5px; }
+.editor-canvas .drawing-status { flex:none; justify-content:flex-start; align-items:center; gap:4px 28px; min-height:48px; padding:4px 16px; background:#fff; border-top:1px solid var(--line); font-size:13.5px; }
 .drawing-status .mono { color:var(--ink); white-space:pre; min-width:210px; }
 .drawing-status .text { height:28px; }
 .scale-state { margin-left:auto; }
 .editor-panel { min-width:0; min-height:0; display:flex; flex-direction:column; background:#fff; border-left:1px solid var(--line); }
-.editor-tabs { display:flex; padding:0 12px; border-bottom:1px solid var(--line); flex:none; }
+.editor-tabs { display:flex; padding:0 20px; border-bottom:1px solid var(--line); flex:none; }
 .editor-panel .editor-tabs button, .editor-panel .editor-tabs button:not(:disabled):hover, .editor-panel .editor-tabs button[aria-pressed=true]:not(:disabled):hover { flex:1; height:48px; padding:0; border:0; border-bottom:3px solid transparent; border-radius:0; background:none; }
 .editor-panel .editor-tabs button[aria-pressed=true], .editor-panel .editor-tabs button[aria-pressed=true]:not(:disabled):hover { border-bottom-color:var(--navy); }
 .editor-tabs button:not([aria-pressed=true]) { color:var(--muted); }
@@ -71,16 +71,18 @@
 .editor-panel .ai-drafting { border:0; padding:0; margin:0; }
 .editor-panel .riser-workspace { max-height:none; overflow:visible; gap:14px; }
 .editor-panel .riser-row { flex-direction:row; padding:10px; }
-.editor-panel .drawing-fields button, .drawing-inspector-grid>button { justify-self:start; }
+.editor-panel :is(.drawing-fields,.drawing-inspector-grid,.riser-placement-grid) { gap:12px; }
+.editor-panel :is(.drawing-fields,.drawing-inspector-grid,.riser-placement-grid)>button { grid-column:1 / -1; justify-self:stretch; }
+.editor-panel .actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px; }
+.editor-panel .actions>button { padding-inline:8px; }
 .editor-panel .drawing-inspector-body { padding:0; gap:16px; }
-.editor-panel .drawing-inspector-grid { gap:12px; }
 .editor-panel [style*="overflow: auto"] { overflow:visible !important; max-height:none !important; }
 .layer-list { gap:0; }
 .layer-list label.inline { min-height:44px; border-top:1px solid var(--line); color:var(--ink); font-size:14.5px; font-weight:500; gap:12px; }
 .layer-list legend { margin-bottom:8px; }
 .discipline-color { width:22px; height:4px; border-radius:0; }
 .drawing-placement { display:grid; gap:12px; padding:0 0 16px; border-bottom:1px solid var(--line); }
-.danger-text { justify-self:start; border-color:transparent; color:var(--danger); }
+.danger-text { border-color:var(--control-line); color:var(--danger); }
 .inspect-title, .pending-item { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .inspect-title b { color:var(--warning); }
 .pending-item { width:100%; background:var(--warning-bg); color:var(--warning); border:0; }
@@ -105,14 +107,14 @@
   .editor-rail button { flex:1 1 0; width:auto; min-width:0; padding:0; font-size:11px; letter-spacing:-.3px; }
   .editor-rail { order:2; flex-direction:row; padding:6px 4px; gap:0; border:0; border-top:1px solid var(--line); overflow:auto hidden; }
   .editor-panel { order:3; border-left:0; border-top:1px solid var(--line); }
-  .editor-panel .editor-tabs button, .editor-panel .editor-tabs button:not(:disabled):hover { height:42px; }
+  .editor-panel .editor-tabs button, .editor-panel .editor-tabs button:not(:disabled):hover, .editor-panel .editor-tabs button[aria-pressed=true]:not(:disabled):hover { height:42px; }
   .editor-panel-body { padding:14px 16px 20px; }
   .floor-switch, .panel-width { display:none; }
-  .floor-picker.floor-picker { display:block; position:absolute; left:10px; bottom:62px; width:auto; max-width:44%; height:42px; font-weight:600; border-color:#AEBBC4; }
+  .floor-picker.floor-picker { display:block; position:absolute; left:10px; bottom:62px; width:auto; max-width:44%; height:44px; font-weight:600; border-color:#AEBBC4; }
   .canvas-dock { right:10px; bottom:62px; }
   .drawing-status .mono { min-width:0; }
   .editor-canvas .drawing-status { height:52px; align-content:center; gap:2px 14px; font-size:12.5px; line-height:1.4; white-space:nowrap; overflow:hidden; }
-  .drawing-status .text { height:18px; font-size:12.5px; }
+  .editor-canvas .drawing-status .text { height:18px; min-height:0; font-size:12.5px; }
   .scale-state { overflow:hidden; text-overflow:ellipsis; }
   .compare-tools:not(:has(input)) button { padding:0 10px; }
 }

@@ -40,8 +40,8 @@ export function Units({draft,apply,busy,embedded}:{embedded?:boolean;draft:Riser
   return embedded?editor:<details><summary>Project WSFU settings</summary>{editor}</details>;
 }
 
-export function RiserWorkspace({state,floorId,objects,apply,pick,busy,locked,setLocked,error,reload}:{
-  state:RiserState;floorId:string;objects:readonly DrawingObject[];apply:(operation:RiserCommand,onSuccess?:(state:RiserState)=>void)=>void;pick:RiserPicker;
+export function RiserWorkspace({setupPath,state,floorId,objects,apply,pick,busy,locked,setLocked,error,reload}:{
+  setupPath:string;state:RiserState;floorId:string;objects:readonly DrawingObject[];apply:(operation:RiserCommand,onSuccess?:(state:RiserState)=>void)=>void;pick:RiserPicker;
   busy:boolean;locked:boolean;setLocked:(value:boolean)=>void;error?:string;reload:()=>void;
 }) {
   const {draft,floors,heating}=state;
@@ -86,11 +86,16 @@ export function RiserWorkspace({state,floorId,objects,apply,pick,busy,locked,set
     <div className="actions" aria-label="Project riser history"><button className="secondary" disabled={busy||!state.canUndo} onClick={()=>{setCircle(undefined);setChosen([]);setCarryPrompt(undefined);apply({type:'undo'});}}>Undo riser edit</button><button className="secondary" disabled={busy||!state.canRedo} onClick={()=>{setCircle(undefined);setChosen([]);setCarryPrompt(undefined);apply({type:'redo'});}}>Redo riser edit</button></div>
     <p className="subtle">Riser history applies to your latest project riser changes, including linked floors. Saved drawing revisions are unchanged.</p>
     {error&&<p role="alert" className="error">{error} <button className="secondary" onClick={reload}>Reload risers</button></p>}
-    {!floor?.aligned&&<p className="error">Confirm this floor on the common building grid before placing risers.</p>}
+    {floor?.aligned?<p role="status">Building grid confirmed</p>:<section>
+      <strong>Align this floor before placing risers</strong>
+      <p>Use the first calibrated plan as the building reference. Match later floors to its points.</p>
+      <a href={setupPath} target="_blank" rel="noreferrer" className="button-link">Review floor alignment ↗</a>
+      <p>After confirming in the new tab, return and refresh risers.</p>
+    </section> 
     {following&&<p>Follows another floor here: {floors.find(f=>f.id===layout.floorId)?.name}. <button disabled={busy||!floor?.aligned} onClick={()=>apply({type:'activate',floorId})}>Make active on this floor</button></p>}
     {!following&&incoming.length>0&&<p>{incoming.length} risers follow their source here. <button disabled={busy||!floor?.aligned} onClick={()=>apply({type:'activate',floorId})}>Make active on this floor</button></p>}
     {!heating.mode&&<p>Choose the project heating system on the Building page, then reload risers.</p>}
-    <div className="actions"><button className="secondary" aria-pressed={locked} onClick={()=>setLocked(!locked)}>{locked?'Unlock floor':'Lock floor'}</button><button className="secondary" onClick={reload}>Refresh risers</button></div>
+    <small>Floor lock only controls editing.</small><div className="actions"><button className="secondary" aria-pressed={locked} onClick={()=>setLocked(!locked)}>{locked?'Unlock floor':'Lock floor'}</button><button className="secondary" onClick={reload}>Refresh risers</button></div>
     <div className="riser-placement-grid">
       <label>Placement system<select value={system} disabled={heating.mode==='central'} onChange={e=>setSystem(e.target.value as RiserSystem)}>{riserSystems.map(s=><option key={s}>{s}</option>)}</select></label>
       <label>Zone<select value={zone} onChange={e=>setZone(e.target.value as RiserZone)}>{riserZones.map(s=><option key={s}>{s}</option>)}</select></label>

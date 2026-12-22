@@ -259,6 +259,7 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
         {writeScope.error&&<p role="alert">{writeScope.error}</p>}
       </div>
       <div><div className="row spread"><h2>Classification</h2><button className="plain" onClick={()=>review.current?.showModal()}>Edit</button></div>
+        <p className="workflow-note">{!included(active)?'Excluded from drafting. Include this sheet to use it.':!active.reviewedAt?'Check the sheet details in Edit before linking a floor.':active.linkedFloors.length?'Sheet reviewed. Open Floors to check setup.':'Sheet reviewed. Link a floor to continue.'}</p>
         <dl><div><dt>Purpose</dt><dd>{purposes[active.purpose]}</dd></div>
         <div><dt>Floor range</dt><dd>{active.floorRange||'Not set'}</dd></div>
         <div><dt>Source</dt><dd>{cad?'DWG · '+cad.layout:index.data.name.toLowerCase().endsWith('.dwg')?'DWG':'PDF'}</dd></div></dl></div>

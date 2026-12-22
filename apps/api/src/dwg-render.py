@@ -579,8 +579,85 @@ def floor_regions(drawing, visible, project, exterior=False):
             result["curveError"]=max(errors[i] for i in used if i in arcs)
         cache[key]=result
         return result
+    locate.traces=lambda labels: apartment_traces(labels,polygons,cache,project,mm)
     return locate
 
+
+
+def apartment_traces(labels, polygons, cache, project, mm):
+    """Review geometry only. Never extend an edge across open space."""
+    from shapely import STRtree, union_all, get_parts
+    keys={id(region):key for key,region in cache.items()}
+    groups={}
+    for h in labels:
+        if h.get("annotation") or not h.get("region"):
+            continue
+        key=keys.get(id(h["region"]))
+        if key is not None:
+            groups.setdefault(key,set()).add(h.get("apartment"))
+    if not groups:
+        return []
+    index=STRtree(polygons)
+    additions={}
+    for i,p in enumerate(polygons):
+        # A closed thin cell between two tagged rooms is a possible wall.
+        # Never borrow a common cell, shaft, or another apartment's face.
+        if i in groups or p.area>2e6 or p.interiors or not p.buffer(-160).is_empty:
+            continue
+        adjacent={int(k) for k in index.query(p,predicate="touches") if k in groups
+                  and p.boundary.intersection(polygons[k].boundary).length>2}
+        names=set().union(*(groups[k] for k in adjacent))
+        if len(adjacent)>=2 and len(names)==1 and None not in names:
+            additions.setdefault(next(iter(names)),[]).append(p)
+    result=[]
+    for name in sorted({h["apartment"] for h in labels if h.get("apartment")}):
+        ids={i for i,names in groups.items() if names=={name}}
+        if not ids:
+            continue
+        walls=additions.get(name,[])
+        merged=union_all([polygons[i] for i in ids]+walls)
+        if not merged.is_valid:
+            continue
+        parts=[]
+        for p in get_parts(merged):
+            rings=[[project(Vec2(x/mm,y/mm)) for x,y in r.coords[:-1]] for r in [p.exterior,*p.interiors]]
+            if any(None in r or len(r)>8192 for r in rings):
+                break
+            parts.append(rings)
+        else:
+            result.append(dict(name=name,parts=parts,cells=len(walls),
+                               rooms=[h["handle"] for h in labels if h.get("apartment")==name and keys.get(id(h.get("region"))) in ids]))
+    return result
+
+
+def direct_room_paths(labels, marks, walls, scale):
+    from shapely import LineString, STRtree, Polygon, Point
+    def pair(p):
+        return p["x"],p["y"]
+    tree=STRtree([LineString([pair(a),pair(b)]) for a,b in walls])
+    groups={}
+    for h in labels:
+        if h.get("region") and not h.get("annotation"):
+            groups.setdefault(id(h["region"]),[]).append(h)
+    for group in groups.values():
+        h=group[0]
+        if len(group)!=1 or not h.get("anchor") or not h.get("apartment"):
+            continue
+        if not (h.get("textPoint") or (h.get("room") or {}).get("gap",0)>2):
+            continue
+        rings=[[pair(p) for p in r] for r in h["region"]["rings"]]
+        poly=Polygon(rings[0],rings[1:])
+        if not poly.is_valid:
+            continue
+        for m in marks:
+            if m["mode"]!="block" or m["code"] in ("PN","DB") or m.get("_touch",set())-{h["handle"]}:
+                continue
+            for p in [m["point"],m.get("strokeCenter",m["point"])]:
+                ray=LineString([pair(p),pair(h["anchor"])])
+                if not poly.contains(ray) or poly.boundary.distance(ray)*scale<=2 or len(tree.query(ray,predicate="dwithin",distance=2/scale)):
+                    break
+            else:
+                m["directTag"]=h["handle"]
 
 
 def room_tags(drawing, labels, visible, project, boundary):
@@ -989,6 +1066,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
             if any(m["trade"]==trade and m["code"]==code and poly.covers(Point(m["point"]["x"],m["point"]["y"])) for m in marks):
                 continue
             mark(trade,code,dict(x=center.x,y=center.y),h["handle"],h["reason"],"concept")
+    direct_room_paths(labels,marks,walls,mm_per_point)
     recessed_paths(labels,marks,walls,mm_per_point)
     for m in marks:
         m.pop("_lines",None)
@@ -1334,6 +1412,7 @@ def architecture_scan(drawing):
                     hits[first:],mm/(ratio*unit)))
                 evidence = building_evidence(drawing,view,bounds,unit,mm,visible,project)
                 drawings[-1]["building"] = evidence
+                drawings[-1]["traces"]=trace.traces(hits[first:]) if hasattr(trace,"traces") else []
                 drawings[-1]["units"]=unit_boundaries(drawing,visible,project,mm/(ratio*unit),hits[first:])
                 drawings[-1].update(viewport=v.handle,title=titles.get(v.handle,""))
                 if len(drawings)>64:

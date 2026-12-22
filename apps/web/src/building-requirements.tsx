@@ -50,15 +50,17 @@ function AutomaticDrawings({level,register}:{level:ReviewLevel;register?:Registe
       <a download={stem+'-'+item.plan.trade+'.svg'} href={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(item.plan.svg)}>SVG</a>{' · '}
       <a download={stem+'-'+item.plan.trade+'.dxf'} href={'data:text/plain;charset=utf-8,'+encodeURIComponent(item.plan.dxf)}>DXF</a>
     </div>:<p>No supported symbols for this discipline. Sheet withheld.</p>}
-    <p><a download={stem+'.html'} href={file}>Download preliminary set · HTML</a></p>
+    <p><a className="download-set" download={stem+'.html'} href={file}>Download all preliminary sheets · HTML</a></p>
     <small>Saved routing answers only. No construction use. Verify room holds, sizes, coverage, openings, elevations and three independent checkpoints before approval.</small>
   </section>;
 }
 
-export function Requirements({source,sheets,path,updated}:{source:Scan;updated?:Register;sheets:Sheet[];path:string}){
+export function Requirements({source,sheets,path,updated,guided=false}:{guided?:boolean;source:Scan;updated?:Register;sheets:Sheet[];path:string}){
   const [extra,add]=useState<Scan[]>([]);
   const [progress,status]=useState('');
   const [failed,missing]=useState<string[]>([]);
+  const [reviewMode,review]=useState(false);
+  const heading=useRef<HTMLHeadingElement>(null);
   const [filter,search]=useState('');
   const [index,select]=useState(0);
   const current=useRef<AbortController|null>(null);
@@ -109,6 +111,40 @@ export function Requirements({source,sheets,path,updated}:{source:Scan;updated?:
   const rooms=level.spaces.filter(s=>[s.name,...s.handles,s.unit?.handle,s.unit?.label,s.number,s.apartment].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
   const checks=model.levels.reduce((n,l)=>n+l.review.failed.length,0);
   const unknown=model.levels.reduce((n,l)=>n+l.review.unknown.length,0);
+  if(guided){
+    const project=path.slice(0,path.lastIndexOf('/architecture'));
+    const held=level.spaces.filter(s=>s.flags.length);
+    const matches=rooms.filter(s=>s.flags.length);
+    return <section aria-label="Guided drawing review" style={{minWidth:0,overflowWrap:'anywhere'}}>
+      {views.length>1&&<label className="form-field">Floor view
+        <select style={{maxWidth:'100%'}} value={index} onChange={e=>{select(Number(e.target.value));search('');review(false);}}>
+          {views.map((v,i)=><option key={v.id} value={i}>{v.title} · {v.source.geometry?.viewport}</option>)}
+        </select>
+      </label>}
+      <h3 tabIndex={-1} ref={heading}>{reviewMode?'3. Check what needs attention':'2. Choose a discipline to see its drawing'}</h3>
+      <button type="button" className="secondary" style={{height:'auto',padding:9,whiteSpace:'normal'}} onClick={()=>{
+        review(!reviewMode);heading.current?.focus();
+      }}>{reviewMode?'← Back to drawings':'Review '+held.length+' held rooms and '+(level.unassigned.length+level.assignments.length-assigned)+' symbols →'}</button>
+      <div hidden={reviewMode}>
+        <AutomaticDrawings key={level.id} level={level} register={level.source===owner?owner.register:undefined}/>
+        <p>Download the preliminary set for review. These sheets do not change your saved drawing or authorize construction.</p>
+      </div>
+      {reviewMode&&<>
+        <p>Check the marked rooms against the architectural plan. Resolve the source before relying on sizes or connections.</p>
+        <p><a href={project+'/plans'}>Check plan sheets</a> · <a href={project+'?tab=floors'}>Open floor setup and drawings</a></p>
+        <p>{level.review.checked} readable dimensions · {level.review.failed.length} over 2 mm · {level.review.unknown.length} unreadable.</p>
+        <details><summary>Symbols to verify · {level.unassigned.length+level.assignments.length-assigned}</summary>
+          <p>Check the insertion point and wall face for these unmatched CAD handles · {level.unassigned.join(', ')||'None'}</p>
+          {level.assignments.filter(a=>a.held).map(a=><p key={a.handle}>{a.trade} · {a.code} · CAD {a.handle} · Possible room {level.spaces.find(s=>s.handles[0]===a.owner)?.name} ({a.owner})</p>)}
+        </details>
+        <h4>Rooms awaiting geometry checks</h4>
+        <label className="form-field">Find held room or apartment<input value={filter} onChange={e=>search(e.target.value)}/></label>
+        {!matches.length&&<p>No held rooms match this search.</p>}
+        {matches.map(s=><p key={s.handles[0]}><strong>{s.number} {s.name}</strong> · CAD {s.handles[0]} · {s.flags.join(' · ')}</p>)}
+        <p>For detailed engineering inputs and routing answers, return to <a href={project}>Overview</a> and expand Building model below Floors.</p>
+      </>}
+    </section>;
+  }
   return <section aria-label="Building and room requirements" style={{minWidth:0,overflowWrap:'anywhere',border:'1px solid #cad8e1',padding:12,borderRadius:8,marginBlock:12}}>
     <strong>Building model · Engineering review</strong>
     <p>{extra.length+1} of {sheets.length} DWGs · {model.floors.length} floor views · {model.levels.length-model.floors.length} empty views · {model.levels.reduce((n,l)=>n+l.spaces.length,0)} room labels</p>

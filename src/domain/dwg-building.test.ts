@@ -187,3 +187,19 @@ test('fixture separation requires matching physical walls and apartment tags wit
   g.building!.checks[0]!.delta=2.001;
   assert.deepEqual(level().unassigned,['X']);
 });
+
+test('review traces never become approved boundaries or clear room areas',()=>{
+  const a={...tag,anchor:tag.point,textPoint:{x:0,y:0},tagHandle:'T',apartment:'3A',number:'3A01',bubble:'U'};
+  const v=sample('3',[a]),g=v.geometry!;
+  g.units=[];
+  g.traces=[{name:'3A',parts:[[ring]],rooms:['A'],cells:0}];
+  g.marks=[{mode:'block',trade:'P',code:'SK',handle:'S',point:{x:30,y:50},directTag:'A'}];
+  const level=()=>assemble([v]).levels[0]!;
+  assert.equal(level().apartments[0]?.boundary,undefined);
+  assert.ok(level().spaces[0]?.flags.length);
+  assert.equal(level().assignments[0]?.held,false);
+  g.traces[0]!.rooms=['wrong'];
+  assert.equal(level().assignments[0]?.held,true);
+  g.building!.checks[0]!.delta=2.001;
+  assert.equal(level().assignments.length,0);
+});

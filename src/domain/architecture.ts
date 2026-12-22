@@ -87,8 +87,9 @@ export function architectural(number:string|null,name:string,sha:string|null,pur
     && !/\b(?:PLUMBING|MECHANICAL|ELECTRICAL|SPRINKLER|MEP|[MPES]-?\d{2,4})\b/i.test(name);
 }
 export type Region={supplemental?:boolean;layers?:string[];printed:{handle:string;sqft:number}[];rings:Point[][];area:number;curved:boolean;curveError?:number;doors:{handle:string;width:number;error?:number}[];walls:string[]};
-export type Label = {textPoint?:Point;jambVerified?:boolean;compartment?:boolean;anchor?:Point;tagHandle?:string;parts?:string[];region?:Region|null;room?:Envelope|null;layout:string;handle:string;reason:string;point:{x:number;y:number}};
+export type Label = {number?:string;annotation?:boolean;apartment?:string;bubble?:string;textPoint?:Point;jambVerified?:boolean;compartment?:boolean;anchor?:Point;tagHandle?:string;parts?:string[];region?:Region|null;room?:Envelope|null;layout:string;handle:string;reason:string;point:{x:number;y:number}};
 export function assess(sheet:Sheet,labels:Label[]){
+  labels=labels.filter(l=>!l.annotation);
   const areas=rules.map(([name,pattern,tasks])=>{
     const evidence=labels.filter(l=>l.layout===sheet.layout && pattern.test(l.reason.toUpperCase().replace(/[_-]/g,' ')));
     return {name,tasks,evidence};

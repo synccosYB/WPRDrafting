@@ -108,9 +108,9 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
       {current.registration && <details><summary>Saved sheet alignment · {current.registration.result.passed?'Passed':'Blocked'}</summary>
         <AlignmentReport registration={current.registration}/></details>}
       {!current.decision && (current.status === 'succeeded' || current.status === 'failed') && <>
-        {current.stale && <p>The saved drawing, selected sheets, or analysis configuration changed. Run a fresh analysis to apply suggestions.</p>}
+        {current.stale && <p>This analysis is outdated. Answers stay with this analysis. Run a fresh analysis to apply suggestions.</p>}
         {current.result && <FixtureChoices key={current.id} job={current} url={url} session={session}
-          blocked={current.registration?.result.passed===false || current.stale || busy || Boolean(staged)} setPreview={setPreview} onStage={onStage} />}
+          answerBusy={busy || Boolean(staged)} blocked={current.registration?.result.passed===false || current.stale || busy || Boolean(staged)} setPreview={setPreview} onStage={onStage} />}
         {current.id === staged && <p>Fixtures are staged as pending edits. Save the revision when you’re ready.</p>}
         <div className="actions">
           <button type="button" className="secondary" disabled={write.busy || busy || Boolean(staged)}
@@ -130,8 +130,8 @@ function ReferenceLinks({ title, sheets }: { title: string; sheets: AiReferenceO
   </div>;
 }
 
-function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
-  job: AiJobView; url: string; session: DraftSession; blocked: boolean;
+function FixtureChoices({ job, url, session, blocked, answerBusy, setPreview, onStage }: {
+  job: AiJobView; url: string; session: DraftSession; blocked: boolean; answerBusy:boolean;
   setPreview: (objects: DrawingObject[]) => void; onStage: (review: StagedFixtures) => boolean;
 }) {
   const [confirmed,confirm]=useState<Record<number,boolean>>({});
@@ -163,6 +163,7 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
     setPreview(objects);
     return () => setPreview([]);
   }, [blocked, calibration, choices, fixtures, job.id, job.agent, setPreview, source]);
+  const answersSaved=!!saved && questions.every((_,i)=>!!resolutions[i]?.trim() && resolutions[i]===saved.resolutions[i]);
   const advisory=job.agent==='plan-analyst';
   const canApply = !advisory && fixtures.length > 0 && fixtures.every((f, i) => Boolean(choices[i]) &&
       (f.plumbingSymbol===undefined || choices[i]==='exclude' || confirmed[i])) &&
@@ -188,15 +189,15 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
         {references?.sheets.filter(s => ids.has(s.reference)).map(s =>
           <a key={s.reference} href={s.href} target="_blank" rel="noreferrer" title={s.label}>Open {s.reference} </a>)}
         <textarea rows={3} style={{width:"100%",boxSizing:"border-box",resize:"vertical"}} aria-label={`Resolve question ${i + 1}`} maxLength={500} placeholder="Answer or explain why you dismissed it"
-          disabled={blocked||write.busy} value={resolutions[i] ?? ''}
+          disabled={answerBusy||write.busy} value={resolutions[i] ?? ''}
           onChange={(event) => setResolutions({ ...resolutions, [i]: event.target.value })} />
       </div>; })}
-      <button type="button" disabled={blocked||write.busy||!!clean||!questions.every((_,i)=>resolutions[i]?.trim())}
+      <button type="button" disabled={answerBusy||write.busy||answersSaved||!questions.every((_,i)=>resolutions[i]?.trim())}
         onClick={()=>void write.run<NonNullable<AiJobView['reviewDraft']>>(
-          `${url}/${job.id}/review-draft`, {version:saved?.version??0,choices,resolutions,note},draft=>setSaved(draft))}>
+          `${url}/${job.id}/review-draft`, {version:saved?.version??0,answersOnly:true,choices:{},resolutions,note:''},draft=>setSaved(draft))}>
         {write.busy?'Saving…':'Submit answers'}</button>
-      {blocked?<p>Answers unavailable. Check the analysis status and finish any pending edits.</p>:
-        clean && questions.every((_,i)=>resolutions[i]?.trim())?<p role="status">Answers saved to this analysis. No drawing edits applied.</p>:
+      {answerBusy?<p>Finish pending edits before answering.</p>:
+        answersSaved?<p role="status">Answers saved to this analysis. No drawing edits applied.</p>:
         <small>Saves your answers with this review. No AI rerun or drawing changes.</small>}
     </fieldset>}
     {fixtures.length === 0 && <p>No fixtures were detected. Check the plan before relying on this result.</p>}

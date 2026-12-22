@@ -20,11 +20,10 @@ export function Architecture({projectId,guided=false}:{projectId:string;guided?:
   const active=guided&&list.data?.length===1?list.data[0]!.id:id;
   const selected=list.data?.find(s=>s.id===active);
   return <section aria-label="Architectural requirements">
-    <h3>{guided?'Auto drafting':'Architectural DWGs · Engineering review'}</h3>
-    {guided&&!!list.data?.length&&<p>{selected?'1. Source selected · '+selected.number+' · '+selected.floor:'1. Choose the floor you want to draft. All four sheets will be generated together.'}</p>}
+    {!guided&&<h3>Architectural DWGs · Engineering review</h3>}
     {list.error?<p role="alert">{list.error.message}</p>:!list.data?<p role="status">Reading sheet index…</p>:
-      !list.data.length?<p>No eligible architectural floor DWGs. <a href={'/projects/'+encodeURIComponent(projectId)+'/plans'}>Open Plan Sets</a> to upload a DWG or review its floor classification.</p>:
-      guided&&list.data.length===1?null:<label className="form-field">Source floor
+      !list.data.length?<div className="empty"><h2>Add the architect’s DWG first</h2><p>Auto drafting needs a DWG sheet that is marked as a floor plan.</p><a className="button-link primary" href={'/projects/'+encodeURIComponent(projectId)+'/plans'}>Open plans</a></div>:
+      guided&&list.data.length===1?null:<label className="form-field source-floor">Source floor
         <select value={id} onChange={e=>select(e.target.value)}>
           <option value="">Choose a DWG to scan</option>
           {list.data.map(s=><option key={s.id} value={s.id}>{s.number} · {s.floor} · {s.sha.slice(0,8)}</option>)}
@@ -68,7 +67,7 @@ function Review({path,sheets,guided}:{path:string;sheets:Sheet[];guided:boolean}
   const [updated,save]=useState<Register>();
   const [trade,choose]=useState(0);
   if(state.error)return <div role="alert">{state.error.message} <button onClick={state.reload}>Retry</button></div>;
-  if(!state.data)return <p role="status">{guided?'Reading walls and symbols, checking dimensions and preparing four sheets. Keep this page open…':'Scanning original DWG labels…'}</p>;
+  if(!state.data)return <p role="status">{guided?'Reading the walls and symbols and making four sheets. Keep this page open…':'Scanning original DWG labels…'}</p>;
   if(guided)return <Requirements guided source={state.data} sheets={sheets} path={path.slice(0,path.lastIndexOf("/"))}/>;
   const views=[state.data,...(state.data.additional??[])];
   const data=views[view]??state.data;

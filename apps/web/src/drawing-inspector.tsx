@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { disciplines, drawingKinds, maxCoordinateMm } from '../../../src/domain/drawing.ts';
 import type { DrawingObject, Underlay } from '../../../src/domain/revisions.ts';
 import { worldToSheet, type Calibration, type Point } from '../../../src/domain/calibration.ts';
@@ -6,26 +7,16 @@ import { ink, translateObject } from './drawing-geometry.ts';
 
 export type LayerSettings = { hidden: ReadonlySet<DrawingObject['discipline']>; marks: boolean; snap: boolean };
 
-export function DrawingInspector({ calibration, objects, selected, choose, replace, remove, layers, setLayers, underlay, setUnderlay, disabled }: {
+export function DrawingInspector({ tab, calibration, objects, selected, choose, replace, remove, layers, setLayers, underlay, setUnderlay, disabled, children }: {
+  tab: 'object' | 'layers'; children?: ReactNode;
   calibration?: Calibration | null;
   objects: readonly DrawingObject[]; selected?: DrawingObject; choose: (id: string) => void;
   replace: (object: DrawingObject) => void; remove: () => void;
   layers: LayerSettings; setLayers: (layers: LayerSettings) => void; underlay: Underlay;
   setUnderlay: (underlay: Underlay) => void; disabled: boolean;
 }) {
-  const [tab, setTab] = useState<'objects' | 'layers'>('objects');
-  const [expanded, setExpanded] = useState(true);
-  return <div role="complementary" className="drawing-inspector" data-collapsed={!expanded} aria-label="Drawing properties">
-    <div className="drawing-inspector-tabs" role="group" aria-label="Inspector views">
-      <button type="button" className="secondary" aria-pressed={expanded && tab === 'objects'}
-        onClick={() => { setTab('objects'); setExpanded(true); }}>Objects</button>
-      <button type="button" className="secondary layer-switch" aria-pressed={expanded && tab === 'layers'}
-        onClick={() => { setTab('layers'); setExpanded(true); }}>Layers</button>
-      <button type="button" className="secondary inspector-toggle" aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}>{expanded ? 'Collapse' : 'Expand'}</button>
-    </div>
-    {expanded && <div className="drawing-inspector-body form-stack">
-      {tab === 'objects' ? <>
+  return <div className="drawing-inspector-body form-stack">
+      {tab === 'object' ? <>
         <label>Drawing object<select value={selected?.id ?? ''}
           onChange={(event) => choose(event.target.value)}>
           <option value="">Select an object ({objects.length})</option>
@@ -35,9 +26,10 @@ export function DrawingInspector({ calibration, objects, selected, choose, repla
         </select></label>
         {selected?.kind === 'fixture' && selected.points[0] && calibration?.status === 'confirmed' &&
           <SheetPosition point={selected.points[0]} calibration={calibration} />}
+        {!selected && <p className="subtle">{objects.length ? 'Click a line or symbol on the drawing to edit it, or pick it from the list.' : 'Nothing is drawn yet. Pick a tool to start.'}</p>}
         {selected && <ObjectDetails key={JSON.stringify(selected)} object={selected} replace={replace} remove={remove} disabled={disabled} />}
       </> : <>
-        <fieldset className="drawing-inspector-grid"><legend>Disciplines</legend>
+        <fieldset className="layer-list"><legend>Disciplines</legend>
           {disciplines.map((discipline) => <label className="inline" key={discipline}>
             <input type="checkbox" checked={!layers.hidden.has(discipline)} onChange={(event) => {
               const hidden = new Set(layers.hidden);
@@ -60,8 +52,8 @@ export function DrawingInspector({ calibration, objects, selected, choose, repla
         <label className="inline"><input type="checkbox" checked={layers.snap}
           onChange={(event) => setLayers({ ...layers, snap: event.target.checked })} />Snap to plan lines and pipe ends</label>
       </>}
-    </div>}
-  </div>;
+      {children}
+    </div>;
 }
 
 function OpacityControl({ value, change }: { value: number; change: (value: number) => void }) {
@@ -95,7 +87,7 @@ function ObjectDetails({ object, replace, remove, disabled }: {
         </select></label>
         <label>Material<input name="material" maxLength={80} defaultValue={object.material} /></label>
         <label>Nominal size<input name="nominalSize" maxLength={40} defaultValue={object.nominalSize} /></label>
-        <button type="submit" className="secondary">Apply properties</button>
+        <button type="submit" className="primary">Apply properties</button>
       </fieldset>
     </form>
     <form className="form-stack" onSubmit={(event) => {
@@ -124,7 +116,7 @@ function ObjectDetails({ object, replace, remove, disabled }: {
       <ul className="drawing-coordinates">{object.points.map(({ x, y }, index) =>
         <li key={index}>X {x.toFixed(2)} · Y {y.toFixed(2)} mm</li>)}</ul>
     </details>
-    <button type="button" className="secondary" disabled={disabled} onClick={remove}>Delete object</button>
+    <button type="button" className="danger-text" disabled={disabled} onClick={remove}>Delete object</button>
   </>;
 }
 

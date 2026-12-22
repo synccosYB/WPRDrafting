@@ -27,8 +27,8 @@ export type PlanIndex = Plan & { sheets: Sheet[]; cadSheets?: CadSheet[] | null;
 type QueuedFile = PlanUploadJob & { key: string; percent: number; result?: 'done' | 'retry' | 'invalid'; message: string };
 const purposes = Object.fromEntries(sheetPurposes);
 import {floorSetup} from './projects.tsx';
-import {Icon} from './dashboard.tsx';
-import './plan-viewer.css';
+import {Icon} from './shell.tsx';
+import {setupLink} from './progress.ts';
 type RailProps={floors:ProjectDetails['floors'];drawer:boolean;refreshProject:()=>void;close:()=>void};
 type PreviewFloor=ProjectDetails['floors'][number];
 
@@ -142,7 +142,8 @@ export function PlanSets({ id, project,upload,...rail }: RailProps & { upload:Re
             </optgroup>)}
         </select>
       </label>
-        }/>:<section className="panel emptyPlans"><h2>No plan sets yet</h2><p>Upload PDFs or plotted DWGs to review and classify sheets.</p></section>}
+        }/>:<section className="empty-plans"><h1>Add the plans</h1><p>Upload the architect’s PDFs or plotted DWGs. The app reads each sheet’s number, title and scale for you to check.</p>
+      <button className="primary" onClick={()=>upload.current?.showModal()}><Icon k="upload"/>Choose files</button></section>}
   </>;
 }
 
@@ -160,13 +161,6 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
   const alignment=useRef<HTMLDialogElement>(null);
   const [focus,choose]=useState('');
   const [large,expand]=useState(false);
-  const [narrow,setNarrow]=useState(()=>innerWidth<=940);
-  useEffect(()=>{
-    const breakpoint=matchMedia('(max-width:940px)');
-    const update=()=>setNarrow(breakpoint.matches);
-    breakpoint.addEventListener('change',update);
-    return ()=>breakpoint.removeEventListener('change',update);
-  },[]);
   useEffect(()=>{function esc(e:KeyboardEvent){if(e.key==='Escape'&&!document.querySelector('dialog[open]')){expand(false);close()}}
     window.addEventListener('keydown',esc);return ()=>window.removeEventListener('keydown',esc)},[close]);
   const writeScope = useWrite();
@@ -200,19 +194,20 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
   const current=linked.find(f=>f.id===focus);
   const src=imageUrl(path,active.page,2000,plot);
   const status=linked.some(f=>floorSetup(f)!=='Ready')?'Needs review':'Ready';
-  const thumbs=linked.length>0&&<div className="views"><h2>Sheet views</h2><div className="choices">
+  const thumbs=linked.length>0&&<div className="views"><div className="choices">
     {linked.map(f=><button key={f.id} className={focus===f.id?'active':''} onClick={()=>{choose(f.id);close()}}>
       <span aria-hidden="true">{!f.anchor&&f.number?<RevisionPreview base={projectPath} floor={f} src={src} fail={()=>{}}/>:<FocusView floor={f} src={src} fail={()=>{}}/>}</span>{f.name}
     </button>)}
   </div></div>;
-  return <div className="ps">
-    {drawer&&<button className="veil onlySmall" aria-label="Close sheet drawer" onClick={close}/>}
-    <section className={'panel rail'+(drawer?' opened':'')} aria-label="Sheet details">
-      <div>
-        <div className="row spread"><h2>Sheets</h2><small>{active.page} of {sheets.length}</small>
-          <button className="plain onlySmall" aria-label="Close sheets" onClick={close}>×</button></div>
-        {(multiple||sheets.length>1)&&picker}
-        <nav aria-label="Sheet index">
+  return <div className="split plans">
+    {drawer&&<button className="veil narrow-only" aria-label="Close sheet drawer" onClick={close}/>}
+    <section className={'split-side rail'+(drawer?' opened':'')} aria-label="Sheets">
+      <div className="split-head">
+        <div className="row spread"><h1>{sheets.length===1?'1 sheet':sheets.length+' sheets'}</h1>
+          <button className="plain narrow-only" aria-label="Close sheets" onClick={close}>×</button></div>
+        <p>{sheets.length>1?'Pick a sheet to check its details. Tick the ones to draft from.':'Check its details, then set up the floors on it.'}</p>
+        {(multiple||sheets.length>1)&&picker}</div>
+      <nav aria-label="Sheet index">
         {sheets.length>1?<>
         <div className="sheet-scope-controls">
           <label className="inline"><input type="checkbox" checked={editable.length > 0 && selectedEditable === editable.length}
@@ -237,7 +232,7 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
                 setPending((current) => ({ ...current, [sheet.page]: checked }));
               }} />
             <button className="sheet-row" aria-current={active?.page === sheet.page ? 'page' : undefined}
-              onClick={() => { choose(''); select(sheet.page); setNotice(''); }}>
+              onClick={() => { choose(''); select(sheet.page); setNotice(''); close(); }}>
               <img src={imageUrl(path, sheet.page, 200, index.data?.plotVersionId)} loading="lazy" alt="" />
               <span><strong>{sheet.sheetNumber || `Page ${sheet.page}`}</strong><small>{sheet.title || 'Title not found'}</small>
                 <small>{purposes[sheet.purpose]}</small></span>
@@ -251,33 +246,34 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
           <div className="sheet"><img src={imageUrl(path,active.page,200,plot)} alt=""/>
             <div><b>{active.sheetNumber||'Page '+active.page}</b><small>{active.title||'Title not found'}</small></div></div>
           <label className="incl"><input type="checkbox" checked={included(active)} disabled={!!active.floorId||writeScope.busy}
-            title={active.floorId?'Unlink all floors in Floors before excluding this page.':undefined}
+            title={active.floorId?'Unlink its floors before excluding this page.':undefined}
             onChange={e=>setPending({[active.page]:e.target.checked})}/>Include for drafting</label>
           {!!changes.length&&<button disabled={writeScope.busy} onClick={saveDraftingSheets}>Save drafting selection</button>}
         </>}
-        </nav>
-        {writeScope.error&&<p role="alert">{writeScope.error}</p>}
-      </div>
-      <div><div className="row spread"><h2>Classification</h2><button className="plain" onClick={()=>review.current?.showModal()}>Edit</button></div>
-        <p className="workflow-note">{!included(active)?'Excluded from drafting. Include this sheet to use it.':!active.reviewedAt?'Check the sheet details in Edit before linking a floor.':active.linkedFloors.length?'Sheet reviewed. Open Floors to check setup.':'Sheet reviewed. Link a floor to continue.'}</p>
-        <dl><div><dt>Purpose</dt><dd>{purposes[active.purpose]}</dd></div>
-        <div><dt>Floor range</dt><dd>{active.floorRange||'Not set'}</dd></div>
-        <div><dt>Source</dt><dd>{cad?'DWG · '+cad.layout:index.data.name.toLowerCase().endsWith('.dwg')?'DWG':'PDF'}</dd></div></dl></div>
-      <div><div className="row spread"><h2>Alignment</h2><button className="plain" onClick={()=>alignment.current?.showModal()}>Inspect <Icon k="arrow"/></button></div>
-        <dl><div><dt>Plot scale</dt><dd>{cad?'1:'+cad.scale:'See floor setup'}</dd></div>
-        <div><dt>Tolerance</dt><dd>2 mm</dd></div></dl></div>
-      {!narrow&&thumbs}
-      <div className="bottom"><div className="row spread"><h2>{active.linkedFloors.length} linked floor{active.linkedFloors.length===1?'':'s'}</h2>
-        {linked.length>0&&<span className={'chip dot '+(status==='Ready'?'success':'warning')}>{status}</span>}</div>
-        <button onClick={()=>location.assign(projectPath+'?tab=floors')}>View floors <Icon k="arrow"/></button></div>
+      </nav>
+      {writeScope.error&&<p role="alert" className="error">{writeScope.error}</p>}
     </section>
-    <section className={'panel viewer'+(large?' full':'')}>
+    <section className="split-main" aria-label={'Sheet '+(active.sheetNumber||'page '+active.page)}>
       <h2 className="sr-only">Page {active.page}</h2>
-    {!!notice && <p role="status">{notice}</p>}
-
+      <div className="sheet-title"><div><h2><span className="mono">{active.sheetNumber||'Page '+active.page}</span>{active.title||'Title not found'}</h2>
+        <p>{!included(active)?'Left out of drafting. Include this sheet to use it.':!active.reviewedAt?'Check what the app read from this sheet, then link a floor.':active.linkedFloors.length?'Checked and linked.':'Checked. Link a floor to continue.'}</p></div>
+        <div className="actions">{linked.length===1?<a className="button-link" href={setupLink(projectPath.split('/')[2]!,linked[0]!)}>Set up {linked[0]!.name}<Icon k="right"/></a>:
+          <a className="button-link" href={projectPath}>{linked.length?linked.length+' floors use this sheet':'View floors'}<Icon k="right"/></a>}</div></div>
+      {!!notice && <p role="status" className="notice">{notice}</p>}
+      <div className={'viewer'+(large?' full':'')}>
       <Viewer key={active.id+focus} base={projectPath} src={src} current={current} linked={linked} choose={choose}
         large={large} expand={expand} sheet={active} scale={cad?.scale} pending={!!changes.length}/>
-      {narrow&&thumbs&&<div className="onlySmall">{thumbs}</div>}
+      </div>
+      {thumbs}
+      <div className="sheet-facts">
+        <div className="row spread"><h3>Read from the sheet</h3><div className="actions"><button className="text" aria-label="Inspect alignment" onClick={()=>alignment.current?.showModal()}>Inspect alignment</button>
+          <button className={active.reviewedAt?'':'primary'} onClick={()=>review.current?.showModal()}>{active.reviewedAt?'Edit':'Check sheet'}</button></div></div>
+        <dl><div><dt>Purpose</dt><dd>{purposes[active.purpose]}</dd></div>
+          <div><dt>Floor range</dt><dd>{active.floorRange||'Not set'}</dd></div>
+          <div><dt>Source</dt><dd>{cad?'DWG, '+cad.layout:index.data.name.toLowerCase().endsWith('.dwg')?'DWG':'PDF'}</dd></div>
+          <div><dt>Plot scale</dt><dd>{cad?'1:'+cad.scale:'Set in floor setup'}</dd></div>
+          <div><dt>Linked floors</dt><dd>{active.linkedFloors.length?active.linkedFloors.map(f=>f.name).join(', '):'None'}{linked.length>0&&status!=='Ready'&&<span className="chip warning">{status}</span>}</dd></div></dl>
+      </div>
     </section>
     <dialog ref={alignment} className="planDialog" aria-label="Inspect alignment">
       <button className="dismiss" aria-label="Close alignment" onClick={()=>alignment.current?.close()}>×</button>
@@ -306,7 +302,7 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
       {regenerate.error && <p role="alert" className="error">{regenerate.error}</p>}
     </div>}
 
-      <a href={projectPath+'?tab=floors'}>View floors →</a>
+      <a href={projectPath}>View floors →</a>
     </dialog>
     <dialog ref={review} className="planDialog" aria-label="Review sheet">
       <button className="dismiss" aria-label="Close classification" onClick={()=>review.current?.close()}>×</button>

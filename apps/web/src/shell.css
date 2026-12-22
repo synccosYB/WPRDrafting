@@ -1,0 +1,74 @@
+.app { min-height: 100dvh; display: flex; flex-direction: column; background: var(--page); color: var(--ink); }
+.app-fixed { height: 100dvh; overflow: hidden; }
+.app-body, #shell { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.app-fixed :is(.app-body, #shell) { min-height: 0; }
+.mono { font-family: var(--mono); font-weight: 500; font-size: 13px; color: var(--muted); }
+
+.appbar { display: flex; align-items: center; gap: 24px; min-height: 60px; padding: 0 24px; background: var(--navy); color: #fff; flex: none; }
+.appbar-logo { display: block; width: 143px; height: 48px; flex: none; }
+.appbar nav { display: flex; flex: 1; min-width: 0; }
+.appbar nav a {
+  display: inline-flex; align-items: center; height: 60px; padding: 0 14px;
+  border-block: 3px solid transparent; color: #C6D6E1; font-weight: 500; font-size: 14px; text-decoration: none; white-space: nowrap;
+}
+.appbar nav a:hover { color: #fff; }
+.appbar nav a[aria-current] { color: #fff; font-weight: 600; border-bottom-color: #8FC3EA; }
+.appbar :focus-visible, .app-drawer :focus-visible { outline-color: #fff; outline-offset: -2px; }
+.appbar svg, .app-drawer svg { width: 18px; height: 18px; flex: none; }
+.appbar .avatar { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #2C4C65; font-size: 12px; font-weight: 600; }
+.account { position: relative; }
+.account summary { display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 6px; cursor: pointer; list-style: none; font-weight: 500; }
+.account summary::-webkit-details-marker { display: none; }
+.account .who { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-menu {
+  position: absolute; z-index: 30; right: 0; top: calc(100% + 4px); min-width: 220px; padding: 16px; display: grid; gap: 2px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--panel-radius); box-shadow: var(--floating-shadow);
+}
+.account-menu span { color: var(--muted); font-size: 13px; }
+.account-menu button { margin-top: 12px; background: var(--surface); color: var(--ink); border-color: var(--control-line); }
+.account-menu button:not(:disabled):hover { background: var(--subtle); }
+.account-menu :focus-visible { outline-color: var(--blue); }
+.appbar-menu, .appbar-menu:not(:disabled):hover { display: none; width: 44px; height: 44px; padding: 0; margin-left: auto; background: transparent; border: 0; }
+
+.app-drawer { margin: 0 0 0 auto; padding: 0; width: min(300px, 86vw); height: 100dvh; max-height: none; max-width: none; border: 0; background: var(--navy); color: #fff; }
+.app-drawer::backdrop { background: rgb(16 43 64 / 45%); }
+.app-drawer .mobile-sidebar { min-height: 100%; display: flex; flex-direction: column; background: var(--navy); padding: 6px 0 20px; }
+.drawer-top { display: flex; align-items: center; justify-content: space-between; padding: 0 6px 0 16px; height: 60px; }
+.drawer-top img { width: 131px; height: 44px; }
+.drawer-top button, .drawer-top button:not(:disabled):hover { background: transparent; border: 0; width: 44px; height: 44px; padding: 0; }
+.app-drawer nav { display: grid; margin-top: 8px; }
+.app-drawer nav a { display: flex; align-items: center; min-height: 52px; padding: 0 20px; border-left: 4px solid transparent; color: #DCE7EE; font-size: 16px; text-decoration: none; }
+.app-drawer nav a[aria-current] { border-color: #8FC3EA; color: #fff; font-weight: 600; background: #1B3B53; }
+.drawer-account { margin-top: auto; padding: 16px 20px 0; border-top: 1px solid #35536A; display: grid; gap: 2px; }
+.drawer-account span { color: #C6D6E1; font-size: 13px; }
+.drawer-account button { justify-self: start; margin-top: 12px; background: transparent; border-color: #7F9AAE; }
+
+.projectbar { display: flex; align-items: center; gap: 0 28px; padding: 0 24px; background: var(--surface); border-bottom: 1px solid var(--line); flex: none; min-width: 0; }
+.projectbar-name { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; color: var(--ink); font-weight: 600; font-size: 16px; text-decoration: none; overflow-wrap: anywhere; }
+.projectbar nav { display: flex; gap: 0 24px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.projectbar nav a {
+  flex: none; display: inline-flex; align-items: center; height: 56px; padding: 3px 2px 0; border-bottom: 3px solid transparent;
+  color: var(--muted); font-weight: 500; font-size: 14.5px; text-decoration: none;
+}
+.projectbar nav a:hover { color: var(--ink); }
+.projectbar nav a[aria-current] { color: var(--ink); font-weight: 600; border-bottom-color: var(--navy); }
+.projectbar nav :focus-visible { outline-offset: -2px; }
+.projectbar-actions button { white-space: nowrap; gap: 8px; font-size: 14px; }
+.projectbar-actions svg { width: 17px; height: 17px; }
+.projectbar-actions { display: flex; gap: 10px; flex: none; }
+
+@media (max-width: 1000px) {
+  .projectbar { flex-wrap: wrap; }
+  .projectbar-name { padding-top: 12px; }
+  .projectbar nav { flex: 1 0 100%; order: 3; }
+  .projectbar nav a { height: 46px; }
+  .projectbar-actions { margin-left: auto; padding-top: 8px; }
+}
+@media (max-width: 760px) {
+  .appbar { padding: 0 6px 0 16px; }
+  .appbar-logo { width: 131px; height: 44px; }
+  .appbar nav, .account { display: none; }
+  .appbar-menu, .appbar-menu:not(:disabled):hover { display: inline-flex; }
+  .projectbar { padding-inline: 16px; }
+  .projectbar nav { margin-inline: -16px; padding-inline: 16px; gap: 20px; }
+}

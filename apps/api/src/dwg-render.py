@@ -696,9 +696,19 @@ def building_evidence(drawing, viewport, bounds, unit, mm, visible, project):
         if not layer_visible(drawing,entity,frozen):
             continue
         label = dim["label"]
-        shown = printed_inches(label) if mm == 25.4 else None
+        # Preserve the annotation. A placeholder may carry a second line of
+        # prose, so accept only one explicit value in the rendered CAD block.
+        display=label
+        if label.startswith(r"<>\X"):
+            values=[text(t).strip() for t in entity.get_geometry_block() or []
+                    if t.dxftype() in ("TEXT","MTEXT") and printed_inches(text(t).strip()) is not None]
+            if len(values)==1:
+                display=values[0]
+        elif label.endswith(" S.G."):
+            display=label[:-5].strip()
+        shown = printed_inches(display) if mm == 25.4 else None
         delta = abs(dim["lengthMm"]-shown*25.4) if shown is not None else None
-        checks.append(dict(viewport=v.handle,handle=dim["id"],label=label,delta=delta))
+        checks.append(dict(viewport=v.handle,handle=dim["id"],label=label,delta=delta,measuredMm=dim["lengthMm"],display=display))
         if len(checks)>40000:
             raise ValueError("Too many viewport dimensions. Split the layout.")
     return dict(restrictions=restrictions, notes=notes, checks=checks)

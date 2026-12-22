@@ -147,3 +147,21 @@ test('curves without a bounded chord error remain held',()=>{
     assert.equal(assemble([v]).levels[0]!.spaces[0]!.flags.includes('Verify boundary evidence'),error!==2);
   }
 });
+
+test('conflicting panel faces and insertions never acquire a room',()=>{
+  const v=nativeView();
+  const panel={mode:'block',point:{x:50,y:50},trade:'E',code:'PN',handle:'P1',wallOwner:'B'};
+  v.geometry!.marks=[panel];
+  assert.deepEqual(assemble([v]).levels[0]!.unassigned,['P1']);
+  panel.wallOwner='A';
+  assert.ok(assemble([v]).levels[0]!.assignments[0]?.held);
+});
+
+test('a verified threshold does not waive the 2 mm door error limit',()=>{
+  const v=nativeView(),a=v.areas[0]!.evidence[0]!;
+  a.room={points:ring,width:100,depth:120,gap:90,edgeGaps:[0,90,0,0],walls:['1','2','3','4'],thresholds:['D']};
+  a.region!.doors=[{handle:'D',error:2,width:90}];
+  assert.deepEqual(assemble([v]).levels[0]!.spaces[0]!.flags,['Check small enclosed area']);
+  a.region!.doors[0]!.error=2.001;
+  assert.ok(assemble([v]).levels[0]!.spaces[0]!.flags.includes('Wall gaps outside tolerance'));
+});

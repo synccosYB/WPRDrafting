@@ -99,6 +99,7 @@ export function WprRules(props:Props) {
         <button className="primary" disabled={!result.data} onClick={()=>show('teach')}><Icon k="plus"/>New rule</button>
       </div></div>
       <SettingsTabs active="rules" superAdmin={props.actor.isSuperAdmin}/>
+      <div className="workflow-note"><strong>Drafting rules</strong> · Open a rule to check its latest version and validation results. Test new instructions before approval.</div>
       {props.error&&<p role="alert">{props.error}</p>}
       <section id="directory" aria-label="WPR Rules">
         <div className="table-toolbar" id="filters"><h2>WPR Rules <small id="count">{rows.length}</small></h2>

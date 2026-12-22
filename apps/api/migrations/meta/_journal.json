@@ -218,6 +218,13 @@
       "when": 1797292800030,
       "tag": "0030_qa_verified_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797292800031,
+      "tag": "0031_key_costs",
+      "breakpoints": true
     }
   ]
 }

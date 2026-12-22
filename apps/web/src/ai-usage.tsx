@@ -13,18 +13,27 @@ function amount(value:number){
   return value!==0 && Math.abs(value)<10_000_000 ? formatAiCharge(value) : cents.format(value/1_000_000_000);
 }
 function InternalTotals({totals:t}:{totals:AiUsageView['totals']}){
+  const r=t.reconciliation;
   const cost=t.providerCostNanoUsd??0, markup=t.chargeNanoUsd-cost, unknown=t.unknownProviderCost??0;
   return <>
+    <strong>{r?.syncedAt?'WPR Drafting · OpenAI key costs since 12/15/2026':'Awaiting OpenAI reconciliation · local estimates only'}</strong>
+    {r?.issue&&<p role="alert">{r.issue}. {r.syncedAt?'Last verified total retained.':'No provider adjustment applied.'}</p>}
     <dl className="usage-totals reseller-totals">
       <div><dt>SyncCOS provider cost</dt><dd>{amount(cost)}</dd></div>
       <div><dt>SyncCOS markup ({t.markupPercent}%)</dt><dd>{amount(markup)}</dd></div>
       <div><dt>WPR usage charge</dt><dd>{amount(t.chargeNanoUsd)}</dd></div>
     </dl>
-    <p>{numbers.format(t.analyses)} analyses · {numbers.format(t.analyses-unknown)} with verified costs · {unknown} without a verified cost</p>
-    <p>SyncCOS adds {t.markupPercent}% to verified costs, including partial work. Unknown amounts are excluded. Charges shown here do not indicate payment.</p>
+    {r?.syncedAt&&<>
+      <p>Last sync {new Date(r.syncedAt).toLocaleString('en-US')} · WPR adjustment <strong>{amount(r.adjustmentNanoUsd)}</strong> included above</p>
+      <p>Local usage {formatAiCharge(t.chargeNanoUsd-r.adjustmentNanoUsd)} + adjustment {formatAiCharge(r.adjustmentNanoUsd)} = WPR {formatAiCharge(t.chargeNanoUsd)}</p>
+      <p>{r.requests==null?'Request count pending':numbers.format(r.requests)+' provider requests'} · {numbers.format(t.analyses)} local analyses · {unknown} without local cost</p>
+    </>}
+    <p>SyncCOS adds {t.markupPercent}% once to the key total. Local estimates are shown for comparison only. Charges do not indicate payment.</p>
     <details><summary>Exact amounts and token counts</summary>
       <p>Provider cost {formatAiCharge(cost)} + markup {formatAiCharge(markup)} = WPR charge {formatAiCharge(t.chargeNanoUsd)}</p>
-      <p>{numbers.format(t.inputTokens??0)} input tokens · {numbers.format(t.outputTokens??0)} output tokens</p>
+      {r&&<p>Local estimated cost {formatAiCharge(r.localCostNanoUsd??0)} · Provider difference {formatAiCharge(cost-(r.localCostNanoUsd??0))}</p>}
+      {r?.inputs!=null&&r.outputs!=null&&<p>OpenAI · {numbers.format(r.inputs)} input tokens · {numbers.format(r.outputs)} output tokens</p>}
+      <p>Local · {numbers.format(t.inputTokens??0)} input tokens · {numbers.format(t.outputTokens??0)} output tokens</p>
     </details>
   </>;
 }
@@ -32,7 +41,7 @@ function InternalTotals({totals:t}:{totals:AiUsageView['totals']}){
 function InternalAmounts({row}:{row:AiUsageView['requests'][number]}){
   const cost=row.providerCostNanoUsd, charge=row.chargeNanoUsd;
   return <div className="reseller-row">
-    <strong>WPR {charge==null||charge===0&&cost==null?'· No charge recorded':amount(charge)}</strong>
+    <strong>WPR estimate {charge==null||charge===0&&cost==null?'· No local estimate':amount(charge)}</strong>
     <p>{cost==null?'Provider cost unknown':'Cost '+amount(cost)+(charge==null?'':' · Markup '+amount(charge-cost))}</p>
     {row.inputTokens!=null&&row.outputTokens!=null&&<details>
       <summary>Usage details</summary>
@@ -53,13 +62,15 @@ export function AiUsage({ admin = false,internal=false,superAdmin=false }: { adm
         {internal?<InternalTotals totals={data.totals}/>:<>
           <dl className="usage-totals">
             <div><dt>Analyses</dt><dd>{numbers.format(data.totals.analyses)}</dd></div>
-            <div><dt>Total charges</dt><dd>{formatAiCharge(data.totals.chargeNanoUsd)}</dd></div>
+            <div><dt>{data.totals.reconciliation?.syncedAt?'Total charges':'Estimated charges'}</dt><dd>{formatAiCharge(data.totals.chargeNanoUsd)}</dd></div>
           </dl>
+          {data.totals.reconciliation?.syncedAt&&<p>Includes a usage adjustment of {formatAiCharge(data.totals.reconciliation.adjustmentNanoUsd)} · Updated {new Date(data.totals.reconciliation.syncedAt).toLocaleString('en-US')}</p>}
           {data.totals.unpriced>0&&<p>{numbers.format(data.totals.unpriced)} analyses have no verified cost or recorded charge.</p>}
         </>}
       </section>
       <section className="panel">
         <h2>Recent analyses</h2>
+        <p>Individual estimates are included in the usage breakdown. Do not add them to the total.</p>
         {!data.requests.length ? <p>No completed or failed analyses yet.</p> :
           <ul className="usage-list">{data.requests.map((row) => <li key={row.id}>
             <div><strong>{row.project}</strong>

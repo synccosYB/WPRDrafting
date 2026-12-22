@@ -1,3 +1,4 @@
+import { keyReport,reconcileKey,wprKey } from './key-costs.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -198,6 +199,39 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   assert.equal((await post('/auth/reset', { token: reset.token, password: 'A changed fixture passphrase' })).statusCode, 200);
   assert.equal((await get('/auth/session', drafterCookie)).statusCode, 401);
   assert.equal((await post('/auth/sign-in', { ...worker, password: workerPassword })).statusCode, 401);
+  // This test database is isolated. No production credentials or requests.
+  const now=Date.UTC(2026,11,22);
+  const day=Date.UTC(2026,11,15)/1000;
+  let value=1.1325, calls=0, key=wprKey;
+  const report:typeof fetch=async url=>{
+    calls++;
+    const query=new URL(String(url));
+    assert.equal(query.searchParams.get('api_key_ids'),wprKey);
+    assert.equal(query.searchParams.get('group_by'),'api_key_id');
+    const result=query.pathname.endsWith('/costs')?{amount:{currency:'usd',value}}:
+      {input_tokens:101,output_tokens:12,num_model_requests:5};
+    return Response.json({data:[{start_time:day,end_time:day+86400,results:[{api_key_id:key,...result}]}],has_more:false});
+  };
+  const sync=()=>reconcileKey(database.db,'test',report,now);
+  await Promise.all([sync(),sync()]);
+  assert.equal(calls,2);
+  const refresh=async()=>{
+    await database.pool.query("update ai_key_sync set due=now()-interval '1 hour'");
+    await sync();
+    return keyReport(database.db);
+  };
+  assert.equal((await refresh()).charge,1_472_250_000);
+  const reconciled=(await get('/settings/ai-usage',adminCookie)).json();
+  assert.equal(reconciled.totals.chargeNanoUsd,1_472_250_000);
+  assert.equal(reconciled.totals.reconciliation.adjustmentNanoUsd,1_459_250_000);
+  assert.doesNotMatch(JSON.stringify(reconciled),/providerCost|localCost|markupPercent|key_opn/);
+  value=1.1;
+  assert.equal((await refresh()).charge,1_430_000_000);
+  key='wrong';
+  const retained=await refresh();
+  assert.equal(retained.charge,1_430_000_000);
+  assert.ok(retained.issue);
+  assert.equal((await database.pool.query('select * from ai_key_daily')).rowCount,1);
   assert.equal((await post('/auth/sign-out', {}, adminCookie)).statusCode, 200);
   assert.equal((await get('/auth/session', adminCookie)).statusCode, 401);
 });

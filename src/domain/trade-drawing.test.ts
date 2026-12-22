@@ -21,3 +21,32 @@ test('missing evidence produces no sheet and mixed layouts fail',()=>{
   assert.equal(drawTrade({...data,marks:[]},1,sheet),null);
   assert.throws(()=>drawTrade(data,0,{...sheet,layout:'Other'}));
 });
+
+import {preliminaryHtml,preliminarySet} from './trade-drawing.ts';
+import {assemble} from './dwg-building.ts';
+import {assess} from './architecture.ts';
+
+test('one saved view generates four review sheets and enforces the dimension gate',()=>{
+  const source={...sheet,id:'S',page:1,floor:'Floor 1'};
+  const view={...assess(source,[]),geometry:{...data,viewport:'V',title:'Floor 1',
+    building:{checks:[1,2,3].map(i=>({handle:String(i),label:'dimension',delta:2})),notes:[],restrictions:[]}},
+    grids:[{name:'grid',floorId:'F',root:1,calibration:1,transform:{scale:10,origin:{x:0,y:0},rotation:0,
+      sourcePageId:'S',sourceVersion:1,handedness:1 as const,status:'confirmed' as const}}]};
+  const generate=()=>preliminarySet(assemble([view]).floors[0]!,{},7);
+  const batch=generate()!;
+  assert.equal(batch.hold,true);
+  assert.equal(batch.maxError,2);
+  assert.deepEqual(batch.drawings.map(x=>x?.plan.trade),trades);
+  for(const [i,item] of batch.drawings.entries()){
+    assert.equal(item?.plan.dxf,drawTrade(data,i,sheet,{},7)?.dxf);
+    assert.equal(item?.plan.routing.approved,false);
+  }
+  const html=preliminaryHtml(batch);
+  assert.equal(html.match(/<svg /g)?.length,4);
+  assert.ok(html.includes('NOT FOR CONSTRUCTION')&&!html.includes('<script>'));
+  view.geometry.building.checks[0]!.delta=2.001;
+  assert.equal(generate(),null);
+  view.geometry.building.checks[0]!.delta=2;
+  view.geometry.building.checks.pop();
+  assert.equal(generate(),null);
+});

@@ -5,6 +5,7 @@ import {Icon,ProjectShell,type Props} from './dashboard.tsx';
 import {LoadState,ProjectForm,floorSetup,type ProjectDetails} from './projects.tsx';
 import {Units,useRiserWorkspace} from './riser-workspace.tsx';
 import {HeatingSystemControl} from './heating-system.tsx';
+import {Architecture} from './architecture.tsx';
 import {BuildingInventory} from './building-model.tsx';
 import {ScheduleView} from './riser-schedule.tsx';
 import {DrawingSetExport} from './drawing-set-export.tsx';
@@ -17,7 +18,7 @@ function capacity(){return innerWidth<=760?3:innerHeight>=970?5:innerHeight>=850
 const tabs=['Overview','Plan Sets','Floors','Riser Schedule','Export'];
 export function ProjectHome({id,plans,setupId,drawing,...props}:Props & {id:string;plans:boolean;drawing:boolean;setupId:string|undefined}){
   const base='/projects/'+encodeURIComponent(id);
-  const urls=[base,base+'?tab=plans',base+'?tab=floors',base+'?tab=risers',base+'?tab=export'];
+  const urls=[base,base+'?tab=plans',base+'?tab=floors',base+'?tab=risers',base+'?tab=export',base+'?tab=drafting'];
   const current=setupId?2:plans?1:Math.max(0,urls.indexOf(base+location.search));
   const reviewDialog=useRef<HTMLDialogElement>(null);
   const upload=useRef<HTMLDialogElement>(null);
@@ -52,6 +53,7 @@ export function ProjectHome({id,plans,setupId,drawing,...props}:Props & {id:stri
     <section><label>Current project</label>
       <a className={current===0?'active':''} href={base}><Icon k="building"/>{project.name}</a>
       <a className={current===1?'active':''} href={urls[1]}><Icon k="layers"/>Plan Sets</a>
+      <a className={current===5?'active':''} href={urls[5]}><Icon k="layers"/>Auto drafting</a>
       <a className={current===4?'active':''} href={urls[4]}><Icon k="arrow"/>Export</a>
     </section>
     {!!floors.length&&<section><label>Floors</label>
@@ -83,6 +85,18 @@ export function ProjectHome({id,plans,setupId,drawing,...props}:Props & {id:stri
         </div>}
         <nav className="tabbar" aria-label="Project sections">{tabs.map((t,i)=><a key={t} href={urls[i]} aria-current={current===i?'page':undefined}>{t}</a>)}</nav>
         <div id="view">
+          {current===0&&<section aria-label="Drafting shortcuts" className="panel" style={{padding:'14px 18px',display:'flex',alignItems:'center',flexWrap:'wrap',gap:12,borderLeft:'4px solid #167b83'}}>
+            <div style={{flex:'1 1 260px',minWidth:0}}>
+              <strong style={{fontSize:16}}>Draft from architectural plans</strong>
+              <div style={{marginTop:4,lineHeight:1.45}}>{sources.size?'Generate preliminary plumbing, mechanical, electrical and sprinkler sheets. Use “Open drawing” below for manual edits.':'Start by uploading a plan and linking its floor. Already uploaded a DWG? Open auto drafting to check it.'}</div>
+            </div>
+            {!sources.size&&<a className="draw primary" href={urls[1]}>Add plans</a>}
+            <a className="draw primary" style={{display:'inline-flex',padding:'10px 15px',background:'#075b73',color:'white',borderRadius:7,textDecoration:'none',fontWeight:650}} href={urls[5]}>{sources.size?'Start auto drafting':'Open auto drafting'} →</a>
+          </section>}
+          {current===5&&<section className="panel auto-drafting" style={{padding:14,minWidth:0,overflowWrap:'anywhere'}}>
+            <a href={base}>← Project overview</a>
+            <Architecture projectId={id} guided/>
+          </section>}
           {current===0&&<section className="panel summary">
             <div className="field"><small><Icon k="building"/>Address</small><b>{project.address||'Not provided'}</b></div>
             <div className="field"><small><Icon k="grid"/>Members</small><b>{members.map(m=>m.name).join(', ')||'Unassigned'}</b></div>

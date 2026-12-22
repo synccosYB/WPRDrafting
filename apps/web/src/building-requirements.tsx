@@ -6,7 +6,9 @@ import {disciplines,type Sheet} from '../../../src/domain/architecture.ts';
 import {Engineering} from './engineering.tsx';
 import {roomDecision,type Study} from '../../../src/domain/engineering.ts';
 
-type Scan=DrawingView & {additional?:DrawingView[];studies?:Study[];register:{source:string;canEdit:boolean}};
+import {preliminarySet,preliminaryHtml} from '../../../src/domain/trade-drawing.ts';
+import type {Register} from '../../../src/domain/clarifications.ts';
+type Scan=DrawingView & {additional?:DrawingView[];studies?:Study[];register:Register};
 function Perimeter({parts,name}:{parts:{x:number;y:number}[][][];name:string}){
   const points=parts.flat(2);
   const [x,y,X,Y]=points.reduce(([a,b,c,d],p)=>[Math.min(a,p.x),Math.min(b,p.y),Math.max(c,p.x),Math.max(d,p.y)] as const,
@@ -19,10 +21,46 @@ function Perimeter({parts,name}:{parts:{x:number;y:number}[][][];name:string}){
   </svg>;
 }
 
-export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];path:string}){
+type ReviewLevel=ReturnType<typeof assemble>['levels'][number];
+function AutomaticDrawings({level,register}:{level:ReviewLevel;register?:Register}){
+  const [selected,select]=useState(0);
+  const [zoom,enlarge]=useState(false);
+  const set=useMemo(()=>preliminarySet(level,register?.answers,register?.version),[level,register]);
+  const file=useMemo(()=>set?'data:text/html;charset=utf-8,'+encodeURIComponent(preliminaryHtml(set)):'',[set]);
+  if(!set)return <p>Preliminary sheets held. Verify the floor, grid, wall geometry and at least three distinct dimensions within 2 mm.</p>;
+  const item=set.drawings[selected];
+  const stem=set.source.replace(/[^A-Za-z0-9_-]+/g,'-')+'-R'+set.revision+'-PRELIMINARY';
+  return <section aria-label="Automatic preliminary drawings" style={{marginBlock:14,border:'1px solid #afc7d4',borderRadius:9,padding:12,minWidth:0}}>
+    <strong>Preliminary drawings · {set.drawings.filter(Boolean).length} of 4 sheets</strong>
+    <p>{set.source} · R{set.revision} · {set.checked} dimensions · Maximum error {set.maxError.toFixed(3)} mm</p>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,150px),1fr))',gap:6}}>
+      {disciplines.map((d,i)=><button type="button" key={d} aria-pressed={selected===i} className={selected===i?'primary':'secondary'}
+        style={{height:'auto',whiteSpace:'normal',padding:8}} onClick={()=>{select(i);enlarge(false);}}>
+        {d} · {set.drawings[i]?.plan.routing.branches.length??0} paths</button>)}
+    </div>
+    {item?<div>
+      <p><strong>{item.plan.routing.name} · For review only</strong><br/>{item.summary} · {item.assigned} of {item.physical} CAD blocks assigned to rooms</p>
+      <p style={{color:"#94341d"}}>{item.plan.routing.holds.join(" ")}</p>
+      <div style={{maxWidth:'100%',overflow:'auto',background:'white',border:'1px solid #cbd8e0'}} key={selected+String(zoom)}>
+        <img alt={item.plan.routing.name+' automatic sheet'} style={{display:'block',width:zoom?1900:'100%',maxWidth:'none',height:'auto'}}
+          src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(item.plan.svg)}/>
+      </div>
+      <p>Blue · CAD origin. Orange · concept. Red · wall contact. Purple · within 2 mm. Dashed routes require review.</p>
+      <button className="secondary" type="button" onClick={()=>enlarge(!zoom)}>{zoom?'Fit sheet':'Enlarge sheet'}</button>{' '}
+      <a download={stem+'-'+item.plan.trade+'.svg'} href={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(item.plan.svg)}>SVG</a>{' · '}
+      <a download={stem+'-'+item.plan.trade+'.dxf'} href={'data:text/plain;charset=utf-8,'+encodeURIComponent(item.plan.dxf)}>DXF</a>
+    </div>:<p>No supported symbols for this discipline. Sheet withheld.</p>}
+    <p><a className="download-set" download={stem+'.html'} href={file}>Download all preliminary sheets · HTML</a></p>
+    <small>Saved routing answers only. No construction use. Verify room holds, sizes, coverage, openings, elevations and three independent checkpoints before approval.</small>
+  </section>;
+}
+
+export function Requirements({source,sheets,path,updated,guided=false}:{guided?:boolean;source:Scan;updated?:Register;sheets:Sheet[];path:string}){
   const [extra,add]=useState<Scan[]>([]);
   const [progress,status]=useState('');
   const [failed,missing]=useState<string[]>([]);
+  const [reviewMode,review]=useState(false);
+  const heading=useRef<HTMLHeadingElement>(null);
   const [filter,search]=useState('');
   const [index,select]=useState(0);
   const current=useRef<AbortController|null>(null);
@@ -73,6 +111,40 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
   const rooms=level.spaces.filter(s=>[s.name,...s.handles,s.unit?.handle,s.unit?.label,s.number,s.apartment].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
   const checks=model.levels.reduce((n,l)=>n+l.review.failed.length,0);
   const unknown=model.levels.reduce((n,l)=>n+l.review.unknown.length,0);
+  if(guided){
+    const project=path.slice(0,path.lastIndexOf('/architecture'));
+    const held=level.spaces.filter(s=>s.flags.length);
+    const matches=rooms.filter(s=>s.flags.length);
+    return <section aria-label="Guided drawing review" style={{minWidth:0,overflowWrap:'anywhere'}}>
+      {views.length>1&&<label className="form-field">Floor view
+        <select style={{maxWidth:'100%'}} value={index} onChange={e=>{select(Number(e.target.value));search('');review(false);}}>
+          {views.map((v,i)=><option key={v.id} value={i}>{v.title} · {v.source.geometry?.viewport}</option>)}
+        </select>
+      </label>}
+      <h3 tabIndex={-1} ref={heading}>{reviewMode?'3. Check what needs attention':'2. Choose a discipline to see its drawing'}</h3>
+      <button type="button" className="secondary" style={{height:'auto',padding:9,whiteSpace:'normal'}} onClick={()=>{
+        review(!reviewMode);heading.current?.focus();
+      }}>{reviewMode?'← Back to drawings':'Review '+held.length+' held rooms and '+(level.unassigned.length+level.assignments.length-assigned)+' symbols →'}</button>
+      <div hidden={reviewMode}>
+        <AutomaticDrawings key={level.id} level={level} register={level.source===owner?owner.register:undefined}/>
+        <p>Download the preliminary set for review. These sheets do not change your saved drawing or authorize construction.</p>
+      </div>
+      {reviewMode&&<>
+        <p>Check the marked rooms against the architectural plan. Resolve the source before relying on sizes or connections.</p>
+        <p><a href={project+'/plans'}>Check plan sheets</a> · <a href={project+'?tab=floors'}>Open floor setup and drawings</a></p>
+        <p>{level.review.checked} readable dimensions · {level.review.failed.length} over 2 mm · {level.review.unknown.length} unreadable.</p>
+        <details><summary>Symbols to verify · {level.unassigned.length+level.assignments.length-assigned}</summary>
+          <p>Check the insertion point and wall face for these unmatched CAD handles · {level.unassigned.join(', ')||'None'}</p>
+          {level.assignments.filter(a=>a.held).map(a=><p key={a.handle}>{a.trade} · {a.code} · CAD {a.handle} · Possible room {level.spaces.find(s=>s.handles[0]===a.owner)?.name} ({a.owner})</p>)}
+        </details>
+        <h4>Rooms awaiting geometry checks</h4>
+        <label className="form-field">Find held room or apartment<input value={filter} onChange={e=>search(e.target.value)}/></label>
+        {!matches.length&&<p>No held rooms match this search.</p>}
+        {matches.map(s=><p key={s.handles[0]}><strong>{s.number} {s.name}</strong> · CAD {s.handles[0]} · {s.flags.join(' · ')}</p>)}
+        <p>For detailed engineering inputs and routing answers, return to <a href={project}>Overview</a> and expand Building model below Floors.</p>
+      </>}
+    </section>;
+  }
   return <section aria-label="Building and room requirements" style={{minWidth:0,overflowWrap:'anywhere',border:'1px solid #cad8e1',padding:12,borderRadius:8,marginBlock:12}}>
     <strong>Building model · Engineering review</strong>
     <p>{extra.length+1} of {sheets.length} DWGs · {model.floors.length} floor views · {model.levels.length-model.floors.length} empty views · {model.levels.reduce((n,l)=>n+l.spaces.length,0)} room labels</p>
@@ -86,6 +158,8 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
       </select>
     </label>
     <p>{level.geometry.frame} · {level.geometry.walls.length} wall segments · {level.geometry.outlines.filter(o=>o.points.length).length} traced outlines · {level.units.length} unit outlines · {level.structural.size} structural candidates · {level.geometry.zMm===null?'Floor elevation missing':'FFE candidate '+level.geometry.zMm+' mm'}</p>
+    <AutomaticDrawings key={level.id} level={level} register={level.source===owner?
+      (updated&&owner===source&&updated.source===owner.register.source&&updated.version>owner.register.version?updated:owner.register):undefined}/>
     <section aria-label="Floor registration and room boundaries">
       <strong>Floor registration · {level.geometry.frame}</strong>
       <p>{level.registration?

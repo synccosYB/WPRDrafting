@@ -41,7 +41,7 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
   const unknown=model.levels.reduce((n,l)=>n+l.review.unknown.length,0);
   return <section aria-label="Building and room requirements" style={{minWidth:0,overflowWrap:'anywhere',border:'1px solid #cad8e1',padding:12,borderRadius:8,marginBlock:12}}>
     <strong>Building model · Engineering review</strong>
-    <p>{extra.length+1} of {sheets.length} DWGs · {model.levels.length} views · {model.levels.reduce((n,l)=>n+l.spaces.length,0)} spaces</p>
+    <p>{extra.length+1} of {sheets.length} DWGs · {model.levels.length} views · {model.levels.reduce((n,l)=>n+l.spaces.length,0)} room labels</p>
     <p role="status"><strong>On hold</strong> · {checks} over 2 mm · {unknown} unreadable · {pending} sheets pending</p>
     {!!others.length&&<button type="button" className="secondary" disabled={!!progress} onClick={()=>void scan()}>{progress||'Scan all project DWGs'}</button>}
     {progress&&<button type="button" onClick={()=>current.current?.abort()}>Cancel scan</button>}
@@ -51,7 +51,7 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
         {model.levels.map((l,i)=><option key={l.id} value={i}>{l.source.sheet.number} · {l.title} · {l.source.geometry?.viewport}</option>)}
       </select>
     </label>
-    <p>{level.geometry.frame} · {level.geometry.walls.length} wall segments · {level.units.length} unit outlines · {level.structural.size} structural candidates · {level.geometry.zMm===null?'Floor elevation missing':'FFE candidate '+level.geometry.zMm+' mm'}</p>
+    <p>{level.geometry.frame} · {level.geometry.walls.length} wall segments · {level.geometry.outlines.filter(o=>o.points.length).length} traced outlines · {level.units.length} unit outlines · {level.structural.size} structural candidates · {level.geometry.zMm===null?'Floor elevation missing':'FFE candidate '+level.geometry.zMm+' mm'}</p>
     <details><summary>Review holds and CAD references · {level.holds.length} checks</summary>
       <ul>{level.holds.map(h=><li key={h}>{h}</li>)}</ul>
       <p>Source · {level.source.sheet.sha.slice(0,12)} · {level.source.sheet.layout}</p>
@@ -60,7 +60,7 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
       {[...level.structural].map(([handle,s])=><div key={handle}>{s.kind} · CAD {handle}</div>)}
       {level.elevations.map((n,i)=><p key={i}>{n.text} · CAD {n.handle}</p>)}
     </details>
-    <details><summary>Floor alignment, repeated units and shafts · {model.comparisons.length} pairs</summary>
+    <details><summary>Floor alignment, repeated units and shafts · {model.comparisons.length} view pairs</summary>
       <p>Translated and mirrored outlines are candidates. Confirm floor order, openings and clear heights before connecting any riser.</p>
       {model.shafts.map((s,i)=><div key={i}>{s.floor} · CAD {s.source.join(', ')} · {s.aligned?'Unique XY match across scanned views':'Stack unresolved'} · {s.hasLevels?'Check floor elevations':'Missing or duplicate levels'}</div>)}
       {model.comparisons.map((c,i)=><div key={i}><strong>{c.from} ↔ {c.to}</strong>
@@ -74,11 +74,11 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
       {model.questions.map(q=><details key={q.discipline}><summary>{q.discipline} · {q.inputs.length} checks</summary>
         <ul>{q.inputs.map(s=><li key={s}>{s}</li>)}</ul></details>)}
     </details>
-    <details><summary>Room requirements · {level.spaces.length} spaces</summary>
+    <details><summary>Room requirements · {level.spaces.length} room labels</summary>
       <label className="form-field">Find room, unit or CAD handle<input value={filter} onChange={e=>search(e.target.value)}/></label>
       <p>Review scope only. CAD symbols are evidence. Equipment, sizing and code compliance require engineering review.</p>
       {!rooms.length&&<p>No matching classified space.</p>}
-      {rooms.map(s=><details key={JSON.stringify([s.name,s.handles,s.outline[0]])}>
+      {rooms.map(s=><details key={JSON.stringify([level.id,s.name,s.handles,s.boundary])}>
         <summary>{s.name} · {s.unit?'Unit '+s.unit.handle:'No unique unit'} · CAD {s.handles.join(', ')}</summary>
         <p>{s.flags.join(' · ')||'Review floor checks before use'}</p>
         {s.water&&<p>WPR domestic reference · {s.water.fixtureUnits} combined FU · {s.water.nominalInches} in. Confirm fixture group before sizing.</p>}

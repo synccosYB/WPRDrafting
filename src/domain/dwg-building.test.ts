@@ -35,9 +35,13 @@ test('one space and four trades, no duplicate view, no invented geometry or assi
   assert.equal(l.geometry.zMm,null);
   assert.equal(m.hold,true);
   const mixed=assemble([sample('a',[tag,{...tag,handle:'B',reason:'KITCHEN'}])]).levels[0]!;
-  assert.equal(mixed.spaces.length,1);
-  assert.equal(mixed.spaces[0]!.unit,undefined);
-  assert.equal(mixed.spaces[0]!.requirements[0]!.actions.length,2);
+  assert.equal(mixed.spaces.length,2);
+  assert.equal(mixed.geometry.outlines.length,1);
+  assert.equal(mixed.spaces[1]!.unit,undefined);
+  assert.equal(mixed.spaces[0]!.unit?.handle,'U');
+  assert.ok(mixed.spaces.every(s=>s.flags.includes('Shared outline')));
+  assert.deepEqual(mixed.spaces[0]!.requirements[0]!.basis,['Wet area']);
+  assert.deepEqual(mixed.spaces[1]!.requirements[0]!.basis,['Kitchen']);
 });
 test('openings require independent XY and dimensional evidence at 2 mm',()=>{
   const opening={...tag,reason:'SHAFT'};

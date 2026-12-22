@@ -79,7 +79,13 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   assert.equal(delivered[0]?.to, worker.email);
   assert.equal((await post('/users', { ...worker, requestId: inviteRequest }, adminCookie)).statusCode, 201);
   assert.equal(delivered[0]?.token, delivered[1]?.token);
-  const token = delivered[0]!.token;
+  const original = delivered[0]!.token;
+  assert.equal((await post('/auth/forgot',{email:worker.email})).statusCode,200);
+  assert.equal(delivered.length,2);
+  assert.equal((await post('/users/'+inviteRequest+'/invite',{},adminCookie)).statusCode,200);
+  const token=delivered.at(-1)!.token;
+  assert.notEqual(token,original);
+  assert.equal((await post('/auth/reset',{token:original,password:workerPassword})).statusCode,400);
   assert.equal((await post('/auth/reset', { token, password: workerPassword })).statusCode, 200);
   assert.equal((await post('/auth/reset', { token, password: 'Another passphrase' })).statusCode, 400);
   const drafterLogin = await post('/auth/sign-in', { ...worker, password: workerPassword });
@@ -187,12 +193,18 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   assert.equal((await post(`/projects/${inside.json().id}`, edit, adminCookie)).statusCode, 200);
   assert.equal((await get(`/projects/${inside.json().id}`, drafterCookie)).statusCode, 404);
 
+  assert.equal((await post('/users/'+inviteRequest+'/invite',{},adminCookie)).statusCode,409);
+  assert.equal((await post('/users/'+inviteRequest+'/send-reset',{},drafterCookie)).statusCode,403);
+  assert.equal((await post('/users/'+inviteRequest+'/send-reset',{},adminCookie)).statusCode,200);
+  const replaced=delivered.at(-1)!.token;
   assert.equal((await post('/auth/forgot', { email: worker.email })).statusCode, 200);
   const afterRemoval = (await get('/ai-usage', drafterCookie)).json();
   assert.equal(afterRemoval.requests[0].project, 'Project no longer accessible');
   assert.equal(afterRemoval.totals.chargeNanoUsd, 13_000_000);
   const reset = delivered.at(-1)!;
   assert.equal(reset.kind, 'reset');
+  assert.notEqual(reset.token,replaced);
+  assert.equal((await post('/auth/reset',{token:replaced,password:'Changed passphrase example'})).statusCode,400);
   const sentCount = delivered.length;
   assert.deepEqual((await post('/auth/forgot', { email: 'unknown@example.invalid' })).json(), { accepted: true });
   assert.equal(delivered.length, sentCount);

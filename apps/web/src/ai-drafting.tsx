@@ -90,7 +90,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
       {referenceCount > data.references.perBatch && <small>
         AI will check {referenceCount} reference pages in {Math.ceil(referenceCount / data.references.perBatch)} batches.
       </small>}
-      <small>AI Usage shows an estimate until reconciliation. Verified usage is billable even when an analysis is partial or fails.</small>
+      <small>Your charge appears in AI Usage as an estimate until reconciliation. Verified usage is billable even when an analysis is partial or fails.</small>
       <button type="submit" disabled={alignment===null || Boolean(alignment && (alignment.fingerprint!==data.references.fingerprint || alignment.sourceId!==data.references.sourceId)) || write.busy || busy || active || Boolean(staged) || !prompt.trim()}>{effectiveDraftingAgent(agent)==='plan-analyst'?'Analyze plan evidence':'Detect plumbing fixtures'}</button>
     </form>}
     {data && data.jobs.length > 1 && <label>Analysis history<select value={current?.id} onChange={(event) => setSelected(event.target.value)}>

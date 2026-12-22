@@ -74,7 +74,7 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
           onChange={(event) => {setAlignment(undefined);setReferenceMode(event.target.value === 'source' ? 'source' : event.target.value === 'all' ? 'all' : 'recommended');}}>
           <option value="source">Current floor sheet only · No reference pages</option>
           <option value="recommended">Recommended for this floor ({recommended.length})</option>
-          <option value="all">All pages selected in Plan Sets ({data.references.selected})</option>
+          <option value="all">All pages selected in Plans ({data.references.selected})</option>
         </select></label>
         {referenceMode !== 'source' && <><AlignmentEditor key={referenceMode+'-'+data.references.fingerprint+'-'+session.calibrationId} session={session}
           scope={data.references} sheets={referenceMode==='all'?data.references.sheets:recommended} change={setAlignment}/>

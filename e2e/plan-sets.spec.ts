@@ -69,7 +69,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('link', { name: /Plan review fixture/ }).click();
-  await page.getByRole('navigation',{name:'Project sections'}).getByRole('link', { name: 'Plan Sets' }).click();
+  await page.getByRole('navigation',{name:'Project sections'}).getByRole('link', { name: 'Plans', exact: true }).click();
   const openSheets=async()=>{
     if(page.viewportSize()!.width<=940){
       const sheetsButton=page.getByRole('button',{name:'Sheets',exact:true});
@@ -77,7 +77,15 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
       if(await sheetsButton.getAttribute('aria-expanded')!=='true')await sheetsButton.click();
     }
   };
-  const editSheet=()=>page.getByRole('button',{name:'Edit',exact:true}).click();
+  const editSheet=()=>page.getByRole('button',{name:/^(Check sheet|Edit)$/}).click();
+  const openTab=(name:string)=>page.getByRole('navigation',{name:'Project sections'}).getByRole('link',{name,exact:true}).click();
+  const details=(name:string)=>page.getByRole('group',{name:'Details'}).getByRole('button',{name,exact:true}).click();
+  const showsRevision=(number:number,target=page)=>expect(target.locator('.editor-title')).toContainText('Revision '+number);
+  const showsFloor=async(name:string)=>{
+    await expect(page.getByRole('heading',{level:1})).toContainText(name);
+    if(page.viewportSize()!.width<=900)await expect(page.getByLabel('Current floor').locator('option:checked')).toHaveText(name);
+    else await expect(page.getByRole('navigation',{name:'Floors'}).locator('[aria-current=page]')).toHaveText(name);
+  };
   await page.getByRole('button',{name:'Upload plans'}).click();
   await expect(page.getByLabel('Choose PDFs')).toHaveAccessibleDescription(`Uploading to Plan review fixture (${id})`);
   await page.getByLabel('Choose PDFs').setInputFiles({
@@ -98,6 +106,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByRole('combobox', { name: 'Plan set', exact: true }).locator('optgroup')).toHaveAttribute('label', 'Multi-purpose plan sets');
   await floorGroup.getByRole('button', { name: /^A-103 / }).click();
   await expect(page.getByRole('heading', { name: 'Page 3', exact: true })).toBeVisible();
+  await openSheets();
   const selectAll = sheetList.getByRole('checkbox', { name: 'Select all editable sheets', exact: true });
   const firstSheet = sheetList.getByRole('checkbox', { name: 'Use page 1 (A-101) for drafting', exact: true });
   const secondSheet = sheetList.getByRole('checkbox', { name: 'Use page 2 (A-102) for drafting', exact: true });
@@ -133,11 +142,14 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByLabel('Floor name').fill('First floor');
   await page.getByRole('button', { name: 'Save sheet', exact: true }).click();
   await expect(page.getByText('Sheet review saved and linked to a drafting floor.')).toBeVisible();
-  const viewFloors=()=>page.getByRole('button',{name:'View floors',exact:true}).click();
+  const viewFloors=async()=>{
+    const drawer=page.getByRole('button',{name:'Close sheets',exact:true});
+    if(await drawer.isVisible())await drawer.click();
+    await openTab('Building');
+  };
   await viewFloors();
   await page.getByRole('link',{name:'Open drawing for First floor'}).click();
-  await expect(page.getByRole('heading',{name:'Drawing editor',exact:true})).toBeVisible();
-  await expect(page.getByLabel('Current floor').locator('option:checked')).toHaveText('First floor');
+  await showsFloor('First floor');
   await expect(page.getByRole('img', { name: 'Drawing canvas' })).toBeVisible();
   await expect(page).toHaveURL(/\/floors\/[^/]+\/draft$/);
   const linkedDrawingUrl = page.url();
@@ -148,14 +160,15 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(firstSheet).toBeDisabled();
   await viewFloors();
   await page.getByRole('link',{name:/^Set up First floor/}).click();
-  await expect(page).toHaveURL(linkedDrawingUrl.replace(/\/draft$/, '/setup'));
+  await expect(page).toHaveURL(linkedDrawingUrl.replace(/\/draft$/, '/setup?step=2'));
+  await page.getByRole('button', { name: '1. Sheet' }).click();
   await expect(page.getByRole('button', { name: 'Unlink sheet', exact: true })).toBeVisible();
-  await expect(page.locator('.progress [aria-current=step]')).toContainText('Sheet');
+  await expect(page.locator('.steps [aria-current=step]')).toContainText('Sheet');
   await expect(page.locator('.viewer .plot img')).toBeVisible();
-  await expect(page.locator('.titleLine .chip')).toHaveText('Needs calibration');
+  await expect(page.getByText('2 steps left before you can draw.')).toBeVisible();
   await page.getByRole('button', { name: 'Continue to floor details' }).click();
   const inspectField=async (name:string)=>{
-    await page.locator('.inspector .decision').filter({hasText:name}).click();
+    await page.locator('.decision').filter({hasText:name}).click();
   };
   const applyField=async()=>{
     await page.getByRole('button',{name:'Apply decision'}).click();
@@ -176,9 +189,8 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
     await applyField();
   }
   await page.getByRole('button', { name: 'Confirm floor details' }).click();
-  const calibration=()=>page.getByRole('button',{name:'Review calibration'}).click();
-  await expect(page.getByRole('heading', { name: 'Calibration' })).toBeVisible();
-  await calibration();
+  const confirmed = page.getByText(/^Scale confirmed\. The check point is \d\.\d{3} mm off\.$/);
+  await expect(page.locator('.steps [aria-current=step]')).toContainText('Calibration');
   await expect(page.getByLabel('Snap to PDF lines')).toBeEnabled();
   await expect(page.getByLabel('Printed scale', { exact: true })).toHaveValue('1:100');
   await page.getByLabel('Plan point A X').fill('0');
@@ -193,33 +205,29 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByText(/Check passed/)).toBeVisible();
   await page.getByRole('button', { name: 'Apply verified calibration' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('.inspector .chip')).toHaveText('Confirmed');
-  await calibration();
-  await expect(page.getByText('Confirmed for this sheet', { exact: true })).toBeVisible();
-  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await expect(confirmed).toBeVisible();
+  await expect(page.getByText('This floor is ready to draw.')).toBeVisible();
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   await page.getByRole('link', { name: 'Open drawing' }).click();
-  await expect(page.getByRole('heading',{name:'Drawing editor',exact:true})).toBeVisible();
-  await expect(page.getByLabel('Current floor').locator('option:checked')).toHaveText('Level 1');
-  await expect(page.getByText('Calibration pending save', { exact: true })).toBeVisible();
+  await showsFloor('Level 1');
+  await expect(page.getByText('New scale, not saved yet', { exact: true })).toBeVisible();
   const draftUrl = new URL(page.url());
   const revisionUrl = '/api' + draftUrl.pathname.replace(/\/draft$/, '/revisions/');
   const save = page.getByRole('button', { name: /^Save revision/ });
   const canvas = page.getByRole('img', { name: 'Drawing canvas' });
   await expect(canvas).toBeVisible();
-  await expect(page.locator('.viewer-toolbar .drawing-zoom')).toBeVisible();
-  await expect(page.locator('.viewer-toolbar button').filter({hasText:'Layers'})).toBeVisible();
-  expect(await page.locator('.viewer-toolbar').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+  await expect(page.locator('.canvas-dock .drawing-zoom')).toBeVisible();
+  await expect(page.getByRole('group',{name:'Details'}).getByRole('button',{name:'Layers'})).toBeVisible();
+  expect(await page.locator('.editor-bar').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
   expect(await page.evaluate(()=>document.documentElement.scrollHeight-innerHeight)).toBeLessThanOrEqual(0);
   const tools = page.getByRole('group', { name: 'Drawing tools' });
   expect(await tools.evaluate((bar) => bar.scrollWidth - bar.clientWidth)).toBe(0);
-  const toolPicker = page.getByRole('combobox', { name: 'Drawing tool', exact: true });
   async function chooseTool(label: string) {
-    if (await toolPicker.isVisible()) await toolPicker.selectOption({ label });
-    else await tools.getByRole('button', { name: label, exact: true }).click();
+    await tools.getByRole('button', { name: label, exact: true }).click();
   }
   if (page.viewportSize()!.width < 760) {
-    expect(await tools.evaluate((bar) => bar.clientHeight)).toBeLessThanOrEqual(38);
+    expect(await tools.evaluate((bar) => bar.clientHeight)).toBeLessThanOrEqual(66);
+    expect((await canvas.boundingBox())!.height).toBeGreaterThanOrEqual(260);
   }
   await expect.poll(() => canvas.evaluate((element: HTMLCanvasElement) =>
     element.getContext('2d')?.getImageData(Math.floor(element.width / 2), Math.floor(element.height / 2), 1, 1).data[3] ?? 0
@@ -236,8 +244,8 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.mouse.move(pivot.x, pivot.y);
   await expect(cursorReadout).toHaveText(beforeZoom!);
   await page.getByRole('button', { name: 'Fit drawing' }).click();
-  await page.getByRole('button',{name:'Review',exact:true}).click();
-  const drawingReview=page.getByRole('dialog',{name:'Drawing review'});
+  await page.getByRole('button',{name:'Checklist',exact:true}).click();
+  const drawingReview=page.getByRole('dialog',{name:'Before you send it for review'});
   await expect(drawingReview).toContainText('Any deviation over 2 mm blocks sign-off');
   await drawingReview.getByRole('button',{name:'Close'}).click();
   await chooseTool('Measure');
@@ -279,19 +287,19 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('button', { name: 'Delete object' }).click();
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
 
-  await page.getByRole('button', { name: 'Layers', exact: true }).click();
+  await details('Layers');
   await page.getByRole('slider', { name: 'Underlay opacity' }).fill('50');
   await page.getByRole('slider', { name: 'Underlay opacity' }).dispatchEvent('pointerup');
   await page.getByRole('button', { name: 'Zoom in' }).click();
   await page.getByRole('button', { name: 'Fit drawing' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Draft autosaved' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Draft kept' })).toBeVisible();
   expect((await page.request.get(revisionUrl + '1')).status()).toBe(404);
-  await page.getByRole('link', { name: 'Project overview' }).click();
+  await page.getByRole('link', { name: 'Back to Plan review fixture' }).click();
   await page.getByRole('link', { name: /^Open drawing/ }).and(page.locator(`a[href="${draftUrl.pathname}"]`)).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Autosaved drawing reopened' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Draft reopened' })).toBeVisible();
   await expect(page.getByLabel('Drawing object').locator('option')).toHaveCount(6);
   await expect(page.getByLabel('Drawing object').locator('option').filter({ hasText: 'QA note' })).toHaveCount(1);
-  await page.getByRole('button', { name: 'Layers', exact: true }).click();
+  await details('Layers');
   await expect(page.getByRole('slider', { name: 'Underlay opacity' })).toHaveValue('50');
   await save.click();
   await expect(page.getByRole('status').filter({ hasText: 'Revision 1 saved.' })).toHaveCount(1);
@@ -302,8 +310,8 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   expect(first.objects[4].label).toBe('QA note');
   expect(first.transform.status).toBe('confirmed');
   await page.reload();
-  await expect(page.getByText('Plan review fixture · Revision 1')).toBeVisible();
-  await expect(page.getByText('Autosaved drawing reopened', { exact: true })).toHaveCount(0);
+  await showsRevision(1);
+  await expect(page.getByText('Draft reopened')).toHaveCount(0);
   await expect(page.getByLabel('Drawing object').locator('option')).toHaveCount(6);
   if (page.viewportSize()!.width > 1100) {
     expect(await page.evaluate(() => document.scrollingElement!.scrollHeight - innerHeight)).toBeLessThanOrEqual(1);
@@ -312,46 +320,45 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
 
   await page.getByRole('link', { name: 'Floor setup', exact: true }).click();
   await page.getByRole('button', { name: '3. Calibration' }).click();
-  await calibration();
   await page.getByLabel('A drawing origin X').fill('100');
   await page.getByLabel('C expected world position X').fill('2640.50');
   const recalibration = page.waitForResponse((response) => response.url().endsWith('/calibration') && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Apply verified calibration' }).click();
   expect((await recalibration).status()).toBe(200);
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('.inspector .chip')).toHaveText('Confirmed');
-  await calibration();
-  await expect(page.getByText('Confirmed for this sheet', { exact: true })).toBeVisible();
-  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await expect(confirmed).toBeVisible();
+  await expect(page.getByText('This floor is ready to draw.')).toBeVisible();
   await page.getByRole('link', { name: 'Open drawing' }).click();
-  await expect(page.getByText('Calibration pending save', { exact: true })).toBeVisible();
+  await expect(page.getByText('New scale, not saved yet', { exact: true })).toBeVisible();
   await save.click();
-  await expect(page.getByText('Plan review fixture · Revision 2')).toBeVisible();
+  await showsRevision(2);
   const second = await (await page.request.get(revisionUrl + '2')).json();
   expect(second.objects).toEqual(first.objects);
   expect(second.transform.origin.x).toBe(100);
 
   const competitor = await page.context().newPage();
   await competitor.goto(draftUrl.pathname);
-  await expect(competitor.getByText('Plan review fixture · Revision 2')).toBeVisible();
-  await page.getByRole('button', { name: 'Layers', exact: true }).click();
+  await showsRevision(2, competitor);
+  await details('Layers');
   await page.getByRole('slider', { name: 'Underlay opacity' }).fill('65');
   await page.getByRole('slider', { name: 'Underlay opacity' }).dispatchEvent('pointerup');
-  await expect(page.getByRole('status').filter({ hasText: 'Draft autosaved' })).toBeVisible();
-  await competitor.getByRole('button', { name: 'Layers', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Draft kept' })).toBeVisible();
+  await competitor.getByRole('group',{name:'Details'}).getByRole('button', { name: 'Layers', exact: true }).click();
   await competitor.getByRole('slider', { name: 'Underlay opacity' }).fill('80');
   await competitor.getByRole('slider', { name: 'Underlay opacity' }).dispatchEvent('pointerup');
-  await expect(competitor.getByRole('alert').filter({ hasText: 'Autosave failed' }))
+  await expect(competitor.getByRole('alert').filter({ hasText: 'Your draft could not be kept' }))
     .toContainText('This drawing package changed in another window.');
   await save.click();
-  await expect(page.getByText('Plan review fixture · Revision 3')).toBeVisible();
+  await showsRevision(3);
   await competitor.getByRole('button', { name: /^Save revision/ }).click();
   await expect(competitor.getByRole('alert').filter({ hasText: 'This floor was saved as revision 3' })).toBeVisible();
   await expect(competitor.getByRole('slider', { name: 'Underlay opacity' })).toHaveValue('80');
-  await expect(competitor.getByRole('button', { name: 'Save revision (1)' })).toBeEnabled();
+  await expect(competitor.getByRole('button', { name: /^Save revision/ })).toBeEnabled();
+  await expect(competitor.getByRole('status').filter({ hasText: '1 change' })).toBeVisible();
   await competitor.close();
 
-  await page.getByRole('button', { name: 'AI drafting', exact: true }).click();
+  await details('AI');
+  await page.getByRole('button', { name: 'Find fixtures', exact: true }).click();
   const referenceMode = page.getByRole('combobox', { name: 'Reference pages', exact: true });
   await expect(referenceMode).toHaveValue('recommended');
   await referenceMode.selectOption('all');
@@ -381,7 +388,8 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('button', { name: 'Save review draft' }).click();
   await expect(page.getByText(/Review draft saved/)).toBeVisible();
   await page.reload();
-  await page.getByRole('button', { name: 'AI drafting', exact: true }).click();
+  await details('AI');
+  await page.getByRole('button', { name: 'Find fixtures', exact: true }).click();
   await expect(page.getByLabel('Fixture 1 decision')).toHaveValue('Floor drain');
   await expect(page.getByLabel('Review note')).toHaveValue('Drafter checked the original plan.');
   await expect(apply).toBeDisabled();
@@ -395,11 +403,12 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(save).toBeDisabled();
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
   await save.click();
-  await expect(page.getByText('Plan review fixture · Revision 4')).toBeVisible();
+  await showsRevision(4);
   const withFixtures = await (await page.request.get(revisionUrl + '4')).json();
   expect(withFixtures.objects.at(-1)).toMatchObject({ kind: 'fixture', label: 'Floor drain' });
   await expect(page.getByText('Saved with drawing', { exact: true })).toBeVisible();
 
+  await details('AI');
   await page.getByRole('button', { name: 'Sanitary routing', exact: true }).click();
   const routing = page.getByRole('region', { name: 'Sanitary routing', exact: true });
   await routing.getByText('Enter riser coordinates', { exact: true }).click();
@@ -427,9 +436,10 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await routing.getByRole('checkbox', { name: 'Reviewed as preliminary' }).check();
   await applyRoutes.click();
   await expect(routing.getByRole('status')).toContainText('pending edits');
-  await expect(save).toHaveText('Save revision (1)');
+  await expect(save).toHaveText('Save revision 5');
+  await expect(page.getByRole('status').filter({ hasText: /\b1 change$/ })).toBeVisible();
   await save.click();
-  await expect(page.getByText('Plan review fixture · Revision 5')).toBeVisible();
+  await showsRevision(5);
   const routed = await (await page.request.get(revisionUrl + '5')).json();
   expect(routed.objects.at(-1)).toMatchObject({
     kind: 'pipe', discipline: 'Plumbing', label: 'PRELIMINARY sanitary',
@@ -437,7 +447,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   });
   expect(routed.objects.slice(0, -1)).toEqual(withFixtures.objects);
   await page.reload();
-  await expect(page.getByText('Plan review fixture · Revision 5')).toBeVisible();
+  await showsRevision(5);
 
   await page.getByRole('link', { name: 'Floor setup', exact: true }).click();
   page.once('dialog', (dialog) => dialog.accept());
@@ -447,7 +457,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('link', { name: 'Open drawing', exact: true }).click();
   await page.getByRole('link', { name: 'Revisions', exact: true }).click();
   await page.getByRole('button', { name: 'Revision 1', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Revision 1 · Read only' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /, revision 1$/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Save revision/ })).toHaveCount(0);
   await expect(page.getByRole('img', { name: 'Drawing canvas' })).toBeVisible();
   await page.getByRole('button', { name: 'Compare with latest' }).click();
@@ -513,7 +523,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
     await expect(reviewPage.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
     await reviewPage.goto('/reviews');
     await reviewPage.getByRole('link', { name: /Plan review fixture.*Revision 1/ }).click();
-    await expect(reviewPage.getByRole('heading', { name: 'Revision 1 · Read only' })).toBeVisible();
+    await expect(reviewPage.getByRole('heading', { name: /, revision 1$/ })).toBeVisible();
     const approve = reviewPage.getByRole('button', { name: 'Approve', exact: true });
     await expect(approve).toBeDisabled();
     const outputPath = pdfPath!.replace('/pdf', '/output');
@@ -610,8 +620,8 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
     });
   } finally { await exportDb.pool.end(); }
   await page.goto(`/projects/${id}`);
-  await page.getByRole('navigation',{name:'Project sections'}).getByRole('link',{name:'Export'}).click();
-  const exportSet = page.getByRole('region', { name: 'Export drawing set' });
+  await page.getByRole('navigation',{name:'Project sections'}).getByRole('link',{name:'Review and export'}).click();
+  const exportSet = page.getByRole('region', { name: 'Saved drawings' });
   await exportSet.getByRole('button', { name: 'Select latest' }).click();
   await exportSet.getByRole('button', { name: `Choose revision for ${originalFloorName}`, exact: true }).click();
   await exportSet.getByRole('combobox', { name: `Saved revision for ${originalFloorName}`, exact: true }).selectOption('1');
@@ -680,18 +690,15 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByLabel('Create another drafting floor from this sheet').check();
   await page.getByLabel('Floor name', { exact: true }).fill('QA typical fourth floor');
   await page.getByRole('button', { name: 'Save sheet', exact: true }).click();
-  await expect(page.getByRole('heading',{name:'2 linked floors'})).toBeVisible();
+  await expect(page.getByRole('link',{name:'2 floors use this sheet'})).toBeVisible();
+  await openSheets();
   await expect(sheetList.getByRole('listitem')).toHaveCount(50);
   await viewFloors();
-  await expect(page.getByRole('heading',{name:'Floors',exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Floors',exact:true})).toBeVisible();
   async function setupUrl(name:string){
     const link=page.getByRole('link',{name:'Open drawing for '+name,exact:true});
-    if(!await link.isVisible()){
-      const next=page.getByRole('button',{name:'Next floors',exact:true});
-      await page.getByRole('button',{name:await next.isEnabled()?'Next floors':'Previous floors',exact:true}).click();
-    }
     await expect(link).toBeVisible();
-    return page.getByRole('link',{name:'Set up '+name}).getAttribute('href');
+    return (await page.getByRole('link',{name:'Set up '+name}).getAttribute('href'))?.split('?')[0];
   }
   const referenceSetup=await setupUrl('QA typical third floor');
   const targetSetup=await setupUrl('QA typical fourth floor');
@@ -748,36 +755,39 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByText(/Grid check passed/)).toBeVisible();
   await page.getByLabel('I verified these are the same physical points on both plans.').check();
   await page.getByRole('button',{name:'Apply building grid alignment'}).click();
-  await expect(page.getByText(/Aligned to building grid/)).toBeVisible();
+  await expect(page.getByText(/^Aligned to the building grid/)).toBeVisible();
   await page.reload();
   await page.getByRole('button',{name:'3. Calibration'}).click();
-  await expect(page.getByText(/Aligned to building grid/)).toBeVisible();
+  await expect(page.getByText(/^Aligned to the building grid/)).toBeVisible();
   await page.getByRole('link', { name: 'Open drawing',exact:true }).click();
-  await expect(page.getByRole('heading',{name:'Drawing editor',exact:true})).toBeVisible();
-  await expect(page.getByLabel('Current floor').locator('option:checked')).toHaveText('QA typical fourth floor');
+  await showsFloor('QA typical fourth floor');
   const editorPath=page.url();
+  await details('Risers');
   await expect(page.getByText('Heating system: Not selected',{exact:true})).toBeVisible();
   await expect(page.getByRole('combobox',{name:'Heating system',exact:true})).toHaveCount(0);
   await page.getByText('Heating system: Not selected',{exact:true}).click();
-  await page.locator('.summary summary[aria-label="Heating system"]').click();
+  await page.locator('.facts summary[aria-label="Heating system"]').click();
   await page.getByRole('combobox',{name:'Heating system',exact:true}).selectOption('central');
   await page.getByRole('button',{name:'Save heating system',exact:true}).click();
-  await expect(page.locator('.summary summary[aria-label="Heating system"]')).toHaveText('Central');
+  await expect(page.locator('.facts summary[aria-label="Heating system"]')).toHaveText('Central');
   await page.goto(editorPath);
+  await details('Risers');
   await expect(page.getByText('Heating system: Central',{exact:true})).toBeVisible();
   await page.reload();
+  await details('Risers');
   await expect(page.getByText('Heating system: Central',{exact:true})).toBeVisible();
   await expect(page.getByRole('combobox',{name:'Heating system',exact:true})).toHaveCount(0);
   await page.getByText('Heating system: Central',{exact:true}).click();
-  await page.locator('.summary summary[aria-label="Heating system"]').click();
+  await page.locator('.facts summary[aria-label="Heating system"]').click();
   await page.getByRole('combobox',{name:'Heating system',exact:true}).selectOption('individual');
   await page.getByRole('button',{name:'Save heating system',exact:true}).click();
-  await expect(page.locator('.summary summary[aria-label="Heating system"]')).toHaveText('Individual');
+  await expect(page.locator('.facts summary[aria-label="Heating system"]')).toHaveText('Individual');
   await page.goto(editorPath);
+  await details('Risers');
   await expect(page.getByText('Heating system: Individual',{exact:true})).toBeVisible();
   // New riser working draft is independent of existing approved drawing revisions.
   await expect(page.getByRole('combobox',{name:'Heating system',exact:true})).not.toBeVisible();
-  await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click({timeout:10000});
+  await details('Risers');
   const riserPanel=page.getByRole('region',{name:'Plumbing risers',exact:true});
   await expect(riserPanel.getByText('No saved riser points',{exact:true})).toBeVisible();
   await riserPanel.getByRole('button',{name:'Place riser',exact:true}).click({timeout:10000});
@@ -790,10 +800,10 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(riserPanel.getByText('C1',{exact:true})).toHaveCount(0);
   await expect(riserPanel.getByRole('button',{name:'Redo riser edit',exact:true})).toBeEnabled();
   await page.reload();
-  await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click({timeout:10000});
+  await details('Risers');
   await riserPanel.getByRole('button',{name:'Redo riser edit',exact:true}).click();
   await expect(riserPanel.getByText('C1',{exact:true})).toBeVisible();
-  await riserPanel.getByRole('button',{name:'Close risers'}).click({timeout:10000});
+  await details('Object');
   const savedRiser=page.waitForResponse(r=>r.url().endsWith('/revisions')&&r.request().method()==='POST',{timeout:15000});
   await expect(page.getByRole('button',{name:/^Save revision/})).toBeEnabled();
   await page.getByRole('button',{name:/^Save revision/}).click({timeout:10000});
@@ -828,16 +838,16 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   expect(riserState.draft).toEqual(carried);
   expect(riserState.draft.layouts.find((row:{floorId:string})=>row.floorId===referenceFloor).risers).toEqual([]);
   await page.reload();
-  await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click({timeout:10000});
+  await details('Risers');
   await expect(riserPanel.getByText('C1',{exact:true})).toBeVisible();
   await page.goto(referenceSetup!.replace(/\/setup$/,'/draft'));
-  await page.getByRole('button',{name:'Risers & fixtures',exact:true}).click({timeout:10000});
+  await details('Risers');
   await expect(riserPanel.getByText(/Follows another floor here/)).toBeVisible();
   await expect(riserPanel.getByText('C1',{exact:true})).toBeVisible();
   await expect(riserPanel.getByText(/1 fixtures · 2 WSFU/)).toBeVisible();
   await riserPanel.getByRole('button',{name:'Make active on this floor',exact:true}).click({timeout:10000});
   await expect(riserPanel.getByText(/Follows another floor here/)).toHaveCount(0);
-  await riserPanel.getByRole('button',{name:'Close risers'}).click({timeout:10000});
+  await details('Object');
   const schedulePath='/api/projects/'+id+'/riser-schedule';
   const scheduleRes=await page.request.get(schedulePath);
   expect(scheduleRes.status()).toBe(200);
@@ -894,14 +904,14 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(archivePage).toHaveURL(new URL('/projects/'+id,page.url()).href);
   await archiveContext.close();
   await page.goto('/projects/'+id);
-  await page.getByRole('button',{name:'Open riser schedule',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Riser schedule'})).toContainText('Riser draft version '+schedule.version);
+  await page.getByRole('navigation',{name:'Project sections'}).getByRole('link',{name:'Riser schedule',exact:true}).click();
+  await expect(page.getByRole('main')).toContainText('Riser draft version '+schedule.version);
   await expect(page.getByRole('link',{name:'Download Excel schedule'})).toBeVisible();
   const retainedOriginal = await (await page.request.get(revisionUrl + '5')).json();
   expect(retainedOriginal.objects).toEqual(routed.objects);
 
   if (page.viewportSize()!.width <= 760) await page.getByRole('button', { name: 'Open workspace menu' }).click();
-  await page.getByRole('link', { name: 'AI Usage', exact: true }).click();
+  await page.getByRole('link', { name: 'AI usage', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'AI Usage' })).toBeVisible();
   await expect(page.getByText('SyncCOS Drafting Specialist',{exact:true}).first()).toBeVisible();
   await expect(page.getByText(/fixture-model|Provider cost:|input tokens/i)).toHaveCount(0);

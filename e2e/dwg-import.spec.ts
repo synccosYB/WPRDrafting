@@ -37,7 +37,7 @@ test('imports a QA DWG and matches its native dimensions at the authored scale',
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('link', { name: /CAD DWG import QA/ }).click();
-  await page.getByRole('link', { name: 'Plan Sets' }).click();
+  await page.getByRole('link', { name: 'Plans', exact: true }).click();
   await page.getByLabel('Choose DWGs').setInputFiles({
     name: 'QA drawing.dwg', mimeType: 'application/octet-stream', buffer: await readFile(sourceFile),
   });

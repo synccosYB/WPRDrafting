@@ -40,18 +40,14 @@ test('autosaves and reopens a QA drawing with the numbered revision unchanged', 
   };
 
   await app(page, email);
-  const picker = page.getByRole('combobox', { name: 'Drawing tool', exact: true });
-  const note = page.getByRole('button', { name: 'Note', exact: true });
-  await expect(picker.or(note)).toBeVisible();
-  if (await picker.isVisible()) await picker.selectOption({ label: 'Note' });
-  else await note.click();
+  await page.getByRole('group', { name: 'Drawing tools' }).getByRole('button', { name: 'Note', exact: true }).click();
   await page.getByText('Enter coordinates').click();
   await page.getByLabel('Place X (mm)').fill('125');
   await page.getByLabel('Place Y (mm)').fill('250');
   await page.getByRole('button', { name: 'Place point' }).click();
   await page.getByLabel('Label', { exact: true }).fill('QA autosave recovery');
   await page.getByRole('button', { name: 'Apply properties' }).click();
-  await expect(page.getByRole('status')).toHaveText('Draft autosaved');
+  await expect(page.getByRole('status').filter({ hasText: /^Draft kept, 2 changes$/ })).toBeVisible();
 
   const reopened = await browser.newContext({ baseURL: new URL(page.url()).origin, viewport: page.viewportSize()!, storageState: { cookies: await page.context().cookies(), origins: [] } });
   const other = await browser.newContext({ baseURL: new URL(page.url()).origin, viewport: page.viewportSize()! });
@@ -59,7 +55,7 @@ test('autosaves and reopens a QA drawing with the numbered revision unchanged', 
     const recovery = await reopened.newPage();
     await recovery.goto(projectPath);
     await recovery.getByRole('link', { name: 'Open drawing for QA Plumbing floor' }).click();
-    await expect(recovery.getByRole('status')).toHaveText('Autosaved drawing reopened');
+    await expect(recovery.getByRole('status').filter({ hasText: /^Draft reopened, 2 changes$/ })).toBeVisible();
     await expect(recovery.getByLabel('Drawing object')).toContainText('QA autosave recovery');
 
     const peer = await other.newPage();
@@ -77,10 +73,10 @@ test('autosaves and reopens a QA drawing with the numbered revision unchanged', 
     expect(competing.status()).toBe(409);
 
     await recovery.getByRole('button', { name: /^Save revision/ }).click();
-    await expect(recovery.getByRole('status')).toHaveText('Revision 1 saved.');
+    await expect(recovery.getByRole('status').filter({ hasText: 'Revision 1 saved.' })).toHaveCount(1);
     await recovery.reload();
     await expect(recovery.getByLabel('Drawing object')).toContainText('QA autosave recovery');
-    await expect(recovery.getByRole('button', { name: 'Save revision', exact: true })).toBeDisabled();
+    await expect(recovery.getByRole('button', { name: 'Save revision 2', exact: true })).toBeDisabled();
     const published = await (await recovery.request.get(`/api${floorPath}/drawing`)).json();
     expect(published.revision.number).toBe(1);
     expect(published.workingPackage).toBeNull();

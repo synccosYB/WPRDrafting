@@ -13,22 +13,24 @@ import { useState } from 'react';
 import type { Assessment, Sheet } from '../../../src/domain/architecture.ts';
 import { useLoad } from './api.ts';
 
-export function Architecture({projectId}:{projectId:string}){
+export function Architecture({projectId,guided=false}:{projectId:string;guided?:boolean}){
   const path='/projects/'+encodeURIComponent(projectId)+'/architecture';
   const list=useLoad<Sheet[]>(path);
   const [id,select]=useState('');
-  const selected=list.data?.find(s=>s.id===id);
+  const active=guided&&list.data?.length===1?list.data[0]!.id:id;
+  const selected=list.data?.find(s=>s.id===active);
   return <section aria-label="Architectural requirements">
-    <h3>Architectural DWGs · Engineering review</h3>
+    <h3>{guided?'Auto drafting':'Architectural DWGs · Engineering review'}</h3>
+    {guided&&!!list.data?.length&&<p>{selected?'1. Source selected · '+selected.number+' · '+selected.floor:'1. Choose the floor you want to draft. All four sheets will be generated together.'}</p>}
     {list.error?<p role="alert">{list.error.message}</p>:!list.data?<p role="status">Reading sheet index…</p>:
-      !list.data.length?<p>No eligible architectural floor DWGs. Check sheet classification in Plan Sets.</p>:
-      <label className="form-field">Source floor
+      !list.data.length?<p>No eligible architectural floor DWGs. <a href={'/projects/'+encodeURIComponent(projectId)+'/plans'}>Open Plan Sets</a> to upload a DWG or review its floor classification.</p>:
+      guided&&list.data.length===1?null:<label className="form-field">Source floor
         <select value={id} onChange={e=>select(e.target.value)}>
           <option value="">Choose a DWG to scan</option>
           {list.data.map(s=><option key={s.id} value={s.id}>{s.number} · {s.floor} · {s.sha.slice(0,8)}</option>)}
         </select>
       </label>}
-    {selected&&<Review sheets={list.data??[]} key={id} path={path+'/'+id}/>}
+    {selected&&<Review guided={guided} sheets={list.data??[]} key={selected.id} path={path+'/'+selected.id}/>}
   </section>;
 }
 
@@ -59,14 +61,15 @@ function Coordination({g}:{g:ViewGeometry}){
   </details>;
 }
 
-function Review({path,sheets}:{path:string;sheets:Sheet[]}){
+function Review({path,sheets,guided}:{path:string;sheets:Sheet[];guided:boolean}){
   const state=useLoad<ModelView & {additional?:ModelView[];register:Register}>(path);
   const [other,setOther]=useState('');
   const [view,setView]=useState(0);
   const [updated,save]=useState<Register>();
   const [trade,choose]=useState(0);
   if(state.error)return <div role="alert">{state.error.message} <button onClick={state.reload}>Retry</button></div>;
-  if(!state.data)return <p role="status">Scanning original DWG labels…</p>;
+  if(!state.data)return <p role="status">{guided?'Reading walls and symbols, checking dimensions and preparing four sheets. Keep this page open…':'Scanning original DWG labels…'}</p>;
+  if(guided)return <Requirements guided source={state.data} sheets={sheets} path={path.slice(0,path.lastIndexOf("/"))}/>;
   const views=[state.data,...(state.data.additional??[])];
   const data=views[view]??state.data;
   const primary=data===state.data;

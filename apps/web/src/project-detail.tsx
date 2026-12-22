@@ -2,7 +2,7 @@ import {DrawingEditor} from './drawing-editor.tsx';
 import {useEffect,useRef,useState} from 'react';
 import {useLoad,useWrite} from './api.ts';
 import {Icon,ProjectShell,type Props} from './dashboard.tsx';
-import {LoadState,ProjectForm,floorSetup,type ProjectDetails} from './projects.tsx';
+import {ProgressNote,LoadState,ProjectForm,floorSetup,type ProjectDetails} from './projects.tsx';
 import {Units,useRiserWorkspace} from './riser-workspace.tsx';
 import {HeatingSystemControl} from './heating-system.tsx';
 import {Architecture} from './architecture.tsx';
@@ -15,7 +15,7 @@ import {reviewLabels} from '../../../src/domain/review.ts';
 import './project-detail.css';
 
 function capacity(){return innerWidth<=760?3:innerHeight>=970?5:innerHeight>=850?4:2}
-const tabs=['Overview','Plan Sets','Floors','Riser Schedule','Export'];
+const tabs=['Overview','Plan Sets','Floors','Riser Schedule','Export','Auto drafting'];
 export function ProjectHome({id,plans,setupId,drawing,...props}:Props & {id:string;plans:boolean;drawing:boolean;setupId:string|undefined}){
   const base='/projects/'+encodeURIComponent(id);
   const urls=[base,base+'?tab=plans',base+'?tab=floors',base+'?tab=risers',base+'?tab=export',base+'?tab=drafting'];
@@ -49,6 +49,17 @@ export function ProjectHome({id,plans,setupId,drawing,...props}:Props & {id:stri
   const sheet=sources.size===1?[...sources.values()][0]:null;
   const formats=new Set([...sources.values()].map(s=>s?.fileName?.split('.').pop()?.toUpperCase()));
   const format=formats.size===1?[...formats][0]:null;
+  const ready=floors.filter(f=>floorSetup(f)==='Ready').length;
+  const saved=floors.filter(f=>f.number);
+  const approved=saved.filter(f=>f.reviewStatus==='approved').length;
+  const pending=floors.find(f=>floorSetup(f)!=='Ready');
+  const nextReview=saved.find(f=>f.reviewStatus==='rejected')??saved.find(f=>f.reviewStatus==='draft');
+  const progress=<strong>{ready}/{floors.length} floors set up · {saved.length} with revisions · {approved} approved</strong>;
+  const next=!floors.length?<a href={urls[1]}>Review plans and link a floor →</a>
+    :pending?<a href={setupPath(pending.id)+(floorSetup(pending)==='Needs review'?'?step=2':floorSetup(pending)==='Needs calibration'?'?step=3':'')}>{pending.name} · {floorSetup(pending)} →</a>
+    :nextReview?<a href={base+'/floors/'+nextReview.id+'/revisions?revision='+nextReview.number}>{nextReview.name} · {nextReview.reviewStatus==='rejected'?'Read return notes':'Check saved drawing'} →</a>
+    :saved.length<floors.length?<a href={base+'/floors/'+floors.find(f=>!f.number)?.id+'/draft'}>Open an unsaved floor →</a>
+    :approved<floors.length?'Awaiting review. Open a revision to check its status.':<a href={urls[4]}>Choose sheets for export →</a>;
   const context=project&&<>
     <section><label>Current project</label>
       <a className={current===0?'active':''} href={base}><Icon k="building"/>{project.name}</a>
@@ -66,7 +77,7 @@ export function ProjectHome({id,plans,setupId,drawing,...props}:Props & {id:stri
       {props.error&&<p role="alert">{props.error}</p>}
       {!project?<LoadState {...state}/>:<>
         {setupId?floor?<div className="titleLine">
-          <div><h1>{drawing?'Drawing editor':'Floor setup'}</h1><p className="sub">{project.code}{floor.source?.sheetNumber&&' · '+floor.source.sheetNumber}</p></div>
+          <div><h1>{drawing?'Drawing editor':'Floor setup'}</h1><p className="sub">{project.code}{floor.source?.sheetNumber&&' · '+floor.source.sheetNumber} · {status!=='Ready'?(drawing?'Finish floor setup before review':status==='Sheet missing'?'Link a reviewed sheet':status==='Needs calibration'?'Calibrate the linked sheet':'Confirm floor details'):drawing?'Save changes, then open Review':'Setup complete · Open drawing'}</p></div>
           <div className="tools">
             <select aria-label="Current floor" value={floor.id} onChange={e=>{const target=e.target.value;e.target.value=floor.id;location.assign(drawing?base+"/floors/"+target+"/draft":setupPath(target)+location.search)}}>
               {floors.map(f=><option key={f.id} value={f.id}>{floorName(f)}</option>)}
@@ -83,12 +94,14 @@ export function ProjectHome({id,plans,setupId,drawing,...props}:Props & {id:stri
             <button onClick={()=>location.assign('/api'+base+'/project-file')}><Icon k="folder"/>Save project file</button>
           </div>}
         </div>}
-        <nav className="tabbar" aria-label="Project sections">{tabs.map((t,i)=><a key={t} href={urls[i]} aria-current={current===i?'page':undefined}>{t}</a>)}</nav>
+        <nav className="tabbar" aria-label="Project sections">{[0,1,2,5,3,4].map(i=><a key={i} href={urls[i]} aria-current={current===i?'page':undefined}>{tabs[i]}</a>)}</nav>
         <div id="view">
+          {!setupId&&[2,3,4].includes(current)&&<ProgressNote>{progress} · {current===3?'Check riser connections by floor. Open Floors to correct the source drawing.':current===4&&saved.length?'Select saved revisions below and check their review status before export.':next}</ProgressNote>}
           {current===0&&<section aria-label="Drafting shortcuts" className="panel" style={{padding:'14px 18px',display:'flex',alignItems:'center',flexWrap:'wrap',gap:12,borderLeft:'4px solid #167b83'}}>
             <div style={{flex:'1 1 260px',minWidth:0}}>
-              <strong style={{fontSize:16}}>Draft from architectural plans</strong>
-              <div style={{marginTop:4,lineHeight:1.45}}>{sources.size?'Generate preliminary plumbing, mechanical, electrical and sprinkler sheets. Use “Open drawing” below for manual edits.':'Start by uploading a plan and linking its floor. Already uploaded a DWG? Open auto drafting to check it.'}</div>
+              {progress}
+              {!!floors.length&&<div style={{marginTop:5}}>Floor work · {next}</div>}
+              <div style={{marginTop:4,lineHeight:1.45}}>{format==='PDF'?'Open a floor to draft manually. Auto drafting requires an architectural DWG.':sources.size?'Generate preliminary plumbing, mechanical, electrical and sprinkler sheets. Use “Open drawing” below for manual edits.':'Start by uploading a plan and linking its floor. Already uploaded a DWG? Open auto drafting to check it.'}</div>
             </div>
             {!sources.size&&<a className="draw primary" href={urls[1]}>Add plans</a>}
             <a className="draw primary" style={{display:'inline-flex',padding:'10px 15px',background:'#075b73',color:'white',borderRadius:7,textDecoration:'none',fontWeight:650}} href={urls[5]}>{sources.size?'Start auto drafting':'Open auto drafting'} →</a>

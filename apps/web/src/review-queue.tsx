@@ -20,6 +20,7 @@ export function ReviewQueue() {
   const queue = useLoad<{ submissions: QueueEntry[]; hasNext: boolean }>(`/reviews?page=${page}`);
   return <section>
     <header className="page-title"><h1>Drawing reviews</h1></header>
+    {queue.data&&<div className="workflow-note">{queue.data.submissions.length?'Open a submitted revision to check the drawing and accuracy results before deciding.':page===1?<a href="/projects">Review queue clear · Return to projects →</a>:'Use Previous to return to earlier submissions.'}</div>}
     <div className="panel revision-panel">
       {!queue.data ? <div className="revision-pages"><LoadState {...queue} /></div> :
         queue.data.submissions.length ? <table className="responsive-table" role="table">

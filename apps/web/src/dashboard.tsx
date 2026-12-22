@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useLoad,type Account} from './api.ts';
-import {LoadState,ProjectForm,dateFormat,floorSetup,type ProjectDetails} from './projects.tsx';
+import {ProgressNote,LoadState,ProjectForm,dateFormat,floorSetup,type ProjectDetails} from './projects.tsx';
 import {reviewLabels} from '../../../src/domain/review.ts';
 import {ProjectArchiveOpen} from './project-archive.tsx';
 import {Wordmark,AppFooter} from './brand.tsx';
@@ -85,6 +85,7 @@ export function Dashboard({actor,signOut,signingOut,error}:Props){
     <main ref={main} id="main-content"><div className="row spread caption"><h1>Projects</h1><small><Icon k="calendar"/>{new Date().toLocaleDateString('en-US',{dateStyle:'long'})}</small></div>
     {error&&<p role="alert">{error}</p>}
     {!request.data?<LoadState {...request}/>:<>
+    <ProgressNote>{projects.length?<><strong>Open a project by name</strong> to start drafting. Select the rest of its row to preview floors.</>:actor.role==='admin'?'Create a project, then add architectural plans.':'Ask your administrator to assign you to a project.'}</ProgressNote>
     <section className="panel stats">{stats.map(([k,n,t],i)=><div key={k} className="stat"><span className={'tile '+(i>=2?'warn':'')}><Icon k={k}/></span><div><b>{n}</b><small>{t}</small></div></div>)}</section>
     <section className="panel" aria-label="Project list">
       <div className="toolbar">
@@ -96,17 +97,17 @@ export function Dashboard({actor,signOut,signingOut,error}:Props){
       </div>
       <table className="tbl"><thead><tr>{(Object.keys(cols) as Column[]).map(k=><th key={k} aria-sort={sort===k?dir===1?'ascending':'descending':'none'}><button onClick={()=>change(k)}>{cols[k]}<Icon k={k===sort?dir===1?'up':'down':'sort'}/></button></th>)}<th/></tr></thead>
       <tbody>{rows.map(a=><tr key={a.id} data-row="" tabIndex={0} className={a===p?'chosen':''} onClick={()=>choose(a.id)} onKeyDown={e=>{if(e.key==='Enter')choose(a.id)}}>
-        <td><div className="row"><span className="tile project"><Icon k="building"/></span><div><a href={'/projects/'+a.id} onClick={e=>{if(a.floors.length&&!e.ctrlKey&&!e.metaKey)e.preventDefault()}}><strong>{a.name}</strong></a><small>{a.code}{a.address&&' · '+a.address}</small></div></div></td>
+        <td><div className="row"><span className="tile project"><Icon k="building"/></span><div><a href={'/projects/'+a.id} onClick={e=>e.stopPropagation()} onKeyDown={e=>e.stopPropagation()}><strong>{a.name}</strong></a><small>{a.code}{a.address&&' · '+a.address}</small></div></div></td>
         <td data-label="Floors">{a.floors.length}</td><td data-label="Last saved">{a.saved?dateFormat.format(a.saved):'—'}</td><td data-label="Status"><span className="chip dot">{status(a)}</span></td><td><Icon k="right"/></td>
       </tr>)}</tbody></table>
-      {!rows.length&&<p className="empty">{query||state||setup?'No projects match that search.':'No projects yet.'}</p>}
+      {!rows.length&&<p className="empty">{query||state||setup?'No projects match that search. Clear filters to see all projects.':'No projects yet.'}</p>}
       <div className="row spread footrow"><small>{rows.length?index*20+1:0}–{index*20+rows.length} of {filtered.length} projects</small>
         <div id="pager" hidden={filtered.length<=20}><button disabled={!index} onClick={()=>{page(index-1);turn(0)}}>Previous</button><button disabled={(index+1)*20>=filtered.length} onClick={()=>{page(index+1);turn(0)}}>Next</button></div>
         <button id="clear" className="text" hidden={!query&&!state&&!setup} onClick={clear}>Clear filters</button>
       </div>
     </section>
     {p&&<section id="detail" className="panel"><button className="mobile plain mobileBack" onClick={()=>show(false)}>← All projects</button>
-      <div className="row subhead"><div><h2>Floors · {p.name.split(' ·')[0]}</h2><small>{p.code} · {floors.length} floors</small></div>
+      <div className="row subhead"><div><h2>Floors · {p.name.split(' ·')[0]}</h2><small>{p.code} · {floors.length} floors · {floors.filter(f=>floorSetup(f)==='Ready').length} set up</small></div>
       <div className="actions">{floors.length>size&&<><small>{start+1}–{start+shown.length} of {floors.length}</small>
         <button aria-label="Previous floors" disabled={!start} onClick={()=>turn(start/size-1)}>‹</button><button aria-label="Next floors" disabled={start+size>=floors.length} onClick={()=>turn(start/size+1)}>›</button></>}
         <a className="overviewLink" href={url}>Project overview <Icon k="arrow"/></a></div></div>

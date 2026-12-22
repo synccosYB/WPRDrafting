@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {acceptable,engineering,fields,inputs,type Basis,type Field,type Study} from '../../../src/domain/engineering.ts';
+import {acceptable,engineering,roomDecision,fields,inputs,type Basis,type Field,type Study} from '../../../src/domain/engineering.ts';
 import type {assemble} from '../../../src/domain/dwg-building.ts';
 import {useWrite} from './api.ts';
 
@@ -19,6 +19,8 @@ export function Engineering({level,room,path,source,canEdit,saved,onSave}:Worksh
   const write=useWrite();
   const result=engineering(level,room,draft);
   const row=result.reviews[trade]!;
+  const savedRows=roomDecision(level,room,saved);
+  const active=savedRows[trade]!;
   const viewport=level.source.geometry?.viewport;
   const handle=room.handles[0];
   const invalid=Object.entries(draft.values).some(([k,n])=>!acceptable(k as Field,n));
@@ -30,12 +32,16 @@ export function Engineering({level,room,path,source,canEdit,saved,onSave}:Worksh
   }
   return <section aria-label="Engineering calculations" style={{minWidth:0,overflowWrap:'anywhere',marginBlock:12}}>
     <strong>Engineering calculations · {room.name} · CAD {handle}</strong>
-    <p>Review only · {result.area===null?'Area held pending geometry checks':result.area.toFixed(3)+' m² checked footprint'} · {dirty?'Unsaved changes':saved?'Saved revision '+saved.version:'No saved inputs'}</p>
-    <label className="form-field">Discipline
-      <select value={trade} onChange={e=>choose(Number(e.target.value))}>
-        {result.reviews.map((r,i)=><option key={i} value={i}>{r.discipline}</option>)}
-      </select>
-    </label>
+    <p>{result.area===null?'Area held pending geometry checks':result.area.toFixed(3)+' m² checked footprint'} · {dirty?'Unsaved changes':saved?'Saved revision '+saved.version:'No saved inputs'}</p>
+    <div style={{display:'flex',flexWrap:'wrap',gap:6}}>
+      {savedRows.map((r,i)=><button key={r.discipline} type="button" className="secondary" aria-pressed={i===trade}
+        onClick={()=>choose(i)}>{r.discipline} · {r.proposal?'Ready':'Held'}</button>)}
+    </div>
+    <p><strong>{row.discipline} · {dirty?'Unsaved preview':active.proposal?'Sizing proposal ready':'Sizing held'}</strong></p>
+    {!dirty&&active.proposal&&<small>Revision {active.proposal.revision} · {active.proposal.reference} · {active.proposal.source.slice(0,12)} · CAD {handle}</small>}
+    {row.reasons.map(r=><div key={r}>{r}</div>)}
+    {row.marks.length>0&&<p>Assigned CAD evidence · {row.marks.join(', ')}</p>}
+    {result.area!==null&&trade===0&&room.water&&<p>WPR group reference · {room.water.fixtureUnits} FU · {room.water.nominalInches} in. Confirm the fixture group before use.</p>}
     <p>{notes[trade]}</p>
     <label className="form-field">Design basis or reference
       <input maxLength={500} placeholder="Drawing, schedule or approved calculation" value={draft.reference} disabled={write.busy||!canEdit} onChange={e=>set({...draft,reference:e.target.value})}/>
@@ -50,7 +56,9 @@ export function Engineering({level,room,path,source,canEdit,saved,onSave}:Worksh
     </div>
     <div aria-live="polite">
       {!!row.missing.length&&<p>Pending · {row.missing.join(' · ')}</p>}
-      {row.reasons.map(r=><p key={r}>{r}</p>)}
+      {row.points.length>0&&<details><summary>Proposed sprinkler centers · {row.points.length} · sheet coordinates</summary>
+        {row.points.map((p,i)=><div key={i}>{i+1} · X {p.x.toFixed(4)} · Y {p.y.toFixed(4)}</div>)}
+      </details>}
       {Object.entries(row.output).map(([label,n])=><div key={label}>{label} <strong>{Number(n.toPrecision(7))}</strong></div>)}
     </div>
     {canEdit&&<button type="button" className="secondary" disabled={!dirty||!viewport||!handle||write.busy||invalid||!draft.reference.trim()||!Object.keys(draft.values).length}
@@ -58,6 +66,6 @@ export function Engineering({level,room,path,source,canEdit,saved,onSave}:Worksh
         s=>{onSave(s);edit(s.basis);change(false);})}>{write.busy?'Saving…':'Save room inputs'}</button>}
     {invalid&&<p role="alert">Correct invalid values before saving. Check all disciplines.</p>}
     {write.error&&<p role="alert">{write.error}</p>}
-    <small> Inputs are shared across all four disciplines. Calculations do not release drawing holds.</small>
+    <small> One saved room revision drives all disciplines. Drawing approval requires separate review.</small>
   </section>;
 }

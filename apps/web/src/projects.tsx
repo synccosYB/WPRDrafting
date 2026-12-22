@@ -9,7 +9,7 @@ type Directory = Account & { invited: boolean };
 
 export function LoadState({ error, reload }: { error?: Error; reload: () => void }) {
   if (!error) return <div className="load-state" role="status">
-    <span className="sr-only">Loading…</span>
+    <span className="load-copy">Loading…</span>
     <span className="skeleton-row" /><span className="skeleton-row" /><span className="skeleton-row" />
   </div>;
   return <p className="error load-error" role="alert">{error.message} <button className="secondary" onClick={reload}>Try again</button></p>;
@@ -74,6 +74,10 @@ export type ProjectDetails = {
   members: { id: string; name: string }[];
   floors: { id: string; name: string; linkedSheet: string | null; mappingVersion?:number; anchor?:{x:number;y:number}|null; source?: {width:number;height:number;sheetNumber:string|null;setId:string;page:number;fileName:string}|null; number: number | null; calibrated: boolean; detailsConfirmed: boolean; reviewStatus: ReviewStatus }[];
 };
+
+export function ProgressNote({children}:{children:import('react').ReactNode}){
+  return <div className="workflow-note">{children}</div>;
+}
 
 export function floorSetup(floor:ProjectDetails['floors'][number]){
   return !floor.linkedSheet?'Sheet missing':!floor.calibrated?'Needs calibration':!floor.detailsConfirmed?'Needs review':'Ready';

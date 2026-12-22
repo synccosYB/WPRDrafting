@@ -1,10 +1,10 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api} from './api.ts';
 import {assemble,type DrawingView} from '../../../src/domain/dwg-building.ts';
-import type {Sheet} from '../../../src/domain/architecture.ts';
+import {disciplines,type Sheet} from '../../../src/domain/architecture.ts';
 
 import {Engineering} from './engineering.tsx';
-import type {Study} from '../../../src/domain/engineering.ts';
+import {roomDecision,type Study} from '../../../src/domain/engineering.ts';
 
 type Scan=DrawingView & {additional?:DrawingView[];studies?:Study[];register:{source:string;canEdit:boolean}};
 export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];path:string}){
@@ -26,6 +26,11 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
     const changed=updates[key(handle)];
     return changed&&changed.version>(previous?.version??0)?changed:previous;
   }
+  const decisions=level.spaces.map(room=>roomDecision(level,room,saved(room.handles[0]!)));
+  const totals=disciplines.map((discipline,i)=>({
+    discipline,ready:decisions.filter(rows=>rows[i]!.proposal).length,
+    geometry:decisions.filter(rows=>rows[i]!.geometryHeld).length
+  }));
   const readings=level.source.geometry?.building?.checks??[];
   const recovered=readings.filter(c=>c.display!==undefined&&c.display!==c.label&&c.delta!==null);
   const issues=[...level.review.failed,...level.review.unknown];
@@ -57,7 +62,7 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
   return <section aria-label="Building and room requirements" style={{minWidth:0,overflowWrap:'anywhere',border:'1px solid #cad8e1',padding:12,borderRadius:8,marginBlock:12}}>
     <strong>Building model · Engineering review</strong>
     <p>{extra.length+1} of {sheets.length} DWGs · {model.floors.length} floor views · {model.levels.length-model.floors.length} empty views · {model.levels.reduce((n,l)=>n+l.spaces.length,0)} room labels</p>
-    <p role="status"><strong>On hold</strong> · {checks} over 2 mm · {unknown} unreadable · {pending} sheets pending</p>
+    <p role="status"><strong>Drawing approval on hold</strong> · {checks} over 2 mm · {unknown} unreadable · {pending} sheets pending</p>
     {!!others.length&&<button type="button" className="secondary" disabled={!!progress} onClick={()=>void scan()}>{progress||'Scan all project DWGs'}</button>}
     {progress&&<button type="button" onClick={()=>current.current?.abort()}>Cancel scan</button>}
     {!!failed.length&&<p role="alert">Incomplete scan · {failed.join(', ')}. Check source revisions and retry.</p>}
@@ -67,6 +72,16 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
       </select>
     </label>
     <p>{level.geometry.frame} · {level.geometry.walls.length} wall segments · {level.geometry.outlines.filter(o=>o.points.length).length} traced outlines · {level.units.length} unit outlines · {level.structural.size} structural candidates · {level.geometry.zMm===null?'Floor elevation missing':'FFE candidate '+level.geometry.zMm+' mm'}</p>
+    <section aria-label="Automatic engineering decisions">
+      <strong>Automatic engineering decisions · {level.title}</strong>
+      <p>Saved sizing proposals · {level.spaces.length} room labels · {totals[0]?.geometry??0} pending verified geometry</p>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,145px),1fr))',gap:8}}>
+        {totals.map(t=><div key={t.discipline} style={{padding:10,border:'1px solid #cad8e1',borderRadius:6}}>
+          <strong>{t.discipline}</strong><div>{t.ready} ready · {level.spaces.length-t.ready} held</div>
+        </div>)}
+      </div>
+      <small>Open Room requirements to resolve missing evidence. Ready means preliminary sizing only. Routing and approval stay separate.</small>
+    </section>
     <details><summary>Dimension evidence · {recovered.length} decoded · {issues.length} need review</summary>
       <p>Compare the indicated dimension with the measured DWG length. Correct the source and rescan if the difference exceeds 2 mm.</p>
       {[...new Set([...issues,...recovered])].map((c,i)=><p key={i}>
@@ -99,12 +114,12 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
     </details>
     <details><summary>Room requirements · {level.spaces.length} room labels</summary>
       <label className="form-field">Find room, unit or CAD handle<input value={filter} onChange={e=>search(e.target.value)}/></label>
-      <p>Review scope only. CAD symbols are evidence. Equipment, sizing and code compliance require engineering review.</p>
+      <p>Saved proposals use the current CAD geometry. Equipment selection and code compliance require engineering review.</p>
       {!rooms.length&&<p>No matching classified space.</p>}
       {rooms.map(s=><details key={JSON.stringify([level.id,s.name,s.handles,s.boundary])}>
-        <summary>{s.name} · {s.unit?'Unit '+s.unit.handle:'No unique unit'} · CAD {s.handles.join(', ')}</summary>
+        <summary>{s.name} · {s.unit?'Unit '+s.unit.handle:'No unique unit'} · CAD {s.handles.join(', ')} · {decisions[level.spaces.indexOf(s)]!.filter(r=>r.proposal).length}/4 ready</summary>
         <p>{s.flags.join(' · ')||'Review floor checks before use'}</p>
-        <Engineering level={level} room={s} path={path+'/'+owner.sheet.id}
+        <Engineering key={JSON.stringify([owner.register.source,saved(s.handles[0]!)?.version])} level={level} room={s} path={path+'/'+owner.sheet.id}
           source={owner.register.source} canEdit={owner.register.canEdit} saved={saved(s.handles[0]!)}
           onSave={r=>save(prev=>({...prev,[key(r.handle)]:r}))}/>
         {s.water&&<p>WPR domestic reference · {s.water.fixtureUnits} combined FU · {s.water.nominalInches} in. Confirm fixture group before sizing.</p>}

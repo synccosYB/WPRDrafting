@@ -78,18 +78,20 @@ export async function requireSuperAdmin(db:Database,request:FastifyRequest) {
 }
 
 export async function createPasswordLink(
-  db: Database, secret: string, kind: 'reset' | 'invite', userId: string, requestId: string,
+  db: Database, secret: string, kind: 'reset' | 'invite', userId: string, requestId: string, recipient: string,
 ) {
   const token = signValue(secret, kind, userId, requestId);
   const expiry = kind === 'invite' ? 24 * 60 * 60 * 1000 : 30 * 60 * 1000;
-  const [account] = await db.select({ passwordHash: users.passwordHash }).from(users)
-    .where(and(eq(users.id, userId), eq(users.active, true)));
+  return db.transaction(async tx => {
+  const [account] = await tx.select({ passwordHash: users.passwordHash }).from(users)
+    .where(and(eq(users.id, userId), eq(users.active, true), eq(users.email, recipient))).for('update');
   if (!account) throw new RequestError(409, 'The account is no longer active.');
   if ((account.passwordHash==='!') !== (kind==='invite')) throw new RequestError(409,'Check the account activation status.');
-  await db.insert(passwordLinks).values({
+  await tx.insert(passwordLinks).values({
     userId, tokenHash: digest(token), credentialVersion: digest(account.passwordHash), expiresAt: new Date(Date.now() + expiry),
   }).onConflictDoNothing({ target: passwordLinks.tokenHash });
   return token;
+  });
 }
 
 // Supersede only older links after successful submission. Retrying the same
@@ -168,7 +170,7 @@ export function registerAccounts(app: FastifyInstance, options: AccountOptions) 
       const [account] = await db.select({ id: users.id }).from(users)
         .where(and(sql`lower(${users.email}) = ${input.email}`, eq(users.active, true),sql`${users.passwordHash} <> '!'`));
       if (account && sendLink) {
-        const token = await createPasswordLink(db, secret, 'reset', account.id, input.requestId);
+        const token = await createPasswordLink(db, secret, 'reset', account.id, input.requestId, input.email);
         await sendLink({ userId: account.id, to: input.email, kind: 'reset', token, requestId: input.requestId, signal });
         await supersedeLinks(db,account.id,token);
       }

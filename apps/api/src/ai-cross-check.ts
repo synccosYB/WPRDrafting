@@ -1,3 +1,4 @@
+import { aggregateUsage } from './ai-pricing.ts';
 import { AiProviderError, parseDetection } from './ai-provider.ts';
 import type { AiProvider } from './ai-provider.ts';
 import type { FixtureSuggestion } from '../../../src/domain/ai-drafting.ts';
@@ -64,46 +65,36 @@ export function crossCheckFixtures(primary: AiProvider, reviewers: AiProvider[])
     async detect(input) {
       const results = await Promise.allSettled(providers.map(async (provider) => {
         const response = await provider.detect(input);
-        return { ...response, output: parseDetection(response.output) };
+        try { return { ...response, output: parseDetection(response.output) }; }
+        catch { throw new AiProviderError('Invalid fixture evidence.', false, response.usage); }
       }));
       const locations: Location[] = [];
       const unavailable: string[] = [];
       const questions = new Set<string>();
-      const receipts: string[] = [];
-      let inputTokens = 0, outputTokens = 0, providerCostNanoUsd = 0, pricedPasses = 0;
+      const partial = results.some(r => r.status === 'rejected' || r.value.partial);
+      const usage = aggregateUsage(results.map(r => r.status === 'fulfilled' ? r.value.usage :
+        r.reason instanceof AiProviderError ? r.reason.usage : undefined), !partial);
       for (const [index, result] of results.entries()) {
         const { model } = providers[index]!;
         if (result.status === 'rejected') {
           unavailable.push(model);
           continue;
         }
-        const { output, usage } = result.value;
+        const { output } = result.value;
         for (const question of output.questions) questions.add(question);
         for (const fixture of output.fixtures) place(locations, { model, fixture });
-        if (usage) {
-          receipts.push(usage.providerRequestId);
-          inputTokens += usage.inputTokens;
-          outputTokens += usage.outputTokens;
-          if (usage.providerCostNanoUsd != null && usage.complete !== false) {
-            providerCostNanoUsd += usage.providerCostNanoUsd;
-            pricedPasses++;
-          }
-        }
       }
       if (unavailable.length === providers.length) {
-        throw new AiProviderError('No configured analysis pass returned a usable analysis.', results.some((result) =>
-          result.status === 'rejected' && result.reason instanceof AiProviderError && result.reason.retryable));
+        throw new AiProviderError('No configured analysis pass returned a usable analysis.', usage?.providerCostNanoUsd == null && results.some((result) =>
+          result.status === 'rejected' && result.reason instanceof AiProviderError && result.reason.retryable), usage);
       }
       if (unavailable.length) questions.add(`Cross-check incomplete. ${unavailable.length} analysis pass(es) did not return usable evidence. Verify the full sheet manually.`.slice(0, 300));
       if (locations.length > 40 || questions.size > 12) {
-        throw new AiProviderError('The analysis returned too many locations or questions for one review. Analyze a more focused portion of the plan.');
+        throw new AiProviderError('The analysis returned too many locations or questions for one review. Analyze a more focused portion of the plan.', false, usage);
       }
       return {
         output: { fixtures: locations.map((location) => reconcile(location, providers.length)), questions: [...questions] },
-        partial: unavailable.length > 0,
-        usage: receipts.length ? { providerRequestId: receipts.join(', '), inputTokens, outputTokens,
-          complete: receipts.length === providers.length,
-          providerCostNanoUsd: pricedPasses === providers.length ? providerCostNanoUsd : null } : undefined,
+        partial, usage,
       };
     },
   };

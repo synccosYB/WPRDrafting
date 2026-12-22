@@ -35,13 +35,16 @@ export function parseDetection(input: unknown) {
 export class AiProviderError extends Error {
   readonly retryable: boolean;
 
-  constructor(message: string, retryable = false) {
+  readonly usage?: ProviderUsage;
+  constructor(message: string, retryable = false, usage?: ProviderUsage) {
+
     super(message);
     this.retryable = retryable;
+    this.usage = usage;
   }
 }
 
-type ProviderUsage = { providerRequestId: string; inputTokens: number; outputTokens: number;
+export type ProviderUsage = { providerRequestId: string; inputTokens: number; outputTokens: number;
   complete?: boolean; providerCostNanoUsd?: number | null };
 export type AiProvider = {
   model: string;
@@ -116,19 +119,21 @@ export function openAiFixtures(apiKey: string, model: string): AiProvider {
       const result = parsed.data;
       const items = result.output.flatMap((item) => item.content ?? []);
       const output = items.filter((item) => item.type === 'output_text');
-      if (result.status !== 'completed' || items.some((item) => item.type === 'refusal') || output.length !== 1 || !output[0]?.text) {
-        throw new AiProviderError('The provider did not return a complete fixture analysis.');
-      }
       const usage = result.usage;
       const details = inputDetails.safeParse(usage?.input_tokens_details);
-      return {
-        output: parseFixtureJson(output[0].text),
-        usage: usage ? {
-          providerRequestId: result.id, inputTokens: usage.input_tokens, outputTokens: usage.output_tokens,
-          providerCostNanoUsd: details.success ? standardProviderCost(result.model, result.service_tier,
-            { ...usage, input_tokens_details: details.data }) : null,
-        } : undefined,
-      };
+      const receipt = usage ? {
+        providerRequestId: result.id, inputTokens: usage.input_tokens, outputTokens: usage.output_tokens,
+        providerCostNanoUsd: details.success ? standardProviderCost(result.model, result.service_tier,
+          { ...usage, input_tokens_details: details.data }) : null,
+      } : undefined;
+      if (result.status !== 'completed' || items.some((item) => item.type === 'refusal') || output.length !== 1 || !output[0]?.text) {
+        throw new AiProviderError('The provider did not return a complete fixture analysis.', false, receipt);
+      }
+      try {
+        return { output: parseFixtureJson(output[0].text), usage: receipt };
+      } catch {
+        throw new AiProviderError('Invalid fixture JSON.', receipt?.providerCostNanoUsd == null, receipt);
+      }
     },
   };
 }

@@ -39,9 +39,15 @@ test('a missing cross-check is visible and all-provider failures surface for ret
   const partial = await crossCheckFixtures(model('first', sink), [offline]).detect(input);
   assert.equal(partial.partial, true);
   assert.equal(partial.usage?.complete, false);
-  assert.equal(partial.usage?.providerCostNanoUsd, null);
+  assert.equal(partial.usage?.providerCostNanoUsd, 2050);
   assert.match(parseDetection(partial.output).questions[0] ?? '', /analysis pass/);
   assert.doesNotMatch(parseDetection(partial.output).questions[0] ?? '', /offline/);
-  await assert.rejects(crossCheckFixtures(offline, [model('malformed', { ...sink, point: { x: 1, y: 1 } })]).detect(input),
+  await assert.rejects(crossCheckFixtures(offline, [offline]).detect(input),
     (error) => error instanceof AiProviderError && error.retryable);
+});
+
+test('invalid evidence keeps its verified receipt without an automatic paid retry',async()=>{
+  const bad=model('malformed',{...sink,point:{x:1,y:1}});
+  await assert.rejects(crossCheckFixtures(bad,[bad]).detect(input),
+    (e)=>e instanceof AiProviderError && !e.retryable && e.usage?.providerCostNanoUsd===4100);
 });

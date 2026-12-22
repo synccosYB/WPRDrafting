@@ -123,7 +123,7 @@ function level(v:DrawingView){
     if(envelope&&![envelope.gap,...envelope.edgeGaps].every(valid))flags.push('Wall gaps outside tolerance');
     if(outline.length<3||!outline.every(finite)||!tags.every(t=>inside(t.point,outline,scale)))flags.push('No usable polygon');
     const requirements=disciplines.map((discipline,i)=>({
-      discipline,marks:[] as string[],actions:unique(categories.map(a=>a.tasks[i]!)),
+      discipline,marks:[] as string[],candidates:[] as string[],concepts:[] as string[],actions:unique(categories.map(a=>a.tasks[i]!)),
       basis:categories.map(a=>a.name)
     }));
     const water=flags.length?undefined:categories.some(a=>a.name==='Kitchen')?domesticRules.kitchen:
@@ -132,11 +132,20 @@ function level(v:DrawingView){
   });
   const unassigned:string[]=[];
   for(const mark of g?.marks??[]){
-    if(mark.mode!=='block')continue;
+
     const index=tradeCodes.findIndex(code=>code===mark.trade);
+    if(mark.mode==='concept'){
+      const owners=spaces.filter(s=>s.handles.includes(mark.handle));
+      if(owners.length===1)owners[0]!.requirements[index]?.concepts.push(mark.code+' · '+mark.handle);
+      continue;
+    }
     const matches=spaces.filter(s=>s.outline.length&&inside(mark.point,s.outline,scale));
     const row=matches.length===1?matches[0]?.requirements[index]:undefined;
-    if(!row||matches[0]!.flags.length){unassigned.push(mark.handle);continue;}
+    if(!row||matches[0]!.flags.length||!checksOk||!grid){
+      if(row)row.candidates.push(mark.code+' · '+mark.handle);
+      unassigned.push(mark.handle);
+      continue;
+    }
     row.marks.push(mark.code+' · '+mark.handle);
   }
   if(unassigned.length)holds.push(unassigned.length+' CAD symbols need room assignment');

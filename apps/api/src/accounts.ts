@@ -158,7 +158,7 @@ export function registerAccounts(app: FastifyInstance, options: AccountOptions) 
         .where(and(sql`lower(${users.email}) = ${input.email}`, eq(users.active, true)));
       if (account && sendLink) {
         const token = await createPasswordLink(db, secret, 'reset', account.id, input.requestId);
-        await sendLink({ to: input.email, kind: 'reset', token, requestId: input.requestId, signal });
+        await sendLink({ userId: account.id, to: input.email, kind: 'reset', token, requestId: input.requestId, signal });
       }
     } catch {
       request.log.error('Password reset email could not be delivered');

@@ -449,7 +449,15 @@ def floor_regions(drawing, visible, project, exterior=False):
                 if e.mcount!=1:continue
                 if re.search(r"\b(?:ELEVATOR|LIFT) DOORS?\b",re.sub("[^A-Z]+"," ",e.dxf.name.upper())):
                     box=bbox.extents([e],fast=True)
-                    if box.has_data:elevator_doors.append((handle,xy(box.extmin),xy(box.extmax)))
+                    # Trace visible physical door linework before falling back to
+                    # an uncertain jamb seam. Keep insert edges out of wall spans.
+                    native=[part for part in e.virtual_entities() if part.dxf.layer.upper()=="A-DOOR"
+                            and part.dxftype() in ("LINE","ARC") and visible(part)]
+                    if len(native)>=3:
+                        counts=[len(row) for row in straight]
+                        for part in native:add(part,handle)
+                        for row,count in zip(straight,counts):del row[count:]
+                    elif box.has_data:elevator_doors.append((handle,xy(box.extmin),xy(box.extmax)))
                 frame=[p for p in e.virtual_entities() if p.dxftype()=="LINE" and
                        p.dxf.layer.upper()=="A-DOOR-FRAM" and visible(p)]
                 if not frame:continue
@@ -761,7 +769,7 @@ def partition_witnesses(group, marks, walls, handles, scale):
     # A clear route to one numbered tag must also be blocked by distinct
     # wall faces toward every rival. A tangent or endpoint proves nothing.
     from shapely import LineString, Point, STRtree
-    if len(group)<2 or not all(h.get("compartment") and h.get("apartment") for h in group):
+    if not 2<=len(group)<=32 or not all(h.get("anchor") and h.get("number") and h.get("apartment") for h in group):
         return
     if len({h["apartment"] for h in group})!=1 or len({h["number"] for h in group})!=len(group):
         return
@@ -794,8 +802,8 @@ def partition_witnesses(group, marks, walls, handles, scale):
                 return None
         return proof
     for m in marks:
-        owner=m.get("zoneOwner")
-        if not owner or owner!=m.get("pathOwner") or not any(h["handle"]==owner for h in group):
+        owner=m.get("pathOwner")
+        if not owner or owner!=m.get("zoneOwner",owner) or not any(h["handle"]==owner for h in group):
             continue
         proof=verify(m["point"],owner)
         if proof and len(proof)>=2 and ("strokeCenter" not in m or verify(m["strokeCenter"],owner)):

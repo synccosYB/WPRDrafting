@@ -50,3 +50,13 @@ test('one saved view generates four review sheets and enforces the dimension gat
   view.geometry.building.checks.pop();
   assert.equal(generate(),null);
 });
+
+test('wall-band plumbing stays held without becoming a transit hub',()=>{
+  const g:Geometry={...data,mmPerPoint:1,walls:[[{x:10,y:2},{x:10,y:50}]],
+    marks:[0,10,20].map((x,i)=>({handle:String(i),point:{x,y:0},code:'SK',mode:'block',trade:'P',source:'sink'}))};
+  const plan=drawTrade(g,0,sheet)!;
+  assert.equal(plan.routing.branches.length,2);
+  assert.equal(plan.routing.branches.some(b=>b.from==='1'),false);
+  assert.ok(plan.checks.some(c=>c.ends.some(e=>e.handle==='1')));
+  assert.deepEqual(plan.routing.omitted,[]);
+});

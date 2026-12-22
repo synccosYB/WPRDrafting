@@ -33,6 +33,22 @@ class TradePlanTests(unittest.TestCase):
         self.assertAlmostEqual(a['area'],12)
         self.assertEqual(len(model.query("LINE")),6)
 
+    def test_native_elevator_return_accounts_for_seam(self):
+        doc=ezdxf.new()
+        doc.header["$INSUNITS"]=4
+        model=doc.modelspace()
+        for a,b in [((0,0),(6000,0)),((6000,0),(6000,4000)),((6000,4000),(0,4000)),
+                    ((0,4000),(0,0)),((3000,0),(3000,1800)),((3000,1850),(3000,4000))]:
+            model.add_line(a,b,dxfattribs={"layer":"A-WALL"})
+        door=doc.blocks.new("ELEVATOR_DOORS1")
+        for a,b in [((0,0),(100,0)),((100,0),(100,50)),((100,50),(0,50))]:
+            door.add_line(a,b,dxfattribs={"layer":"A-DOOR"})
+        model.add_blockref(door.name,(3000,1800),dxfattribs={"layer":"A-DOOR"})
+        locate=renderer.floor_regions(doc,lambda e:True,lambda p:dict(x=p.x,y=p.y))
+        left=locate(renderer.Vec2(1000,1000))
+        self.assertAlmostEqual(left["area"],12.005)
+        self.assertFalse(left["doors"])
+
     def test_visible_blocks_only_and_no_accessory_substitution(self):
         doc=ezdxf.new()
         model=doc.modelspace()

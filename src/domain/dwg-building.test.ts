@@ -203,3 +203,19 @@ test('review traces never become approved boundaries or clear room areas',()=>{
   g.building!.checks[0]!.delta=2.001;
   assert.equal(level().assignments.length,0);
 });
+
+test('shared room ownership requires wall witnesses without releasing shared area',()=>{
+  const a={...tag,point:{x:20,y:50},anchor:{x:20,y:50},tagHandle:'T',number:'3A01',apartment:'3A',bubble:'U'};
+  const b={...a,point:{x:80,y:50},anchor:{x:80,y:50},tagHandle:'S',number:'3A02',handle:'B'};
+  const v=sample('3',[a,b]),g=v.geometry!;
+  g.units=[];
+  g.wallHandles=['1','2'];
+  g.walls=[45,55].map(x=>[{x,y:0},{x,y:120}]);
+  const mark={trade:'P',code:'SK',mode:'block',handle:'X',point:{x:25,y:50},pathOwner:'A',partitions:['1','2']};
+  g.marks=[mark];
+  const level=()=>assemble([v]).levels[0]!;
+  assert.equal(level().assignments[0]?.held,false);
+  assert.ok(level().spaces.every(s=>s.flags.includes('Shared outline')));
+  mark.partitions=['1'];
+  assert.equal(level().assignments[0]?.held,true);
+});

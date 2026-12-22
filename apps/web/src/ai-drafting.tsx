@@ -177,7 +177,8 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
         </li>)}
       </ul>}
     </details>}
-    {questions.length > 0 && <fieldset><legend>Open questions</legend>
+    {questions.length > 0 && <fieldset style={{minWidth:0}}><legend>Open questions</legend>
+      <p>{questions.filter((_,i)=>resolutions[i]?.trim()).length} of {questions.length} answered. Explain any item you cannot verify.</p>
       {questions.map((question, i) => {
         const note = referenceReviewNote(question, references);
         const ids = new Set(question.match(/\bR\d+\b/g));
@@ -186,10 +187,17 @@ function FixtureChoices({ job, url, session, blocked, setPreview, onStage }: {
         {note ? <details open><summary>Original batch observation</summary>{question}</details> : <span>{question}</span>}
         {references?.sheets.filter(s => ids.has(s.reference)).map(s =>
           <a key={s.reference} href={s.href} target="_blank" rel="noreferrer" title={s.label}>Open {s.reference} </a>)}
-        <input aria-label={`Resolve question ${i + 1}`} maxLength={500} placeholder="Answer or explain why you dismissed it"
-          disabled={blocked||advisory} value={resolutions[i] ?? ''}
+        <textarea rows={3} style={{width:"100%",boxSizing:"border-box",resize:"vertical"}} aria-label={`Resolve question ${i + 1}`} maxLength={500} placeholder="Answer or explain why you dismissed it"
+          disabled={blocked||write.busy} value={resolutions[i] ?? ''}
           onChange={(event) => setResolutions({ ...resolutions, [i]: event.target.value })} />
       </div>; })}
+      <button type="button" disabled={blocked||write.busy||!!clean||!questions.every((_,i)=>resolutions[i]?.trim())}
+        onClick={()=>void write.run<NonNullable<AiJobView['reviewDraft']>>(
+          `${url}/${job.id}/review-draft`, {version:saved?.version??0,choices,resolutions,note},draft=>setSaved(draft))}>
+        {write.busy?'Saving…':'Submit answers'}</button>
+      {blocked?<p>Answers unavailable. Check the analysis status and finish any pending edits.</p>:
+        clean && questions.every((_,i)=>resolutions[i]?.trim())?<p role="status">Answers saved to this analysis. No drawing edits applied.</p>:
+        <small>Saves your answers with this review. No AI rerun or drawing changes.</small>}
     </fieldset>}
     {fixtures.length === 0 && <p>No fixtures were detected. Check the plan before relying on this result.</p>}
     {fixtures.map((fixture, i) => <fieldset key={i}>

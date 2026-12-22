@@ -124,7 +124,6 @@
 .narrow-only, .narrow-only.narrow-only { display:none; }
 @media (max-width:940px) {
   .narrow-only.narrow-only { display:inline-flex; }
-  .split-page .app-fixed { height:auto; }
   .split { grid-template-columns:minmax(0,1fr); grid-template-rows:auto; overflow:auto; }
   .split-side { overflow:visible; border-right:0; border-bottom:1px solid var(--line); }
   .split-main { overflow:visible; padding:16px; }
@@ -144,6 +143,9 @@
 
 /* Riser schedule */
 .schedule-page { display:flex; flex-direction:column; gap:22px; }
+.schedule-page>* { flex:none; }
+.schedule-scroll { display:flex; flex-direction:column; gap:22px; }
+.schedule-scroll>* { flex:none; }
 .schedule-page .diagram { background:#fff; border:1px solid var(--line); border-radius:var(--panel-radius); padding:20px 24px; overflow-x:auto; }
 .schedule-page .diagram svg { display:block; width:100%; height:auto; min-width:560px; }
 .schedule-page .sheet-table { background:#fff; border:1px solid var(--line); border-radius:var(--panel-radius); overflow:hidden; }
@@ -152,6 +154,14 @@
 .schedule-page .totals { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px 32px; padding:14px 16px; background:var(--subtle); }
 .schedule-page .totals b { font-family:var(--mono); font-weight:600; margin-left:8px; }
 .schedule-page .issues { margin:0; padding:14px 16px 14px 34px; border-radius:4px; }
+
+@media (min-width:941px) and (min-height:640px) {
+  .schedule-page .schedule-scroll { flex:1 1 0; min-height:0; overflow:auto; }
+  .auto-drafting>.page-head, .auto-drafting .drafts-head { flex:none; }
+  .auto-drafting>:has(.drafts), .auto-drafting .drafts { flex:1 1 0; min-height:0; display:flex; flex-direction:column; }
+  .auto-drafting .drafts-grid { flex:1 1 0; min-height:0; grid-template-rows:minmax(0,1fr); align-items:stretch; }
+  .auto-drafting .drafts-grid>* { min-height:0; overflow:auto; grid-auto-rows:max-content; align-content:start; }
+}
 
 /* Auto drafting */
 .auto-drafting { display:flex; flex-direction:column; gap:24px; overflow-wrap:anywhere; }

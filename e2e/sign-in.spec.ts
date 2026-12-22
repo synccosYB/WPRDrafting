@@ -83,7 +83,17 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
     await sections.getByRole('link',{name,exact:true}).click();
     await expect(sections.locator('[aria-current=page]')).toHaveText(name);
     expect(await page.locator('body').evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+    expect(await page.evaluate(()=>document.documentElement.scrollHeight-innerHeight)).toBeLessThanOrEqual(0);
   }
+  // Only the content scrolls: the last floor is reachable and the project row has not moved.
+  const bar=await sections.boundingBox();
+  await stack.first().hover();
+  await page.mouse.wheel(0,2000);
+  await expect(stack.first()).not.toBeInViewport();
+  await stack.last().scrollIntoViewIfNeeded();
+  await expect(stack.last()).toBeInViewport();
+  expect(await sections.boundingBox()).toEqual(bar);
+  expect(await page.evaluate(()=>scrollY)).toBe(0);
   await page.goto(`/projects/${privateProject}`);
   await expect(page.getByRole('alert')).toContainText('Project was not found');
   if (phone) await page.getByRole('button', { name: 'Open workspace menu' }).click();

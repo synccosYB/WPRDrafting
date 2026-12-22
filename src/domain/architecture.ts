@@ -23,7 +23,7 @@ const rules: [string,RegExp,Tasks][] = [
     'Check dedicated exhaust and pressure separation',
     'Check compactor supply, disconnect and lighting',
     'Review waste storage, chute and enclosure protection']],
-  ['Wet area',/\b(WC|TOILET|BATH(?:ROOM)?|LAVATORY|RESTROOM|SHOWER|LAUNDRY|WASHER)\b/,[
+  ['Wet area',/\b(WC|TOILET|POWDER|WET BAR|W\/D|BATH(?:ROOM)?|LAVATORY|RESTROOM|SHOWER|LAUNDRY|WASHER)\b/,[
     'Locate fixtures and verify water, traps, vents and waste paths',
     'Check exhaust discharge and make-up air',
     'Review wet-area protection and appliance circuits',
@@ -33,12 +33,12 @@ const rules: [string,RegExp,Tasks][] = [
     'Confirm cooking equipment, hood and replacement air',
     'Review appliance loads and counter circuits',
     'Check cooking hazards and hood coordination']],
-  ['Circulation',/\b(STAIR(?:S|WELL)?|LOBBY|HALLWAY|CORRIDOR|FOYER|ELEVATOR|ELEV)\b/,[
+  ['Circulation',/\b(STAIR(?:S|WELL)?|LOBBY|HALLWAY|CORRIDOR|VESTIBULE|GALLERY|FOYER|ELEVATOR|ELEV)\b/,[
     'Review pit drainage, riser access and cleanout locations',
     'Review smoke control and shaft pressure boundaries',
     'Review exit signs, egress lighting and elevator power',
     'Review landing, shaft and lobby protection']],
-  ['Occupied area',/\b(BEDROOM|LIVING|OFFICE|GYM|LOUNGE|RETAIL|RECREATION|COMMERCIAL|AMENITY)\b/,[
+  ['Occupied area',/\b(BEDROOM|DINING ROOM|STUDY|FAMILY|LIVING|OFFICE|GYM|LOUNGE|RETAIL|RECREATION|COMMERCIAL|AMENITY)\b/,[
     'Check occupant demand and fixture access',
     'Determine occupancy, heating, cooling and ventilation inputs',
     'Review receptacles, lighting and connected loads',
@@ -48,7 +48,7 @@ const rules: [string,RegExp,Tasks][] = [
     'Review enclosure ventilation and access',
     'Check monitoring, pump loads and controls if applicable',
     'Review access and separation from fire water storage']],
-  ['Storage',/\b(STORAGE|MAIL ROOM)\b/,[
+  ['Storage',/\b(STORAGE|WIC|CLOSET|DRESSING|MAIL ROOM)\b/,[
     'Check drainage exposure and overhead piping restrictions',
     'Check ventilation and stored materials',
     'Review lighting and any charging equipment',
@@ -101,18 +101,25 @@ export function rooms(a:Assessment){
 }
 
 function projected(room:Envelope,grid:Grid){
-  if(room.points.length!==4||grid.transform.status!=='confirmed')return null;
+  if(room.points.length!==4||grid.transform.status!=='confirmed'||!(grid.transform.scale>0)||
+    ![room.width,room.depth].every(v=>Number.isFinite(v)&&v>0)||
+    room.edgeGaps.length!==4||![room.gap,...room.edgeGaps].every(v=>Number.isFinite(v)&&v>=0))return null;
   const p=room.points.map(v=>sheetToWorldRaw(v,grid.transform));
   for(let i=0;i<4;i++){
     const a=p[i]!, b=p[(i+1)%4]!;
     const delta=Math.abs(Math.hypot(a.x-b.x,a.y-b.y)-(i%2===0?room.width:room.depth));
     if(!Number.isFinite(delta)||delta>gridToleranceMm)return null;
   }
+  // A skewed or self-crossing quadrilateral may have all four expected lengths.
+  for(const i of [0,1]){
+    const a=p[i]!,b=p[i+2]!;
+    if(Math.abs(Math.hypot(a.x-b.x,a.y-b.y)-Math.hypot(room.width,room.depth))>gridToleranceMm)return null;
+  }
   return p;
 }
 
 export function registeredOutline(room:Envelope,grid:Grid){
-  return room.gap>gridToleranceMm?null:projected(room,grid);
+  return Math.max(room.gap,...room.edgeGaps)>gridToleranceMm?null:projected(room,grid);
 }
 
 function faces(room:Envelope,grid:Grid){
@@ -146,7 +153,15 @@ export function compareRooms(a:Assessment,b:Assessment){
         (close(x.start,y.start)&&close(x.end,y.end))||(close(x.start,y.end)&&close(x.end,y.start)))).length;
       return count?[r.name+' ↔ '+s.name+' · '+count+' aligned wall faces']:[];
     }));
-    pairs.push({shafts:shaftChecks(a,b,g,h),walls,name:g.name+' ↔ '+h.name,matches,blocked:[...left,...right].filter(r=>!r.xy).length});
+    const repeated=left.flatMap(r=>{
+      if(!r.xy)return [];
+      const candidates=right.filter(s=>s.xy&&s.category===r.category&&cornerError(r.xy!,s.xy)<=gridToleranceMm);
+      if(candidates.length!==1)return [];
+      const target=candidates[0]!;
+      if(left.filter(t=>t.xy&&t.category===target.category&&cornerError(t.xy,target.xy!)<=gridToleranceMm).length!==1)return [];
+      return [r.name+' ↔ '+target.name];
+    });
+    pairs.push({repeated,shafts:shaftChecks(a,b,g,h),walls,name:g.name+' ↔ '+h.name,matches,blocked:[...left,...right].filter(r=>!r.xy).length});
   }
   return pairs;
 }
@@ -182,6 +197,58 @@ function shaftType(label:string){
   return /\bSHAFT\b/i.test(label)?'Shaft':'';
 }
 
+// Match corners in perimeter order, allowing a different start and winding.
+function cornerError(a:Point[],b:Point[]){
+  let best=Infinity;
+  for(let start=0;start<4;start++)for(const direction of [1,-1]){
+    let worst=0;
+    for(let i=0;i<4;i++){
+      const x=a[i]!,y=b[(start+direction*i+4)%4]!;
+      worst=Math.max(worst,Math.hypot(x.x-y.x,x.y-y.y));
+    }
+    best=Math.min(best,worst);
+  }
+  return best;
+}
+
+export type BuildingEvidence={
+  checks:{handle:string;label:string;delta:number|null}[];
+  restrictions:{handle:string;layer:string;start:Point;end:Point}[];
+  notes:{handle:string;text:string;point:Point}[];
+};
+export function buildingReview(a:Assessment,e?:BuildingEvidence){
+  const issues:string[]=[];
+  const traced=spaces(a);
+  if(a.unmatched)issues.push(a.unmatched+' unclassified labels. Check for missing rooms.');
+  if(!traced.regions.length)issues.push('No traced spaces');
+  for(const name of traced.unresolved)issues.push(name+' · missing boundary');
+  for(const {region:r,names} of traced.regions){
+    const flags=[];
+    if(r.supplemental)flags.push('supplemental edges');
+    if(names.length!==1)flags.push('shared outline');
+    if(!r.walls.length)flags.push('no wall references');
+    if(r.doors.length)flags.push('verify door bridges '+r.doors.map(d=>d.handle).join(', '));
+    if(r.printed.length>1||r.printed.some(t=>Math.round(r.area/0.09290304)!==t.sqft))flags.push('check printed area');
+    if(flags.length)issues.push(names.join(', ')+' · '+flags.join(', '));
+  }
+  const checks=e?.checks??[];
+  const unknown=checks.filter(c=>c.delta===null||!Number.isFinite(c.delta)||c.delta<0);
+  const failed=checks.filter(c=>c.delta!==null&&Number.isFinite(c.delta)&&c.delta>gridToleranceMm);
+  if(!checks.length)issues.push('No visible linear dimensions to check');
+  for(const c of unknown)issues.push(c.handle+' · '+(c.label||'blank dimension')+' · verify manually');
+  for(const c of failed)issues.push(c.handle+' · '+c.label+' · '+c.delta!.toFixed(6)+' mm absolute difference');
+  if(!a.grids.some(g=>g.transform.status==='confirmed'))issues.push('Confirm the floor grid before comparing levels');
+  const layers=new Map<string,Set<string>>();
+  for(const r of e?.restrictions??[]){
+    const handles=layers.get(r.layer)??new Set<string>();
+    handles.add(r.handle);
+    layers.set(r.layer,handles);
+  }
+  if(!layers.size)issues.push('No structural linework identified. Obtain structural references.');
+  if(!e?.notes.length)issues.push('No height notes found. Confirm ceiling, slab and beam elevations.');
+  return {issues,failed,unknown,checked:checks.length-unknown.length,layers,hold:true as const};
+}
+
 export function shaftChecks(a:Assessment,b:Assessment,g:Grid,h:Grid){
   if(g.root!==h.root||g.floorId===h.floorId)return [];
   const result:string[]=[];
@@ -189,16 +256,25 @@ export function shaftChecks(a:Assessment,b:Assessment,g:Grid,h:Grid){
     const x=tags(a).filter(e=>shaftType(e.reason)===type);
     const y=tags(b).filter(e=>shaftType(e.reason)===type);
     if(!x.length&&!y.length)continue;
-    if(x.length!==1||y.length!==1){
-      result.push(type+' · '+x.length+' ↔ '+y.length+' tags. Missing or ambiguous pairing.');continue;
+    const left=x.map(t=>t.room&&registeredOutline(t.room,g));
+    const right=y.map(t=>t.room&&registeredOutline(t.room,h));
+    const linked=new Set<number>();
+    for(const [i,p] of left.entries()){
+      const name=type+' · '+x[i]!.handle;
+      if(!p){result.push(name+' · Opening or wall evidence unresolved.');continue;}
+      const matches=right.flatMap((q,j)=>q&&cornerError(p,q)<=gridToleranceMm?[j]:[]);
+      const j=matches[0];
+      if(j===undefined||matches.length!==1||left.filter(v=>v&&cornerError(v,right[j]!)<=gridToleranceMm).length!==1){
+        if(left.length===1&&right.length===1&&right[0]){
+          result.push(name+' ↔ '+y[0]!.handle+' · Exceeds 2 mm · '+cornerError(p,right[0]).toFixed(3)+' mm');
+          linked.add(0);
+        }else result.push(name+' · Missing or ambiguous pairing.');
+        continue;
+      }
+      linked.add(j);
+      result.push(name+' ↔ '+y[j]!.handle+' · '+cornerError(p,right[j]!).toFixed(3)+' mm · Within 2 mm · review required');
     }
-    const l=x[0]!.room,r=y[0]!.room;
-    const p=l&&projected(l,g),q=r&&projected(r,h);
-    if(!p||!q){result.push(type+' · Insufficient registered wall evidence.');continue;}
-    const errors=p.map(v=>Math.min(...q.map(w=>Math.hypot(v.x-w.x,v.y-w.y))));
-    const worst=Math.max(...errors,...q.map(v=>Math.min(...p.map(w=>Math.hypot(v.x-w.x,v.y-w.y)))));
-    const status=worst>gridToleranceMm?'Exceeds 2 mm':l!.gap>gridToleranceMm||r!.gap>gridToleranceMm?'Opening unresolved':'Within 2 mm · review required';
-    result.push(type+' · '+x[0]!.handle+' ↔ '+y[0]!.handle+' · max XY corner difference '+worst.toFixed(3)+' mm · '+status);
+    y.forEach((t,j)=>{if(!linked.has(j))result.push(type+' · '+t.handle+' on second floor · Missing or ambiguous pairing.');});
   }
   if(!result.length)result.push('No shaft tags identified. Verify shaft locations.');
   return result;

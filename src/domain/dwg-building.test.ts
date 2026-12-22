@@ -50,3 +50,14 @@ test('openings require independent XY and dimensional evidence at 2 mm',()=>{
     assert.equal(assemble([a,sample('c',[opening],d)]).comparisons[0]!.checked,false);
   }
 });
+test('failed measurements keep block candidates separate from label proposals',()=>{
+  const v=sample('a',[tag],2.0001);
+  v.geometry!.marks=[
+    {mode:'block',point:tag.point,code:'WC',handle:'XY',trade:'P'},
+    {mode:'concept',point:tag.point,code:'SP',handle:'A',trade:'FP'}
+  ];
+  const rows=assemble([v]).levels[0]!.spaces[0]!.requirements;
+  assert.deepEqual(rows[0]!.candidates,['WC · XY']);
+  assert.deepEqual(rows[3]!.concepts,['SP · A']);
+  assert.ok(rows.every(r=>!r.marks.length));
+});

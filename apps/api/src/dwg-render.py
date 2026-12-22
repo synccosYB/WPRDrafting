@@ -386,13 +386,13 @@ def room_finder(drawing, visible, project):
 
 
 def floor_regions(drawing, visible, project, exterior=False):
-    """Trace native wall faces in millimetres. Door bridges are hypotheses only."""
+    """Trace native faces and exact opening spans in model millimetres."""
     from shapely import LineString, Point, STRtree, get_parts, polygonize, union_all
     from ezdxf import bbox
     mm = MM_PER_UNIT.get(drawing.header.get("$INSUNITS"))
     if not mm:
         return lambda p: None
-    elevator_doors=[]
+    frames={}
     edges, handles, arcs, doors, straight = [], [], set(), [], [[], []]
 
     def xy(p):
@@ -434,12 +434,18 @@ def floor_regions(drawing, visible, project, exterior=False):
         handle=e.dxf.handle
         sources[handle]=layer
         if e.dxftype()=="INSERT":
-            if re.fullmatch(r"A-DOOR(?:-HDLN|-GLAZ)?",layer):
-                box=bbox.extents([e],fast=True)
+            if re.fullmatch(r"A-DOOR(?:-HDLN|-GLAZ)?",layer) or (layer=="A-DETL-GENF" and re.search(r"(?:^|[^A-Z])DOOR(?:[^A-Z]|$)",e.dxf.name.upper())):
+                if e.mcount!=1:continue
+                frame=[p for p in e.virtual_entities() if p.dxftype()=="LINE" and
+                       p.dxf.layer.upper()=="A-DOOR-FRAM" and visible(p)]
+                if not frame:continue
+                box=bbox.extents(frame,fast=True)
                 if box.has_data:
                     doors.append((handle,xy(box.extmin),xy(box.extmax)))
-                    if re.search(r"\b(?:ELEVATOR|LIFT) DOORS?\b",re.sub("[^A-Z]+"," ",e.dxf.name.upper())):
-                        elevator_doors.append(doors[-1])
+                    frames[handle]=[LineString([xy(p.dxf.start),xy(p.dxf.end)]) for p in frame]
+                    for part in frame:
+                        edges.append(LineString([xy(part.dxf.start),xy(part.dxf.end)]))
+                        handles.append(handle)
             elif layer in ("A-WALL","I-WALL","A-GLAZ","A-GLAZ-CURT","A-GLAZ-CWMG","S-COLS","A-COLS","A-FLOR-HRAL","C-PROP-LINE"):
                 for child in e.virtual_entities():
                     if child.dxf.layer!="0" and not visible(child):
@@ -461,47 +467,36 @@ def floor_regions(drawing, visible, project, exterior=False):
     if not edges:
         return lambda p: None
     bridges={}
-    # Require opposing wall ends and a single visible door block spanning the gap.
+    # A threshold must have two aligned wall ends at the exact extents of
+    # one visible door insert. Retain actual endpoints, never snap a wall.
     for axis,spans in enumerate(straight):
-        rows={}
-        for x,lo,hi in spans:
-            rows.setdefault(round(x,2),[]).append((lo,hi))
-        for x,row in rows.items():
-            end=None
-            for lo,hi in sorted(row):
-                if end is not None and 450<=lo-end<=2600:
-                    matches=[h for h,a,b in doors if a[axis]-60<=x<=b[axis]+60
-                             and a[1-axis]-80<=end and b[1-axis]+80>=lo
-                             and b[1-axis]-a[1-axis]<=lo-end+650]
-                    if not matches and 600<=lo-end<=1300:
-                        # Wide door families may include the entire swing. Require
-                        # one candidate at the opening; do not move either jamb.
-                        matches=[h for h,a,b in doors if a[axis]-100<=x<=b[axis]+100
-                                 and a[1-axis]-150<=(lo+end)/2<=b[1-axis]+150]
-                    if len(matches)==1:
-                        pts=[(x,y) if axis==0 else (y,x) for y in (end,lo)]
-                        bridges[len(edges)]=dict(handle=matches[0],width=lo-end)
-                        edges.append(LineString(pts))
-                        handles.append(matches[0])
-                end=hi if end is None else max(end,hi)
-    # Topology only. Use an elevator door footprint across collinear
-    # jamb seams. Never extend the physical wall or infer a penetration.
-    for handle,a,b in elevator_doors:
-        axis=0 if b[0]-a[0]<b[1]-a[1] else 1
-        if b[axis]-a[axis]>450 or b[1-axis]-a[1-axis]<600:
-            continue
-        rows={}
-        for x,lo,hi in straight[axis]:
-            if a[axis]<=x<=b[axis]:
-                rows.setdefault(round(x,2),[]).append((lo,hi))
-        for x,row in rows.items():
-            end=None
-            for lo,hi in sorted(row):
-                if end is not None and 2<lo-end<100 and a[1-axis]<=end<lo<=b[1-axis]:
-                    pts=[(x,y) if axis==0 else (y,x) for y in (end,lo)]
-                    edges.append(LineString(pts))
-                    handles.append(handle)
-                end=hi if end is None else max(end,hi)
+        ends=sorted((hi,x) for x,lo,hi in spans)
+        starts=sorted((lo,x) for x,lo,hi in spans)
+        from bisect import bisect_left, bisect_right
+        def near(values,y):
+            return values[bisect_left(values,(y-1.98,)):bisect_right(values,(y+1.98,math.inf))]
+        candidates={}
+        for handle,a,b in doors:
+            door=drawing.entitydb[handle]
+            if abs(math.sin(math.radians(door.dxf.rotation+90*(1-axis))))>1e-7:continue
+            lo,hi=a[1-axis],b[1-axis]
+            if not 450<=hi-lo<=2600:continue
+            for t,x in near(ends,lo):
+                if not a[axis]<=x<=b[axis]:continue
+                for u,y in near(starts,hi):
+                    if not a[axis]<=y<=b[axis] or abs(x-y)>1.98:continue
+                    if abs((u-t)-(hi-lo))>1.98:continue
+                    pts=((x,t),(y,u)) if axis==0 else ((t,x),(u,y))
+                    if len(candidates)>30000:raise ValueError("Split excessive door geometry.")
+                    candidates.setdefault(pts,set()).add(handle)
+        for pts,ids in candidates.items():
+            if len(ids)!=1:continue
+            handle=next(iter(ids))
+            error=max(min(line.distance(Point(pt)) for line in frames[handle]) for pt in pts)
+            if error>1.98:continue
+            bridges[len(edges)]=dict(handle=handle,width=math.dist(*pts),error=error)
+            edges.append(LineString(pts))
+            handles.append(handle)
     edge_index=STRtree(edges)
     # Leave room for rounding on the 0.01 mm topology grid.
     links=set()
@@ -672,6 +667,7 @@ def layer_visible(drawing, entity, frozen):
 def building_evidence(drawing, viewport, bounds, unit, mm, visible, project):
     # Layer names identify review candidates, never load capacity or clear height.
     restrictions, notes, checks = [], [], []
+    axes=[[],[]]
     for e in drawing.modelspace().query("LINE LWPOLYLINE TEXT MTEXT INSERT"):
         if not visible(e):
             continue
@@ -682,6 +678,12 @@ def building_evidence(drawing, viewport, bounds, unit, mm, visible, project):
                 pos = project(Vec2(e.dxf.insert))
                 if pos:
                     notes.append(dict(handle=e.dxf.handle, point=pos, text=value[:180]))
+        elif layer in ("S-GRID","A-GRID") and e.dxftype()=="LINE":
+            a,b=Vec2(e.dxf.start),Vec2(e.dxf.end)
+            if (b-a).magnitude*mm<1000:continue
+            for i in (0,1):
+                if abs(a[i]-b[i])*mm<.001 and len(axes[i])<256:
+                    axes[i].append((a[i],min(a[1-i],b[1-i]),max(a[1-i],b[1-i]),e.dxf.handle))
         elif re.fullmatch(r"[AS]-COLS|S-(?:BEAM|FRAM|WALL|SLAB)(?:-FULL)?", layer):
             for part in e.virtual_entities() if e.dxftype() in ("LWPOLYLINE","INSERT") else [e]:
                 if part.dxftype() != "LINE" or not visible(part):
@@ -711,7 +713,17 @@ def building_evidence(drawing, viewport, bounds, unit, mm, visible, project):
         checks.append(dict(viewport=v.handle,handle=dim["id"],label=label,delta=delta,measuredMm=dim["lengthMm"],display=display))
         if len(checks)>40000:
             raise ValueError("Too many viewport dimensions. Split the layout.")
-    return dict(restrictions=restrictions, notes=notes, checks=checks)
+    # Each native crossing retains both source handles. Never extrapolate
+    # beyond either segment or use a control from a different viewport.
+    controls=[]
+    if max(map(len,axes))<256 and len(axes[0])*len(axes[1])<=4096:
+        for x,y0,y1,h in axes[0]:
+            for y,x0,x1,k in axes[1]:
+                if x0<=x<=x1 and y0<=y<=y1:
+                    point=project(Vec2(x,y))
+                    if point:
+                        controls.append(dict(vertical=h,horizontal=k,point=point,model=dict(x=x*mm,y=y*mm)))
+    return dict(restrictions=restrictions, notes=notes, checks=checks,controls=controls)
 
 
 def unit_boundaries(drawing, visible, project, scale, labels):

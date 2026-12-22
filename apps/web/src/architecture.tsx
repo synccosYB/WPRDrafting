@@ -1,3 +1,4 @@
+import {Requirements} from './building-requirements.tsx';
 import {gridToleranceMm} from '../../../src/domain/grid-alignment.ts';
 import {domesticRules,type RoomLabel} from '../../../src/domain/domestic.ts';
 import {envelopeFields,type Envelope} from '../../../src/domain/vertical.ts';
@@ -78,6 +79,7 @@ function Review({path,sheets}:{path:string;sheets:Sheet[]}){
   const traced=spaces(data);
   const {sheet,areas,common,disciplines,unmatched}=data;
   return <>
+    <Requirements source={state.data} sheets={sheets} path={path.slice(0,path.lastIndexOf("/"))}/>
     {views.length>1&&<>
       <label className="form-field">Drawing view
         <select value={primary?0:view} onChange={e=>{setView(Number(e.target.value));setOther('');}}>
@@ -398,3 +400,4 @@ function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomL
     </details>
   </section>;
 }
+

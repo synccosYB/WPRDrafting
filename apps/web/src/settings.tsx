@@ -12,7 +12,7 @@ type Change = { id: string; actor: string; oldValue: Record<string, unknown>; ne
 
 const states=['All statuses','Active','Invited','Inactive'];
 function statusOf(u:User){return !u.active?'Inactive':u.invited?'Invited':'Active'}
-type Panel={kind:'invite'}|{kind:'actions'|'history';id:string};
+type Panel={kind:'invite'}|{kind:'actions'|'edit'|'history';id:string};
 export function Settings(props:Props){
   const {actor}=props;
   const menu=useRef<HTMLDialogElement>(null);
@@ -26,6 +26,7 @@ export function Settings(props:Props){
   const [page,turn]=useState(0);
   const [size,resize]=useState(5);
   const [panel,open]=useState<Panel>();
+  const [address,setAddress]=useState('');
   const [notice,notify]=useState('');
   const users=directory.data??[];
   const current=panel&&panel.kind!=='invite'?users.find(u=>u.id===panel.id):undefined;
@@ -102,22 +103,40 @@ export function Settings(props:Props){
           <div className="row"><button aria-label="Previous page" disabled={!index} onClick={()=>turn(index-1)}>‹</button><b>{index+1} / {pages}</b><button aria-label="Next page" disabled={index+1>=pages} onClick={()=>turn(index+1)}>›</button></div></div>
       </section>
       <dialog ref={modal} className="user-dialog" aria-labelledby="dialogTitle" onCancel={e=>{if(write.busy)e.preventDefault()}} onClose={()=>{open(undefined);write.clearError()}}>
-        <div className="row spread"><h2 id="dialogTitle">{panel?.kind==='invite'?'Invite a drafter':panel?.kind==='history'?'Change history':current?.name}</h2>
+        <div className="row spread"><h2 id="dialogTitle">{panel?.kind==='invite'?'Invite a drafter':panel?.kind==='edit'?'Edit user':panel?.kind==='history'?'Change history':current?.name}</h2>
         <button className="plain" aria-label="Close" disabled={write.busy} onClick={()=>modal.current?.close()}><Icon k="x"/></button></div>
         {panel?.kind==='invite'?<form className="choices2" onSubmit={invite}>
           <label>Name<input required name="name" maxLength={120}/></label><label>Email<input required name="email" type="email"/></label>
           <small>The drafter will receive a one-time link to create a password within 24 hours.</small>
           <button disabled={write.busy} className="primary">Send invitation</button></form>:current&&<>
+          {panel?.kind==='edit'?<form className="choices2" onSubmit={e=>{
+            e.preventDefault();
+            const data=new FormData(e.currentTarget);
+            const {name,email,role,active,invited,version}=current;
+            void write.run<{message:string}>('/users/'+current.id+'/profile',{
+              name:data.get('name'),email:address,role:data.get('role'),canReviewDrawings:data.has('review'),
+              previous:{name,email,role,active,invited},version
+            },result=>{modal.current?.close();notify(result.message);reset();directory.reload()});
+          }}>
+            <label>Name<input name="name" defaultValue={current.name} required maxLength={120}/></label>
+            <label>Email<input type="email" value={address} onChange={e=>setAddress(e.target.value)} required maxLength={254}/></label>
+            <label>Role<select name="role" defaultValue={current.role}><option value="drafter">Drafter</option><option value="admin">Administrator</option></select></label>
+            <label className="flag"><input type="checkbox" name="review" defaultChecked={current.canReviewDrawings}/> Review and approve drawings</label>
+            {address.trim().toLowerCase()!==current.email&&<small role="status">Changing email ends all sessions and invalidates the password and previous links. {current.active?'An activation link will go to the new address.':'This account stays inactive until reactivated and invited again.'}</small>}
+            <button className="primary" disabled={write.busy}>{current.active&&address.trim().toLowerCase()!==current.email?'Save and send activation':'Save changes'}</button>
+          </form>:<>
           {(current.invited||current.inviteDelivery)&&<small>Invitation email · {current.inviteDelivery??'Delivery unknown'} · {current.invited?'Awaiting activation':'Activated'}</small>}
           <p>{panel?.kind==='history'&&current.name+' · '}{current.email}</p>
           {panel?.kind==='history'?<History path={'/users/'+current.id}/>:<div className="choices2">
             <small>{current.isSuperAdmin?'SyncCOS Super Admin':current.role==='admin'?'Administrator':'Drafter'} · {statusOf(current)}</small>
+            {current.id!==actor.id&&!current.isSuperAdmin&&<button onClick={()=>{setAddress(current.email);present({kind:'edit',id:current.id})}}>Edit user</button>}
             <button onClick={()=>open({kind:'history',id:current.id})}>Change history</button>
             {current.active&&!current.invited&&(!current.isSuperAdmin||actor.isSuperAdmin)&&
               <button disabled={write.busy} onClick={()=>save('/users/'+current.id+'/send-reset',{},'Password reset submitted. The link expires in 30 minutes.')}>Send password reset</button>}
             {current.active&&current.invited&&<button disabled={write.busy} onClick={()=>save('/users/'+current.id+'/invite',{},'New invitation submitted. Use the latest email.')}>Resend invitation</button>}
             {current.id!==actor.id&&!current.isSuperAdmin&&<button disabled={write.busy} onClick={()=>save('/users/'+current.id,{role:current.role,active:!current.active})}>{current.active?'Deactivate':'Reactivate'} account</button>}
           </div>}
+          </>}
         </>}
         {write.error&&<p role="alert" className="error">{write.error}</p>}
       </dialog>
@@ -130,8 +149,8 @@ function History({ path }: { path: string }) {
   if (!state.data.length) return <p>No changes recorded.</p>;
   return <ul>{state.data.map((change) => <li key={change.id}>
     {dateFormat.format(new Date(change.createdAt))} · {change.actor}
-    <ul>{Object.entries(change.newValue).filter(([key]) => key !== 'version').map(([key, value]) =>
-      <li key={key}>{key === 'canReviewDrawings' ? 'Review permission' : key === 'role' ? 'Role' : 'Active'} changed from {String(change.oldValue[key])} to {String(value)}.</li>
+    <ul>{Object.entries(change.newValue).filter(([key]) => key !== 'version' && change.oldValue[key]!==change.newValue[key]).map(([key, value]) =>
+      <li key={key}>{key === 'canReviewDrawings' ? 'Review permission' : key === 'role' ? 'Role' : key==='name'?'Name':key==='email'?'Email':'Active'} changed from {String(change.oldValue[key])} to {String(value)}.</li>
     )}</ul>
   </li>)}</ul>;
 }

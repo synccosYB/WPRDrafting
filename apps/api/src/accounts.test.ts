@@ -211,6 +211,26 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   assert.equal((await post('/auth/reset', { token: reset.token, password: 'A changed fixture passphrase' })).statusCode, 200);
   assert.equal((await get('/auth/session', drafterCookie)).statusCode, 401);
   assert.equal((await post('/auth/sign-in', { ...worker, password: workerPassword })).statusCode, 401);
+  const profilePath='/users/'+inviteRequest+'/profile';
+  const profileEdit={name:'Updated drafter',email:'replacement@example.invalid',role:'drafter',
+    previous:{...worker,role:'drafter',active:true,invited:false},canReviewDrawings:false,version:1,requestId:randomUUID()};
+  const currentLogin=await post('/auth/sign-in',{email:worker.email,password:'A changed fixture passphrase'});
+  const beforeCookie=String(currentLogin.headers['set-cookie']).split(';')[0]!;
+  assert.equal((await post(profilePath,profileEdit,beforeCookie)).statusCode,403);
+  assert.equal((await post(profilePath,{...profileEdit,email:admin.email},adminCookie)).statusCode,409);
+  assert.equal((await post(profilePath,profileEdit,adminCookie)).statusCode,200);
+  const activation=delivered.at(-1)!;
+  assert.equal(activation.to,profileEdit.email);
+  assert.equal(activation.kind,'invite');
+  assert.equal((await get('/auth/session',beforeCookie)).statusCode,401);
+  assert.equal((await post(profilePath,{...profileEdit,requestId:randomUUID()},adminCookie)).statusCode,409);
+  assert.equal((await post('/auth/reset',{token:activation.token,password:workerPassword})).statusCode,200);
+  const updatedLogin=await post('/auth/sign-in',{email:profileEdit.email,password:workerPassword});
+  assert.equal(updatedLogin.statusCode,200);
+  const updatedUser=(await get('/auth/session',String(updatedLogin.headers['set-cookie']).split(';')[0]!)).json();
+  assert.equal(updatedUser.id,inviteRequest);
+  assert.equal(updatedUser.name,profileEdit.name);
+  assert.equal(updatedUser.canReviewDrawings,false);
   // This test database is isolated. No production credentials or requests.
   const now=Date.UTC(2026,11,23);
   const day=Date.UTC(2026,11,22)/1000;

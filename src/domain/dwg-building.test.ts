@@ -165,3 +165,25 @@ test('a verified threshold does not waive the 2 mm door error limit',()=>{
   a.region!.doors[0]!.error=2.001;
   assert.ok(assemble([v]).levels[0]!.spaces[0]!.flags.includes('Wall gaps outside tolerance'));
 });
+
+test('fixture separation requires matching physical walls and apartment tags without allocating area',()=>{
+  const a={...tag,point:{x:20,y:50},anchor:{x:20,y:50},tagHandle:'T',compartment:true,number:'3A01',apartment:'3A',bubble:'U'};
+  const b={...a,point:{x:80,y:50},anchor:{x:80,y:50},tagHandle:'S',number:'3A02',handle:'B'};
+  const v=sample('3',[a,b]);
+  const g=v.geometry!;
+  g.units=[];
+  g.wallHandles=['1','2'];
+  g.walls=[45,55].map(x=>[{x,y:0},{x,y:120}]);
+  g.marks=[{trade:'P',code:'WC',mode:'block',handle:'X',point:{x:25,y:50},zoneOwner:'A',pathOwner:'A',partitions:['1','2']}];
+  const level=()=>assemble([v]).levels[0]!;
+  assert.equal(level().assignments[0]?.held,false);
+  assert.equal(level().apartments[0]?.boundary,undefined);
+  assert.ok(level().spaces.every(s=>s.flags.length));
+  g.wallHandles=['1','3'];
+  assert.equal(level().assignments[0]?.held,true);
+  g.wallHandles=['1','2'];
+  b.apartment='3B';
+  assert.equal(level().assignments[0]?.held,true);
+  g.building!.checks[0]!.delta=2.001;
+  assert.deepEqual(level().unassigned,['X']);
+});

@@ -23,7 +23,7 @@ const drawing = z.object({
   units:z.array(z.object({handle:z.string(),label:z.string(),area:z.number().positive(),rooms:z.array(z.string()),rings:z.array(z.array(point).min(3)).nonempty()})).optional(),
   coordination:z.array(z.string()).optional(),
   building:z.object({
-    checks:z.array(z.object({viewport:z.string(),handle:z.string(),label:z.string(),delta:z.number().nonnegative().nullable()})).max(40000),
+    checks:z.array(z.object({viewport:z.string(),handle:z.string(),label:z.string(),display:z.string().optional(),measuredMm:z.number().positive().optional(),delta:z.number().nonnegative().nullable()})).max(40000),
     restrictions:z.array(z.object({handle:z.string(),layer:z.string(),start:point,end:point})).max(30000),
     notes:z.array(z.object({handle:z.string(),text:z.string(),point})).max(10000),
   }).optional(),

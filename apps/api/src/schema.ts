@@ -489,3 +489,12 @@ export const clarifications=pgTable('drawing_clarifications',{
   actorId:uuid('actor_id').notNull().references(()=>users.id),
   requestId:uuid('request_id').notNull(),createdAt:timestamp('created_at',{withTimezone:true}).notNull().defaultNow(),
 },t=>[primaryKey({columns:[t.projectId,t.sheetId,t.source,t.version]}),unique().on(t.actorId,t.requestId)]);
+
+export const roomEngineering=pgTable('room_engineering',{
+  projectId:uuid('project_id').notNull().references(()=>projects.id,{onDelete:'cascade'}),
+  sheetId:uuid('sheet_id').notNull().references(()=>planSheets.id,{onDelete:'cascade'}),
+  source:text().notNull(),viewport:text().notNull(),handle:text().notNull(),version:integer().notNull(),
+  basis:jsonb().$type<import('../../../src/domain/engineering.ts').Basis>().notNull(),
+  actorId:uuid('actor_id').notNull().references(()=>users.id),
+  requestId:uuid('request_id').notNull(),createdAt:timestamp('created_at',{withTimezone:true}).notNull().defaultNow(),
+},t=>[primaryKey({columns:[t.projectId,t.sheetId,t.source,t.viewport,t.handle,t.version]}),unique().on(t.actorId,t.requestId)]);

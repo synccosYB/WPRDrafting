@@ -205,18 +205,21 @@ function compare(a:Level,b:Level){
 }
 export function assemble(views:DrawingView[]){
   const levels=[...new Map(views.map(v=>{const l=level(v);return [l.id,l] as const})).values()];
-  const comparisons=levels.flatMap((a,i)=>levels.slice(i+1).map(b=>compare(a,b)));
+  // Preserve empty viewport metadata without treating an empty paper detail as a floor.
+  const floors=levels.filter(l=>l.spaces.length||l.geometry.walls.length||l.structural.size||
+    l.source.geometry?.building?.checks.length||l.source.unmatched||l.units.length||l.source.geometry?.title||l.elevations.length||l.source.geometry?.marks?.length);
+  const comparisons=floors.flatMap((a,i)=>floors.slice(i+1).map(b=>compare(a,b)));
   const questions=disciplines.map((discipline,i)=>({discipline,
     inputs:unique(levels.flatMap(l=>[l.source.common[i]!,...l.spaces.flatMap(s=>s.requirements[i]!.actions)]))}));
-  const shafts=levels.flatMap(l=>l.spaces.filter(s=>s.kind).map(s=>{
+  const shafts=floors.flatMap(l=>l.spaces.filter(s=>s.kind).map(s=>{
     const trace=l.grid?s.outline.map(p=>sheetToWorldRaw(p,l.grid!.transform)):[];
-    const matches=levels.map(other=>other.spaces.filter(t=>other.grid&&l.grid&&other.grid.root===l.grid.root&&
+    const matches=floors.map(other=>other.spaces.filter(t=>other.grid&&l.grid&&other.grid.root===l.grid.root&&
       other.checksOk&&t.kind===s.kind&&!t.flags.length&&sameRing(trace,t.outline.map(p=>sheetToWorldRaw(p,other.grid!.transform)))));
-    const aligned=levels.length>1&&!s.flags.length&&new Set(levels.map(v=>v.grid?.floorId)).size===levels.length&&
+    const aligned=floors.length>1&&!s.flags.length&&new Set(floors.map(v=>v.grid?.floorId)).size===floors.length&&
       matches.every(m=>m.length===1);
-    const elevations=levels.map(v=>v.z);
-    const hasLevels=elevations.every(z=>z!==undefined)&&new Set(elevations).size===levels.length;
+    const elevations=floors.map(v=>v.z);
+    const hasLevels=elevations.every(z=>z!==undefined)&&new Set(elevations).size===floors.length;
     return {floor:l.title,source:s.handles,aligned,hasLevels};
   }));
-  return {levels,comparisons,questions,shafts,hold:true as const};
+  return {levels,floors,comparisons,questions,shafts,hold:true as const};
 }

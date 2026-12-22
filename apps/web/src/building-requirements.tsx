@@ -86,6 +86,8 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
           <strong>{r.discipline}</strong> · {r.basis.join(', ')}
           <div>{r.actions.join('. ')}</div>
           <small>{r.marks.length?'CAD symbols · '+r.marks.join(', '):'No confirmed symbol assignment'}</small>
+          {!!r.candidates.length&&<div>Possible CAD matches · {r.candidates.join(', ')} · verify before use</div>}
+          {!!r.concepts.length&&<div>Concepts from labels · {r.concepts.join(', ')} · placement pending</div>}
         </div>)}
       </details>)}
     </details>

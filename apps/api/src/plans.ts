@@ -103,11 +103,16 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const bytes=await requireStorage().read(`plans/projects/${projectId}/cad/${sheet.sha}.dwg`);
     if(!bytes||digest(bytes)!==sheet.sha)throw new RequestError(409,'DWG checksum mismatch.');
     const {hits,drawings}=await scanArchitecture(bytes,sheet.sha);
-    const geometry=drawings?.find(g=>g.layout===sheet.layout);
+    const views=(drawings??[]).filter(g=>g.layout===sheet.layout);
+    const geometry=views[0];
+    const primary=hits.filter(h=>h.viewport===geometry?.viewport);
+    const additional=writing?[]:views.slice(1).map(g=>({
+      ...assess(sheet,hits.filter(h=>h.viewport===g.viewport)),geometry:g,grids:[],prompts:questions(g)
+    }));
     const prompts=geometry?questions(geometry):[];
     const source=hashText(JSON.stringify([sheet.sha,sheet.layout,sheet.page,sheet.floor,prompts]));
     const scope=and(eq(clarifications.projectId,projectId),eq(clarifications.sheetId,sheetId),eq(clarifications.source,source));
-    return {actor,canEdit,sheet,geometry,hits,source,scope,prompts,projectId,sheetId};
+    return {actor,canEdit,sheet,geometry,hits:primary,additional,source,scope,prompts,projectId,sheetId};
   }
   function register(rows:(typeof clarifications.$inferSelect)[],canEdit:boolean,source:string,actorId:string){
     const answers:Answers={};
@@ -118,9 +123,9 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     return {version:rows.at(-1)?.version??0,answers,canEdit,source,actorId};
   }
   app.get('/api/projects/:projectId/architecture/:sheetId',async request=>{
-    const {actor,sheet,hits,geometry,prompts,scope,source,canEdit,projectId,sheetId}=await loadArchitecture(request);
+    const {actor,sheet,hits,geometry,additional,prompts,scope,source,canEdit,projectId,sheetId}=await loadArchitecture(request);
     const rows=await db.select().from(clarifications).where(scope).orderBy(asc(clarifications.version));
-    return {...assess(sheet,hits),geometry,prompts,register:register(rows,canEdit,source,actor.id),
+    return {...assess(sheet,hits),geometry,additional,prompts,register:register(rows,canEdit,source,actor.id),
       grids:await db.transaction(tx=>roomGrids(tx,projectId,sheetId))};
   });
   app.post('/api/projects/:projectId/architecture/:sheetId/clarifications',async request=>{
@@ -424,4 +429,3 @@ const sheetFields = {
   sheetNumber: planSheets.sheetNumber, title: planSheets.title, purpose: planSheets.purpose, floorRange: planSheets.floorRange,
   excludedFromDrafting: planSheets.excludedFromDrafting, readFromPlan: planSheets.readFromPlan, reviewedAt: planSheets.reviewedAt, reviewVersion: planSheets.reviewVersion,
 };
-

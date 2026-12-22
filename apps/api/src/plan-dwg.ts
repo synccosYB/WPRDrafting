@@ -19,6 +19,11 @@ const dwgSheets = z.array(z.object({
 export type CadSheet = z.infer<typeof dwgSheets>[number];
 
 const drawing = z.object({
+  building:z.object({
+    checks:z.array(z.object({viewport:z.string(),handle:z.string(),label:z.string(),delta:z.number().nonnegative().nullable()})).max(40000),
+    restrictions:z.array(z.object({handle:z.string(),layer:z.string(),start:point,end:point})).max(30000),
+    notes:z.array(z.object({handle:z.string(),text:z.string(),point})).max(10000),
+  }).optional(),
   layout:z.string(),mmPerPoint:z.number().positive(),skipped:z.number().int().nonnegative(),
   walls:z.array(z.tuple([point,point])).max(30000),wallHandles:z.array(z.string()).max(30000).optional(),
   marks:z.array(z.object({trade:z.string(),code:z.string(),point,strokeCenter:point.optional(),handle:z.string(),source:z.string(),mode:z.enum(['block','concept'])})).max(5000),

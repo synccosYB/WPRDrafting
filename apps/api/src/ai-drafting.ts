@@ -124,7 +124,7 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
     const { jobId: id } = readInput(jobId, request.params);
     const key = z.string().regex(/^(0|[1-9][0-9]{0,4})$/);
     const input = writeInput(requestSchema.extend({
-      version, choices: z.record(key, z.union([z.enum(fixtureTypes), z.literal('exclude'), z.literal('')])),
+      answersOnly: z.boolean().optional(), version, choices: z.record(key, z.union([z.enum(fixtureTypes), z.literal('exclude'), z.literal('')])),
       resolutions: z.record(key, z.string().max(500)), note: z.string().max(500),
     }).strict(), request);
     return db.transaction(async tx => {
@@ -134,16 +134,20 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       if (!current || !job) throw new RequestError(404,'Analysis was not found.');
       const [decision] = await tx.select().from(aiDecisions).where(eq(aiDecisions.jobId,id));
       const result = job.result;
-      if (decision || !result || job.status !== 'succeeded' || (job.pin.agent === 'plan-analyst' && Object.keys(input.choices).length > 0) ||
+      if (decision || !result || job.status !== 'succeeded' || (job.pin.agent === 'plan-analyst' && !input.answersOnly) ||
           (job.reviewDraft?.version ?? 0) !== input.version ||
-          !sameAiPin(job.pin, await currentAiPin(tx,current,runtime))) {
+          (!input.answersOnly && !sameAiPin(job.pin, await currentAiPin(tx,current,runtime)))) {
         throw new RequestError(409,'Review changed or unavailable. Reopen the drawing before saving.');
       }
       if (Object.keys(input.choices).some(k => +k >= result.fixtures.length) ||
           Object.keys(input.resolutions).some(k => +k >= result.questions.length)) {
         throw new RequestError(400,'Review does not match this analysis.');
       }
-      const draft = {version:input.version+1, choices:input.choices, resolutions:input.resolutions, note:input.note};
+      if (input.answersOnly && (!result.questions.length || result.questions.some((_,i)=>!input.resolutions[i]?.trim())))
+        throw new RequestError(400,'Answer every question before submitting.');
+      const draft = {version:input.version+1, resolutions:input.resolutions,
+        choices:input.answersOnly ? job.reviewDraft?.choices ?? {} : input.choices,
+        note:input.answersOnly ? job.reviewDraft?.note ?? '' : input.note};
       await tx.update(aiJobs).set({reviewDraft:draft}).where(eq(aiJobs.id,id));
       return draft;
     });

@@ -204,6 +204,13 @@
       "when": 1797292800028,
       "tag": "0028_drawing_clarifications",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797292800029,
+      "tag": "0029_mail",
+      "breakpoints": true
     }
   ]
 }

@@ -193,6 +193,14 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
       isSuperAdmin:users.isSuperAdmin,
       canReviewDrawings: sql<boolean>`coalesce(${userPermissions.canReviewDrawings}, false)`,
       version: sql<number>`coalesce(${userPermissions.version}, 0)`,
+      inviteDelivery: sql<string | null>`(select coalesce(
+        (select r.state from mail_receipts r where r.provider_id=a.provider_id
+         order by case when r.state in ('Complaint','Bounced','Failed','Suppressed') then 3
+           when r.state='Delivered' then 2 else 1 end desc,r.occurred_at desc limit 1),
+        case when a.state='Submitting' and a.created_at < now()-interval '2 minutes'
+          then 'Unconfirmed' else a.state end)
+        from mail_attempts a where a.user_id=${users.id} and a.kind='invite'
+        order by a.created_at desc limit 1)`,
       invited: sql<boolean>`${users.passwordHash} = '!'`,
     }).from(users).leftJoin(userPermissions, eq(users.id, userPermissions.userId)).orderBy(asc(users.name), asc(users.id));
   });
@@ -213,7 +221,7 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
     }
     const token = await createPasswordLink(db, secret, 'invite', input.requestId, input.requestId);
     try {
-      await sendLink({ to: input.email, kind: 'invite', requestId: input.requestId, token });
+      await sendLink({ userId: input.requestId, to: input.email, kind: 'invite', requestId: input.requestId, token });
     } catch {
       throw new RequestError(503, 'The invitation could not be sent. Retry this invitation.');
     }
@@ -230,7 +238,7 @@ export function registerWorkspace(app: FastifyInstance, options: AccountOptions)
     if (!pending) throw new RequestError(409, 'This user does not have an active invitation.');
     const token = await createPasswordLink(db, secret, 'invite', id, requestId);
     try {
-      await sendLink({ to: pending.email, kind: 'invite', requestId, token });
+      await sendLink({ userId: id, to: pending.email, kind: 'invite', requestId, token });
     } catch {
       throw new RequestError(503, 'The invitation could not be sent. Try again.');
     }

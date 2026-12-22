@@ -212,7 +212,7 @@ export function registerFloorSetup(app: FastifyInstance, db: Database, storage?:
       db.select({ id: floors.id, name: floors.name, sheetId: floors.sourcePageId }).from(floors)
         .where(and(eq(floors.projectId, projectId), isNotNull(floors.sourcePageId))),
       linkedSheet(db, floor),
-      db.select({ inputs: floorCalibrations.inputs, verification: floorCalibrations.verification, gridEvidence: floorCalibrations.gridEvidence }).from(floorCalibrations)
+      db.select({ id: floorCalibrations.id, inputs: floorCalibrations.inputs, verification: floorCalibrations.verification, gridEvidence: floorCalibrations.gridEvidence }).from(floorCalibrations)
         .where(and(eq(floorCalibrations.floorId, floorId), eq(floorCalibrations.mappingVersion, floor.mappingVersion)))
         .orderBy(desc(floorCalibrations.id)).limit(1),
     ]);
@@ -331,6 +331,28 @@ export function registerFloorSetup(app: FastifyInstance, db: Database, storage?:
         gridEvidence: calibration.gridEvidence });
     }
     return { references: options, cad: cadEvidence(source), grid };
+  });
+
+  app.post(route + '/grid-reference', async request => {
+    const params = readInput(floorParams, request.params);
+    const { projectId, floorId } = params;
+    const actor = await authorize(request, projectId);
+    const input = writeInput(versioned.extend({ calibrationId: z.number().int().positive(), confirmed: z.literal(true) }), request);
+    return write(actor.id, params, 'grid-reference', input, async tx => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'floor-mapping:' + projectId}, 0))`);
+      const [row] = await tx.select().from(floors).where(forFloor(projectId, floorId)).for('update');
+      const floor = checkVersion(row, input.mappingVersion);
+      const ref = await latestCalibration(tx, floor);
+      if (!ref || ref.id !== input.calibrationId || !ref.verification.passed ||
+          ref.transform.status !== 'confirmed' || ref.transform.sourcePageId !== floor.sourcePageId ||
+          ref.transform.sourceVersion !== floor.sourceVersion || !await linkedSheet(tx, floor))
+        throw new RequestError(409, 'Plan or calibration changed. Reopen setup and verify the points.');
+      const [grid] = await tx.select().from(projectGrids).where(eq(projectGrids.projectId, projectId));
+      if (grid && grid.referenceCalibrationId !== ref.id)
+        throw new RequestError(409, 'Another reference is already saved. Refresh setup.');
+      if (!grid) await tx.insert(projectGrids).values({projectId, referenceFloorId:floorId, referenceCalibrationId:ref.id});
+      return {floorId, mappingVersion:floor.mappingVersion};
+    });
   });
 
   app.post(route + '/grid-alignment', async (request) => {

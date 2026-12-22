@@ -29,7 +29,7 @@ small,.small{font-size:13px;color:var(--muted)}
 .button-link:hover{background:var(--subtle)}
 .button-link.primary{background:var(--navy);border-color:var(--navy);color:#fff}
 .button-link.primary:hover{background:var(--navy-hover)}
-main{width:100%;max-width:1392px;margin:0 auto;padding:30px var(--pad) 40px;flex:1}
+main{--content:1344px;width:100%;padding:30px max(var(--pad),calc((100% - var(--content))/2)) 32px;flex:1}
 .page-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px}
 .page-head p{margin-top:6px;color:var(--muted);font-size:15px}
 .panel{background:white;border:1px solid var(--line);border-radius:var(--panel);padding:var(--pad);margin-bottom:16px}
@@ -54,11 +54,11 @@ dialog input[type=file]{height:auto;padding:12px;width:100%}
 
 /* Projects */
 .projects-page {
- main{max-width:1280px;display:flex;flex-direction:column;gap:32px;padding-top:36px}
+ main{--content:1232px;display:flex;flex-direction:column;gap:32px;padding-top:36px}
  h1{font-size:30px}
  .last{display:flex;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:var(--panel);overflow:hidden}
- .last-plan{flex:1 1 420px;min-width:0;height:288px;background:#F7F9FA;border-right:1px solid var(--line);padding:18px 26px;display:grid;place-items:center;color:var(--muted)}
- .last-plan img{max-width:100%;max-height:252px;mix-blend-mode:multiply}
+ .last-plan{flex:1 1 420px;min-width:0;height:clamp(190px,30dvh,288px);background:#F7F9FA;border-right:1px solid var(--line);padding:18px 26px;display:grid;place-items:center;color:var(--muted)}
+ .last-plan img{max-width:100%;max-height:calc(clamp(190px,30dvh,288px) - 36px);mix-blend-mode:multiply}
  .last-text{flex:1 1 380px;min-width:0;padding:28px 32px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:10px;color:var(--muted)}
  .last-text h2{font-size:23px;line-height:1.25;overflow-wrap:anywhere}
  .last-text p{margin-bottom:12px}
@@ -68,7 +68,9 @@ dialog input[type=file]{height:auto;padding:12px;width:100%}
  .key span{display:inline-flex;align-items:center;gap:7px}
  .key i{width:18px;height:6px}
  table{width:100%;border-collapse:separate;border-spacing:0}
- thead th{padding:0 16px 10px;border-bottom:1px solid #9FAEB8;text-align:left;font-size:13px;font-weight:600;color:var(--muted)}
+ .last{flex:none}
+ .table-scroll{border-bottom:1px solid var(--line)}
+ thead th{position:sticky;top:0;z-index:1;background:var(--page);padding:0 16px 10px;border-bottom:1px solid #9FAEB8;text-align:left;font-size:13px;font-weight:600;color:var(--muted)}
  thead button{border:0;background:none;padding:0;height:24px;font-size:13px;color:inherit}
  thead button:not(:disabled):hover{background:none;color:var(--ink)}
  thead svg{width:14px;height:14px}
@@ -82,6 +84,10 @@ dialog input[type=file]{height:auto;padding:12px;width:100%}
  .next{font-weight:600}
  .date{color:var(--muted)}
  .pager{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;color:var(--muted);font-size:13.5px}
+ @media(min-width:1000px) and (min-height:800px){
+  .project-list{flex:1 1 0;min-height:220px}
+  .table-scroll{min-height:0;overflow:auto}
+ }
  @media(max-width:760px){
   main{gap:24px;padding-top:20px}
   .page-head .actions{width:100%}

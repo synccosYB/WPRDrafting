@@ -24,13 +24,13 @@ export function ProjectHome({id,view,floorId,...props}:Props&{id:string;view:Pro
   const tab:ProjectTab=view==='plans'?'Plans':view==='revisions'?'Review and export':view?'Building':queryTabs[new URLSearchParams(location.search).get('tab')??'']??'Building';
   const floor=details?.floors.find(f=>f.id===floorId);
   const missing=details&&floorId&&!floor;
-  if(view==='draft'&&details&&floor)return <Shell {...props} section="projects" bare fixed className="project-dashboard editing">
+  if(view==='draft'&&details&&floor)return <Shell {...props} section="projects" bare footer={false} className="project-dashboard editing">
     {props.error&&<p role="alert" className="error">{props.error}</p>}
     <DrawingEditor projectId={id} floorId={floor.id} project={details.project} floors={inBuildingOrder(details.floors)}
       sharedAnchor={floor.linkedSheet&&details.floors.some(f=>f.id!==floor.id&&f.linkedSheet===floor.linkedSheet)?floor.anchor??null:null}/>
   </Shell>;
-  const fixed=!missing&&(tab==='Plans'||view==='setup');
-  return <Shell {...props} section="projects" fixed={fixed} className={'project-dashboard'+(fixed?' split-page':'')}
+  const split=!missing&&(tab==='Plans'||view==='setup');
+  return <Shell {...props} section="projects" footer={!split} className={'project-dashboard'+(split?' split-page':'')}
     project={<ProjectBar id={id} name={details?.project.name} code={details?.project.code} current={tab}>
       {tab==='Plans'&&details&&<><button className="secondary narrow-only" aria-expanded={drawer} onClick={()=>setDrawer(!drawer)}>Sheets</button>
         <button aria-label="Upload plans" onClick={()=>upload.current?.showModal()}><Icon k="upload"/>Add plans</button></>}

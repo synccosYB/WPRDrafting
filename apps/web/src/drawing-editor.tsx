@@ -496,7 +496,7 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
         <div className="editor-panel-body" ref={side}>
           {tab === 'risers' && <>
             <HeatingSystemControl projectId={projectId} readOnly/>
-            {riserState ? <RiserWorkspace key={riserWorkspace.historyEpoch} state={riserState} floorId={floorId} objects={base?.objects??emptyObjects} apply={riserWorkspace.apply} busy={riserWorkspace.busy} error={riserWorkspace.error} reload={riserWorkspace.reload} locked={floorLocked} setLocked={setFloorLocked}
+            {riserState ? <RiserWorkspace setupPath={path+"/setup?step=3&grid=1"} key={riserWorkspace.historyEpoch} state={riserState} floorId={floorId} objects={base?.objects??emptyObjects} apply={riserWorkspace.apply} busy={riserWorkspace.busy} error={riserWorkspace.error} reload={riserWorkspace.reload} locked={floorLocked} setLocked={setFloorLocked}
               pick={(message,apply)=>{setTool('select');setAnchor(null);setPickingRiser(false);setRiserPick({message,apply});}} /> : <p>{riserWorkspace.error||'Loading risers…'}</p>}
             {gridFloor?.aligned&&<details><summary>Floor actions</summary><div className="actions"><button disabled={floorLocked} onClick={()=>setFitRequest(n=>n+1)}>Fit plan to screen</button>
               <button disabled={riserWorkspace.busy} onClick={()=>{if(window.confirm('Clear this floor’s riser working draft only? Saved drawing revisions remain unchanged.'))riserWorkspace.apply({type:'reset',floorId});}}>Start over</button></div></details>}

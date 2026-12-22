@@ -115,7 +115,7 @@ label.inline { min-height: 32px; }
 .skeleton-row { display: block; width: 100%; height: 16px; border-radius: 4px; background: var(--subtle); }
 .skeleton-row:last-child { width: 66%; }
 
-.page main, .loading { width: 100%; min-width: 0; max-width: 1280px; margin: 0 auto; padding: 30px 24px 40px; flex: 1; }
+.page main, .loading { width: 100%; min-width: 0; padding: 30px max(24px, calc((100% - 1232px) / 2)) 40px; flex: 1; }
 .page-title { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; column-gap: 16px; row-gap: 8px; margin-bottom: 16px; }
 .page-subtitle { margin-top: 4px; color: var(--muted); }
 .app-footer {
@@ -132,7 +132,7 @@ label.inline { min-height: 32px; }
 .footer-brand { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 0; }
 .footer-brand img { display: block; width: 95px; height: auto; filter: brightness(.36) saturate(1.15); }
 
-.auth-page { min-height: 100dvh; display: grid; grid-template-rows: 1fr auto; }
+.auth-page { height: 100dvh; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
 .auth-layout { width: min(100% - 32px, 440px); margin: clamp(24px, 8vh, 80px) auto 24px; }
 .auth-brand { height: 96px; width: 248px; max-width: 100%; margin: 0 auto 12px; }
 .wordmark { display: block; width: 100%; height: 100%; object-fit: contain; }

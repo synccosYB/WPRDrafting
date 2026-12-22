@@ -57,7 +57,7 @@ export function Dashboard(props:Props){
           <select aria-label="Floor setup" value={setup} onChange={e=>{byFloor(e.target.value);turn(0)}}><option value="">Any floor setup</option>{['Needs review','Needs calibration','Ready','Sheet missing'].map(t=><option key={t}>{t}</option>)}</select>
           <div className="key">{stages.map(([k,label])=><span key={k}><i className={'bar-'+k}/>{label}</span>)}</div>
         </div>
-        {rows.length?<table>
+        {rows.length?<div className="table-scroll"><table>
           <thead><tr>{(Object.keys(columns) as Column[]).map(k=><th key={k} scope="col" aria-sort={sort===k?dir===1?'ascending':'descending':'none'} style={{width:{name:'34%',count:'24%',status:'25%',date:'17%'}[k]}}>
             <button onClick={()=>change(k)}>{columns[k]}{sort===k&&<Icon k={dir===1?'up':'down'}/>}</button></th>)}</tr></thead>
           <tbody>{rows.map(p=>{
@@ -69,7 +69,7 @@ export function Dashboard(props:Props){
               <td><a className="next" href={step.href}>{step.text}</a></td>
               <td className="date">{p.saved?savedAt(p.saved):'Not saved yet'}</td>
             </tr>;
-          })}</tbody></table>:
+          })}</tbody></table></div>:
           <p>{query||state||setup?'No projects match that search. ':actor.role==='admin'?'No projects yet. Create one, then add the plans.':'No projects yet. Ask your administrator to add you to one.'}
             {(query||state||setup)&&<button className="text" onClick={()=>{search('');filter('');byFloor('');turn(0)}}>Clear filters</button>}</p>}
         {filtered.length>pageSize&&<div className="pager"><span>{index*pageSize+1} to {index*pageSize+rows.length} of {filtered.length} projects</span>

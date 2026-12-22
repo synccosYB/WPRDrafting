@@ -7,6 +7,18 @@ import {Engineering} from './engineering.tsx';
 import {roomDecision,type Study} from '../../../src/domain/engineering.ts';
 
 type Scan=DrawingView & {additional?:DrawingView[];studies?:Study[];register:{source:string;canEdit:boolean}};
+function Perimeter({parts,name}:{parts:{x:number;y:number}[][][];name:string}){
+  const points=parts.flat(2);
+  const [x,y,X,Y]=points.reduce(([a,b,c,d],p)=>[Math.min(a,p.x),Math.min(b,p.y),Math.max(c,p.x),Math.max(d,p.y)] as const,
+    [Infinity,Infinity,-Infinity,-Infinity] as readonly [number,number,number,number]);
+  const pad=Math.max(X-x,Y-y)*.025;
+  return <svg role="img" aria-label={'Apartment '+name+' perimeter review'} viewBox={[x-pad,y-pad,X-x+2*pad,Y-y+2*pad].join(' ')}
+    style={{width:'100%',maxHeight:290,background:'#f4f8fa'}}>
+    {parts.map((rings,i)=><path key={i} fill={i%2?'#f8deb0':'#c5e6ea'} stroke="#145069" strokeWidth={pad/14}
+      fillRule="evenodd" d={rings.map(r=>'M'+r.map(p=>p.x+','+p.y).join('L')+'Z').join(' ')}/>)}
+  </svg>;
+}
+
 export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];path:string}){
   const [extra,add]=useState<Scan[]>([]);
   const [progress,status]=useState('');
@@ -81,7 +93,12 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
         level.grid?'Using the saved project registration.':'Registration held. Check the source axes, dimensions and floor title.'}</p>
       <p>Room labels · {resolved} clear · {level.spaces.length-resolved} held</p>
       <p>{level.spaces.filter(s=>s.thresholds.length).length} rooms with verified door gaps · {level.spaces.filter(s=>s.compartment).length} separate fixture zones · {level.spaces.filter(s=>s.textPoint).length} recovered tag anchors</p>
-      {level.apartments.map(a=><p key={a.name}>Apartment {a.name} · {a.rooms} numbered rooms · {a.boundary?'Outline CAD '+a.boundary:'Perimeter unverified'}</p>)}
+      {level.apartments.map(a=><div key={a.name}><p>Apartment {a.name} · {a.rooms} numbered rooms · {a.boundary?'Outline CAD '+a.boundary:'Perimeter unverified'}</p>
+        {!a.boundary&&a.trace&&<details><summary>Review {a.name} · {a.trace.parts.length} connected {a.trace.parts.length===1?'section':'sections'}</summary>
+          <Perimeter name={a.name} parts={a.trace.parts}/>
+          <p>Review only · {a.trace.cells} possible wall sections included. White spaces and gaps remain excluded. Confirm against the architect’s unit boundary before using this outline.</p>
+        </details>}
+      </div>)}
       <details><summary>CAD symbols · {assigned} assigned · {level.assignments.length-assigned} candidates · {level.unassigned.length} unresolved</summary>
         <p>Only unique insertions outside the 2 mm boundary band can be assigned. Wall evidence can establish fixture ownership while shared areas stay on hold. The original CAD insertion never moves.</p>
         {level.assignments.map(a=><div key={a.handle}>{a.trade} · {a.code} · CAD {a.handle} → {level.spaces.find(s=>s.handles[0]===a.owner)?.name} · CAD {a.owner} · {a.method}{a.partitions?' · CAD walls '+a.partitions.join(', '):''} · {a.held?'Candidate':'Assigned'}</div>)}

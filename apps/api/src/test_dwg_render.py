@@ -110,6 +110,29 @@ class SourceEvidence(unittest.TestCase):
 
 
 class OwnershipTests(unittest.TestCase):
+    def test_perimeters_only_join_enclosed_same_unit_wall_cells(self):
+        from shapely import box
+        regions={0:{'id':0},1:{'id':1}}
+        polys=[box(0,0,2000,2000),box(2100,0,4100,2000)]
+        tags=[dict(region=r,apartment="A",handle=str(k)) for k,r in regions.items()]
+        def run():
+            return renderer.apartment_traces(tags,polys,regions,lambda v:dict(x=v.x,y=v.y),1)
+        self.assertEqual(len(run()[0]["parts"]),2)
+        polys.append(box(2000,0,2100,2000))
+        self.assertEqual(len(run()[0]["parts"]),1)
+        tags[1]["apartment"]="B"
+        self.assertEqual([t["cells"] for t in run()],[0,0])
+
+    def test_native_wall_band_blocks_owner_despite_room_containment(self):
+        def p(x,y):
+            return dict(x=x,y=y)
+        r=dict(rings=[[p(0,0),p(100,0),p(100,100),p(0,100)]])
+        label=dict(anchor=p(90,50),region=r,textPoint=p(90,101),handle="A",apartment="1A")
+        for y,expected in [(50,None),(52,None),(52.01,"A")]:
+            m=dict(point=p(10,50),mode="block",code="SK")
+            renderer.direct_room_paths([label],[m],[(p(45,y),p(45,95))],1)
+            self.assertEqual(m.get("directTag"),expected)
+
     def test_wall_witnesses_reject_grazing_and_blocked_owners(self):
         def p(x,y):
             return dict(x=x,y=y)

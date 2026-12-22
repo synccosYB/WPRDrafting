@@ -6,8 +6,9 @@ import {domesticRules} from './domestic.ts';
 type Unit={handle:string;label:string;rooms:string[];rings:Point[][]};
 export type DrawingView=Assessment & {geometry?:{
   viewport?:string;title?:string;mmPerPoint:number;building?:BuildingEvidence;
+  traces?:{name:string;cells:number;rooms:string[];parts:Point[][][]}[];
   units?:Unit[];coordination?:string[];walls:[Point,Point][];wallHandles?:string[];
-  marks?:{trade:string;mode:string;code:string;point:Point;strokeCenter?:Point;face?:Point;flush?:string;openFaceOwner?:string;wallOwner?:string;partitions?:string[];zoneOwner?:string;pathOwner?:string;handle:string}[];
+  marks?:{trade:string;mode:string;code:string;point:Point;strokeCenter?:Point;face?:Point;flush?:string;openFaceOwner?:string;wallOwner?:string;directTag?:string;partitions?:string[];zoneOwner?:string;pathOwner?:string;handle:string}[];
 }};
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 const plus=(a:Point,b:Point)=>({x:a.x+b.x,y:a.y+b.y});
@@ -178,7 +179,10 @@ function level(v:DrawingView){
   const apartments=unique(spaces.flatMap(s=>s.apartment?[s.apartment]:[])).sort().map(name=>{
     const rooms=spaces.filter(s=>s.apartment===name);
     const first=rooms[0]!.unit;
-    return {name,rooms:rooms.length,boundary:first&&rooms.every(s=>s.unit===first)?first.handle:undefined};
+    const options=g?.traces?.filter(t=>t.name===name&&t.parts.length&&t.rooms.length===rooms.length&&
+      rooms.every(s=>t.rooms.includes(s.handles[0]!))&&t.parts.every(part=>part.length&&part.every(r=>r.length>=3&&r.every(finite))));
+    const trace=checksOk&&floorTransform&&options?.length===1?options[0]:undefined;
+    return {name,rooms:rooms.length,trace,boundary:first&&rooms.every(s=>s.unit===first)?first.handle:undefined};
   });
   if(apartments.some(a=>!a.boundary))holds.push('Verify apartment perimeters against explicit unit outlines');
   const wallIds=new Set(g?.wallHandles??[]);
@@ -258,7 +262,13 @@ function level(v:DrawingView){
       matches.every(s=>s.apartment===room!.apartment&&s.bubble===room!.bubble&&s.number?.startsWith(s.apartment!)&&
         !s.kind&&s.flags.length===1&&s.flags[0]==='Separate fixture zone · shared area');
     if(separated)method='Verified wall separation';
-    const held=!separated&&(!!room.flags.length||!!room.kind||method!=='Insertion');
+    const direct=matches.length===1&&mark.directTag===room.handles[0]&&room.anchor&&contains(room,room.anchor)&&
+      room.tagHandle&&room.number&&room.apartment&&room.flags.length===1&&
+      ['Check outline recovered from tag alone','Wall gaps outside tolerance'].includes(room.flags[0]!)&&
+      !room.kind&&!mark.wallOwner&&!mark.face&&!mark.flush&&method==='Insertion'&&
+      apartments.some(a=>a.name===room!.apartment&&a.trace?.rooms.includes(mark.directTag!));
+    if(direct)method='Clear wall path to numbered tag';
+    const held=!direct&&!separated&&(!!room.flags.length||!!room.kind||method!=='Insertion');
     assignments.push({handle:mark.handle,code:mark.code,trade:mark.trade,owner:room.handles[0]!,held,method,...(separated?{partitions}:{})});
     (held?row.candidates:row.marks).push(mark.code+' · '+mark.handle);
   }

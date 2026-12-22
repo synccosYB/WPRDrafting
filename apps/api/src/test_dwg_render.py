@@ -109,5 +109,56 @@ class SourceEvidence(unittest.TestCase):
         self.assertIsNone(renderer.secondary_anchor(list(m), 'Sink', (0, 0), 'Kitchen')[0])
 
 
+class OwnershipTests(unittest.TestCase):
+    def test_split_labels_must_share_one_numbered_tag_and_polygon(self):
+        doc=ezdxf.new()
+        doc.blocks.new("TAG_ROOM - Room Number")
+        model=doc.modelspace()
+        block=model.add_blockref("TAG_ROOM - Room Number",(0,0))
+        entities=[model.add_mtext(name,dxfattribs={"insert":(0,3-i),"char_height":1})
+                  for i,name in enumerate(["PRIMARY","BEDROOM","15A12"])]
+        # ezdxf inserts a SEQEND. Reproduce consecutive export handles.
+        for i,e in enumerate(entities,1):
+            doc.entitydb.reset_handle(e,format(int(block.dxf.handle,16)+100+i,"X"))
+        doc.entitydb.reset_handle(block,format(int(block.dxf.handle,16)+100,"X"))
+        region={"rings":[]}
+        labels=[dict(handle=e.dxf.handle,reason=e.text,region=region,point=dict(x=0,y=i))
+                for i,e in enumerate(entities)]
+        def scan():
+            return renderer.room_tags(doc,labels,lambda e:True,lambda p:dict(x=0,y=0),lambda p:region)
+        labels[1]["region"]={}
+        self.assertEqual(len(scan()),3)
+        labels[1]["region"]=region
+        joined=scan()
+        self.assertEqual(len(joined),2)
+        self.assertEqual(joined[0]["reason"],"PRIMARY BEDROOM")
+        self.assertEqual(joined[0]["handle"],entities[1].dxf.handle)
+        self.assertEqual(joined[0]["parts"],[e.dxf.handle for e in entities[:2]])
+
+    def test_paths_require_one_clear_owner_and_respect_voids(self):
+        def pt(x,y):
+            return dict(x=x,y=y)
+        region=dict(rings=[[pt(0,0),pt(100,0),pt(100,100),pt(0,100)],
+                           [pt(45,10),pt(55,10),pt(55,90),pt(45,90)]])
+        labels=[dict(region=region,anchor=pt(x,50),handle=str(x)) for x in (20,80)]
+        marks=[dict(mode="block",point=pt(x,30)) for x in (15,44,85)]
+        renderer.ownership_paths(labels,marks,1)
+        self.assertEqual([m.get("pathOwner") for m in marks],["20",None,"80"])
+        region["rings"].pop()
+        ambiguous=dict(mode="block",point=pt(15,30))
+        renderer.ownership_paths(labels,[ambiguous],1)
+        self.assertNotIn("pathOwner",ambiguous)
+
+    def test_two_wall_returns_and_one_visible_tag_required(self):
+        def pt(x,y):
+            return dict(x=x,y=y)
+        walls=[(pt(0,0),pt(100,0))]
+        tags=[dict(handle="A",reason="UTILITY ROOM",point=pt(50,60))]
+        for depth,count,expected in [(2,1,None),(3,1,"A"),(3,2,None)]:
+            m=dict(point=pt(50,-10),code="PN",_lines=[(pt(x,0),pt(x,depth)) for x in (35,65)])
+            renderer.recessed_paths(tags*count,[m],walls,1)
+            self.assertEqual(m.get("openFaceOwner"),expected)
+
+
 if __name__ == "__main__":
     unittest.main()

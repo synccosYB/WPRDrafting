@@ -1,4 +1,4 @@
-import { keyReport,reconcileKey,wprKey } from './key-costs.ts';
+import { connectionKey,keyReport,reconcileKey,wprKey } from './key-costs.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -232,6 +232,23 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   assert.equal(retained.charge,1_430_000_000);
   assert.ok(retained.issue);
   assert.equal((await database.pool.query('select * from ai_key_daily')).rowCount,1);
+  // The old key has a retained balance. Import the new key independently.
+  const next:typeof fetch=async url=>{
+    const query=new URL(String(url));
+    assert.equal(query.searchParams.get('api_key_ids'),connectionKey);
+    const result=query.pathname.endsWith('/costs')?{amount:{currency:'usd',value:.15}}:
+      {input_tokens:5,output_tokens:3,num_model_requests:1};
+    return Response.json({data:[{start_time:now/1000,end_time:now/1000+86400,
+      results:[{api_key_id:connectionKey,...result}]}],has_more:false});
+  };
+  for(let i=0;i<2;i++){
+    await database.pool.query("update ai_key_sync set due=now()-interval '1 minute' where key_id=$1",[connectionKey]);
+    await reconcileKey(database.db,'test',next,now+86400000);
+    const both=await keyReport(database.db);
+    assert.equal(both.cost,1_250_000_000);
+    assert.equal(both.charge,1_625_000_000);
+    assert.equal(both.requests,6);
+  }
   assert.equal((await post('/auth/sign-out', {}, adminCookie)).statusCode, 200);
   assert.equal((await get('/auth/session', adminCookie)).statusCode, 401);
 });

@@ -186,3 +186,54 @@ function connectionChecks(g:Geometry,r:ReturnType<typeof proposeRoutes>){
       ends.length?'Verify the fixture inlet, wall face and approach.':'Verify the route clearance.'};
   });
 }
+
+type Floor=ReturnType<typeof import('./dwg-building.ts').assemble>['levels'][number];
+function drawable(g:Floor['source']['geometry']):g is NonNullable<Floor['source']['geometry']>&Geometry{
+  if(!g||!('layout' in g)||typeof g.layout!=='string'||!('skipped' in g)||typeof g.skipped!=='number')return false;
+  const valid=(p:XY)=>Number.isFinite(p.x)&&Number.isFinite(p.y);
+  return !!g.marks&&g.marks.every(m=>('source' in m)&&typeof m.source==='string'&&
+    (m.mode==='block'||m.mode==='concept')&&valid(m.point))&&g.walls.length>0&&g.walls.every(w=>w.every(valid));
+}
+
+// Only the current scanned view and saved answers enter this batch. Local
+// simulations and proposed equipment choices stay in the interactive editor.
+export function preliminarySet(level:Floor,answers:Answers={},revision=0){
+  const {sheet,geometry:g,areas}=level.source;
+  if(!level.checksOk||!level.floorTransform||!drawable(g)||sheet.layout!==g.layout||
+     !sheet.sha||!g.title||!g.viewport)return null;
+  const labels=areas.flatMap(a=>a.evidence);
+  const drawings=trades.map((trade,i)=>{
+    const plan=drawTrade(g,i,sheet,answers,revision,{},{},labels);
+    if(!plan)return null;
+    const physical=plan.marks.filter(m=>m.mode==='block');
+    const owners=level.assignments.filter(a=>a.trade===trade&&!a.held);
+    const summary=physical.length+' CAD blocks · '+(plan.marks.length-physical.length)+' concepts · '+
+      plan.routing.branches.length+' paths · '+plan.checks.length+' path holds';
+    return {plan,summary,assigned:owners.length,physical:physical.length};
+  });
+  const checks=g.building!.checks;
+  return {drawings,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
+    sha:sheet.sha,checked:checks.length,maxError:Math.max(...checks.map(c=>c.delta!)),
+    heldRooms:level.spaces.filter(s=>s.flags.length).length,unassigned:level.unassigned.length,
+    candidates:level.assignments.filter(a=>a.held).length,hold:true as const};
+}
+
+export function preliminaryHtml(set:NonNullable<ReturnType<typeof preliminarySet>>){
+  const source=escapeXml(set.source);
+  const pages=set.drawings.map((item,i)=>{
+    if(!item)return '<article><h1>'+trades[i]+' · No supported symbols</h1><p>'+source+' · Held</p></article>';
+    const {plan,summary,assigned,physical}=item;
+    return '<article><header><b>WPR DRAFTING &nbsp; / &nbsp; '+plan.trade+'-01</b><strong>PRELIMINARY · NOT FOR CONSTRUCTION</strong></header>'+
+      '<h1>'+escapeXml(plan.routing.name)+' <small> / '+source+' · R'+set.revision+'</small></h1>'+
+      '<p>'+summary+' · '+assigned+' of '+physical+' CAD blocks assigned to rooms</p>'+
+      '<p class="warning">'+escapeXml(plan.routing.holds.join(' '))+'</p><div class="plan">'+plan.svg+'</div><footer><b>Blue</b> CAD origin · <b>Orange</b> concept · Dashed paths unverified · Red wall contact · Purple within 2 mm<br>'+
+      escapeXml(plan.legend)+'<br>'+set.checked+' dimensions · Maximum deviation '+set.maxError.toFixed(3)+' mm · '+set.heldRooms+' room holds · '+set.candidates+' candidates · '+set.unassigned+' unresolved blocks across this floor.'+
+      '<br>Partial wall reference. Verify sizing, coverage, elevations, openings and independent coordinates. Do not scale from print.</footer>'+
+      '<details><summary>Routing evidence and holds</summary><p>'+escapeXml(plan.routing.holds.join(' '))+'</p>'+
+      plan.checks.map(c=>'<p>'+escapeXml(c.from+' → '+c.to+' · '+c.need)+'</p>').join('')+
+      '<p>Outside routing scope · '+escapeXml(plan.routing.skipped.join(', ')||'None')+'</p><p>Source SHA-256 · '+escapeXml(set.sha)+'</p></details></article>';
+  });
+  return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WPR · '+source+'</title><style>'+
+    '*{box-sizing:border-box}body{background:#eaf0f4;color:#122d42;font:15px/1.45 system-ui;margin:0}article{max-width:1450px;margin:18px auto;background:white;padding:2.4%;overflow-wrap:anywhere}header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;border-bottom:2px solid;padding-bottom:8px}strong,.warning{color:#962d24}small{font-size:14px;font-weight:400}h1{font-size:24px;margin:10px 0}p{margin:5px 0}.plan{overflow:auto;border:1px solid #cad5dd}svg{display:block;width:100%;min-width:880px}footer,details{font-size:13px;margin-top:12px}summary{cursor:pointer;color:#055968}'+
+    '@page{size:A3 landscape;margin:10mm}@media print{body{background:white}article{margin:0;max-width:none;break-after:page;padding:0}article:last-child{break-after:auto}svg{min-width:0;height:193mm}details{display:none}}</style><body>'+pages.join('')+'</body></html>';
+}

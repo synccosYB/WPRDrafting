@@ -48,10 +48,11 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
     await expect(menuButton).toBeFocused();
   } else {
     await expect(page.getByRole('button', { name: 'Open workspace menu' })).not.toBeVisible();
-    const sidebar = page.getByRole('complementary');
-    await expect(sidebar).toHaveCSS('width', '236px');
-    await expect(sidebar).toHaveCSS('background-color', 'rgb(16, 43, 64)');
-    await expect(page.getByRole('banner')).toHaveCSS('height', '56px');
+    const banner = page.getByRole('banner');
+    await expect(banner).toHaveCSS('height', '60px');
+    await expect(banner).toHaveCSS('background-color', 'rgb(16, 43, 64)');
+    await expect(banner.getByRole('img', { name: 'WPR Drafting' })).toBeVisible();
+    await expect(banner.getByRole('navigation', { name: 'Workspace' })).toBeVisible();
   }
   await expect(page.getByRole('link', { name: 'GlobalQOR' })).toHaveAttribute('href', 'https://globalqor.com/');
   await page.getByRole('searchbox', { name: 'Search projects' }).fill('Unmatched query');
@@ -59,32 +60,26 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
   await page.getByRole('searchbox', { name: 'Search projects' }).clear();
   await expect(page.getByRole('link', { name: /Private project/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0);
-  await page.getByRole('row', { name: /Assigned project/ }).press('Enter');
-  await expect(page.getByRole('button',{name:'Next floors'})).toBeVisible();
-  await page.getByRole('button',{name:'Next floors'}).click();
-  await expect(page.getByRole('button',{name:'Previous floors'})).toBeEnabled();
-  expect(await page.locator('body').evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
-  await page.getByRole('link',{name:'Project overview'}).click();
-  await expect(page.getByRole('heading', { name: 'Assigned project' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Floors' })).toBeVisible();
+  await page.getByRole('link', { name: /Assigned project/ }).press('Enter');
+  const main=page.getByRole('main');
+  await expect(page.getByRole('link',{name:/Assigned project/})).toBeVisible();
+  await expect(main.getByRole('heading',{level:1,name:'Link a sheet to Floor 1',exact:true})).toBeVisible();
+  const stack=main.getByRole('region',{name:'Floors'}).locator('tbody tr');
+  await expect(stack).toHaveCount(11);
+  await expect(stack.first()).toContainText('Floor 11');
+  await expect(stack.last()).toContainText('Floor 1');
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
-  const view=page.locator('#view');
-  await expect(view.locator('.expand[aria-expanded=false]')).toHaveCount(2);
-  await view.getByRole('button',{name:'Next floors'}).click();
-  await expect(view.getByRole('button',{name:'Previous floors'})).toBeEnabled();
-  await view.getByRole('button',{name:/Project WSFU/}).click();
-  await view.getByRole('button',{name:/Building model/}).click();
-  await expect(view.locator('.expand[aria-expanded=true]')).toHaveCount(1);
-  await view.getByRole('button',{name:'New floor'}).click();
+  for(const [open,title] of [['Open table','Fixture units (WSFU)'],['Building model','Building model']] as const){
+    await main.getByRole('button',{name:open}).click();
+    await page.getByRole('dialog',{name:title}).getByRole('button',{name:'Close '+title}).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+  await main.getByRole('button',{name:'New floor'}).click();
   await page.getByRole('dialog').getByRole('button',{name:'Cancel'}).click();
-  await view.getByRole('button',{name:'Open riser schedule'}).click();
-  await expect(page.getByRole('heading',{name:'Riser schedule'})).toBeVisible();
   await page.goto('/projects');
   await page.getByRole('link', { name: /Assigned project/ }).click();
-  await expect(page.getByRole('heading', { name: 'Assigned project' })).toBeVisible();
   const sections=page.getByRole('navigation',{name:'Project sections'});
-  await expect(sections.getByRole('link',{name:'Auto drafting'})).toBeVisible();
-  for(const name of ['Plan Sets','Floors','Export','Overview']){
+  for(const name of ['Plans','Auto drafting','Riser schedule','Review and export','Building']){
     await sections.getByRole('link',{name,exact:true}).click();
     await expect(sections.locator('[aria-current=page]')).toHaveText(name);
     expect(await page.locator('body').evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
@@ -92,6 +87,7 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
   await page.goto(`/projects/${privateProject}`);
   await expect(page.getByRole('alert')).toContainText('Project was not found');
   if (phone) await page.getByRole('button', { name: 'Open workspace menu' }).click();
+  else await page.getByLabel('Account, Test Drafter').click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
 });

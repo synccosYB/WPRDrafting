@@ -1,56 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import '@fontsource-variable/ibm-plex-sans/wght.css';
+import '@fontsource/ibm-plex-mono/latin-500.css';
+import '@fontsource/ibm-plex-mono/latin-600.css';
+import './styles.css';
+import './dashboard.css';
+import './shell.css';
 import { createRoot } from 'react-dom/client';
 import { ApiError, useLoad, useWrite } from './api.ts';
 import type { Account } from './api.ts';
 import { AuthPage } from './auth.tsx';
-import { AppFooter, Wordmark } from './brand.tsx';
 import { LoadState } from './projects.tsx';
-import {ProjectHome} from './project-detail.tsx';
+import { ProjectHome } from './project-detail.tsx';
+import type { ProjectView } from './project-detail.tsx';
 import { ReviewQueue } from './review-queue.tsx';
-import { RevisionHistory } from './revision-history.tsx';
-import './editor-layout.css';
-
+import { Shell } from './shell.tsx';
 import { AiUsage } from './ai-usage.tsx';
 import { SyncCosAgents } from './synccos-agents.tsx';
 import { Settings } from './settings.tsx';
 import { WprRules } from './wpr-rules.tsx';
-import '@fontsource-variable/inter/wght.css';
-import './styles.css';
 import { Dashboard } from './dashboard.tsx';
-
-type SidebarProps = { actor: Account; isSettings: boolean; isUsage: boolean; isReviews: boolean; signingOut: boolean; signOut: () => void };
-
-function Sidebar({ actor, isSettings, isUsage, isReviews, signingOut, signOut }: SidebarProps) {
-  return <>
-    <a className="sidebar-brand" href="/projects" aria-label="WPR Drafting Projects"><Wordmark /></a>
-    <nav className="sidebar-nav" aria-label="Workspace">
-      <a href="/projects" aria-current={!isSettings && !isUsage && !isReviews ? 'page' : undefined}>Projects</a>
-      {actor.canReviewDrawings && <a href="/reviews" aria-current={isReviews ? 'page' : undefined}>Reviews</a>}
-      <a href="/ai-usage" aria-current={isUsage ? 'page' : undefined}>AI Usage</a>
-      {actor.role === 'admin' && <a href="/settings" aria-current={isSettings ? 'page' : undefined}>Settings</a>}
-    </nav>
-    <div className="sidebar-account">
-      <div><strong>{actor.name}</strong><span>{actor.isSuperAdmin ? 'SyncCOS Super Admin' : actor.role === 'admin' ? 'Administrator' : 'Drafter'}</span></div>
-      <button className="sidebar-sign-out" disabled={signingOut} onClick={signOut}>Sign out</button>
-    </div>
-  </>;
-}
 
 function Workspace({ path }: { path: string }) {
   const session = useLoad<Account>('/auth/session');
   const write = useWrite();
-  const [navigationOpen, setNavigationOpen] = useState(false);
-  const mobileNavigation = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const desktop = window.matchMedia('(min-width: 761px)');
-    function closeMenu(event: MediaQueryListEvent) {
-      if (event.matches) mobileNavigation.current?.close();
-    }
-    desktop.addEventListener('change', closeMenu);
-    return () => desktop.removeEventListener('change', closeMenu);
-  }, []);
-
   if (session.error instanceof ApiError && session.error.status === 401) return <AuthPage mode="sign-in" />;
   if (!session.data) return <main className="loading"><h1>WPR Drafting</h1><LoadState {...session} /></main>;
   const actor = session.data;
@@ -63,64 +34,25 @@ function Workspace({ path }: { path: string }) {
   const isReviews = path === '/reviews';
   const projectId = path.startsWith('/projects/') ? path.split('/')[2] : undefined;
   const floorRoute = /^\/projects\/[^/]+\/floors\/([^/]+)\/(setup|draft|revisions)$/.exec(path);
-  const floorId = floorRoute?.[1];
-  const isDraft = floorRoute?.[2] === 'draft';
-  const isRevisions = floorRoute?.[2] === 'revisions';
-  const isPlans = Boolean(projectId && path.endsWith('/plans'));
-  const browsingProjects = !isSettings && !isUsage && !isReviews && !projectId;
-
-  function openNavigation() {
-    const dialog = mobileNavigation.current;
-    if (!dialog || dialog.open) return;
-    dialog.showModal();
-    setNavigationOpen(true);
-  }
-
-  const sidebar = {
-    actor, isSettings, isUsage, isReviews, signingOut: write.busy,
+  const frame = {
+    actor, signingOut: write.busy, error: write.error,
     signOut: () => { void write.run('/auth/sign-out', {}, () => window.location.assign('/sign-in')); },
   };
-  if(projectId&&!isRevisions)return <ProjectHome drawing={isDraft} setupId={floorId} id={projectId} actor={actor} plans={isPlans} signOut={sidebar.signOut} signingOut={write.busy} error={write.error}/>;
-  if(adminRules&&actor.role==='admin')return <WprRules actor={actor} signOut={sidebar.signOut} signingOut={write.busy} error={write.error}/>;
-  if(path==='/settings'&&actor.role==='admin')return <Settings actor={actor} signOut={sidebar.signOut} signingOut={write.busy} error={write.error}/>;
-  if(browsingProjects)return <Dashboard actor={actor} signOut={sidebar.signOut} signingOut={write.busy} error={write.error}/>;
-  return <div className="workspace">
-    <a className="skip" href="#main-content">Skip to content</a>
-    <aside className="desktop-sidebar"><Sidebar {...sidebar} /></aside>
-    <dialog id="mobile-navigation" className="mobile-navigation" aria-label="Workspace menu"
-      ref={mobileNavigation} onClose={() => setNavigationOpen(false)} onClick={(event) => {
-        if (event.target === event.currentTarget) mobileNavigation.current?.close();
-      }}>
-      <div className="mobile-sidebar">
-        <button type="button" className="sidebar-close" aria-label="Close menu"
-          onClick={() => mobileNavigation.current?.close()}>×</button>
-        <Sidebar {...sidebar} />
-        {write.error && <p className="error" role="alert">{write.error}</p>}
-      </div>
-    </dialog>
-    <header className="topbar">
-      <div className="topbar-location">
-        <button type="button" className="secondary mobile-menu-button" aria-label="Open workspace menu"
-          aria-controls="mobile-navigation" aria-expanded={navigationOpen} onClick={openNavigation}>
-          <span className="menu-icon" aria-hidden="true"><i /><i /><i /></span>
-        </button>
-        <nav className="breadcrumb" aria-label="Breadcrumb">
-          {projectId ? <><a href="/projects">Projects</a><span aria-hidden="true">/</span><span aria-current="page">{isPlans ? 'Plan Sets' : floorId ? isDraft ? 'Drawing editor' : isRevisions ? 'Revisions & output' : 'Floor setup' : 'Project overview'}</span></> :
-            <span aria-current="page">{isUsage || adminUsage ? 'AI Usage' : privateAgents ? 'SyncCOS Agents' : privateUsage ? 'Internal AI Costs' : adminRules ? 'WPR Rules' : isSettings ? 'Settings' : isReviews ? 'Drawing reviews' : 'Projects'}</span>}
-        </nav>
-      </div>
-      <div className="topbar-tools">
-        <span className="topbar-user" title={actor.name}>{actor.name}</span>
-      </div>
-    </header>
+  if (projectId) return <ProjectHome {...frame} id={projectId} floorId={floorRoute?.[1]}
+    view={floorRoute ? floorRoute[2] as ProjectView : path.endsWith('/plans') ? 'plans' : undefined} />;
+  if (adminRules && actor.role === 'admin') return <WprRules {...frame} />;
+  if (path === '/settings' && actor.role === 'admin') return <Settings {...frame} />;
+  if (!isSettings && !isUsage && !isReviews) return <Dashboard {...frame} />;
+  return <Shell {...frame} section={isSettings ? 'settings' : isUsage ? 'usage' : 'reviews'} className="page">
     <main id="main-content">
-      {write.error && !navigationOpen && <p className="error" role="alert">{write.error}</p>}
-      {isSettings ? actor.role === 'admin' ? (privateAgents||privateUsage ? (actor.isSuperAdmin ? privateAgents?<SyncCosAgents/>:<AiUsage admin internal superAdmin/>:<p role="alert">Only the SyncCOS Super Admin can access this page.</p>) : adminUsage ? <AiUsage admin superAdmin={actor.isSuperAdmin}/> : null) :
-        <p className="error" role="alert">Only administrators can open settings.</p> :
-        isUsage ? <AiUsage /> : isReviews ? <ReviewQueue /> : projectId ? (floorId ? (isRevisions ? <RevisionHistory projectId={projectId} floorId={floorId} /> : null) : null) : null}
+      {write.error && <p className="error" role="alert">{write.error}</p>}
+      {isUsage ? <AiUsage /> : isReviews ? <ReviewQueue /> :
+        actor.role !== 'admin' ? <p className="error" role="alert">Only administrators can open settings.</p> :
+        adminUsage ? <AiUsage admin superAdmin={actor.isSuperAdmin} /> :
+        !actor.isSuperAdmin ? <p role="alert">Only the SyncCOS Super Admin can access this page.</p> :
+        privateAgents ? <SyncCosAgents /> : <AiUsage admin internal superAdmin />}
     </main>
-    <AppFooter />
-  </div>;
+  </Shell>;
 }
 
 const container = document.getElementById('root');

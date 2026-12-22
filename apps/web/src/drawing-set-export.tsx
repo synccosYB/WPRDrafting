@@ -35,7 +35,7 @@ function PreviousRevisions({ projectId, floor, value, select }: {
   </div>;
 }
 
-export function DrawingSetExport({ projectId, floors }: { projectId: string; floors: Floor[] }) {
+export function DrawingSetExport({ projectId, floors, open }: { projectId: string; floors: Floor[]; open?: string | undefined }) {
   const [selected, setSelected] = useState<Selection>(()=>floors.filter(f=>f.number!==null).length<=maximumExportSheets?
     Object.fromEntries(floors.filter(f=>f.number!==null).map(f=>[f.id,f.number!])):{});
   const [openFloor, setOpenFloor] = useState('');
@@ -88,46 +88,40 @@ export function DrawingSetExport({ projectId, floors }: { projectId: string; flo
     }
   }
 
-  return <section className="panel data-panel" aria-labelledby="drawing-set-heading">
-    <div className="sectionLine"><h2 id="drawing-set-heading">Export drawing set</h2>
-      {candidates.length>0&&candidates.length<=maximumExportSheets&&<button className="secondary" disabled={!!busy} onClick={()=>{
-        setSelected(Object.fromEntries(candidates.map(f=>[f.id,f.number!])));
-        setFeedback(undefined);setOpenFloor('');
-      }}>Select latest</button>}</div>
-    {!candidates.length?<p>Save a drawing revision to export a drawing set.</p>:<>
-      <fieldset className="exportOptions" disabled={!!busy}>
-        <div className="exportArea"><div><h3>Saved sheets</h3>
-        {floors.map(floor=>{
-          const checked=floor.id in selected;
-          return <div key={floor.id}>
-            <div className="tick">
-              <label className="inline"><input type="checkbox" checked={checked}
-                disabled={!floor.number||(!checked&&included.length>=maximumExportSheets)}
-                onChange={event=>choose(floor.id,event.target.checked?floor.number!:undefined)}/>{floor.name}</label>
-              {checked?<button className="chip secondary" aria-expanded={openFloor===floor.id} aria-label={'Choose revision for '+floor.name}
-                onClick={()=>setOpenFloor(openFloor===floor.id?'':floor.id)}>
-                R{selected[floor.id]}{selected[floor.id]===floor.number?' · '+reviewLabels[floor.reviewStatus]:''} ⌄</button>:
-                <span className="chip">{floor.number?'R'+floor.number:'No revision'}</span>}
-            </div>
-            {checked && openFloor === floor.id && <PreviousRevisions projectId={projectId} floor={floor} value={selected[floor.id]!}
-              select={(number) => { choose(floor.id, number); setOpenFloor(''); }} />}
-          </div>;
-        })}
-        {candidates.length>maximumExportSheets&&<p>Select up to {maximumExportSheets} sheets.</p>}
-        </div><div><label>Discipline<select value={discipline} onChange={(event) => { setDiscipline(event.target.value); setFeedback(undefined); }}>
+  const latest = candidates.length>0&&candidates.length<=maximumExportSheets&&<button className="text" disabled={!!busy} onClick={()=>{
+    setSelected(Object.fromEntries(candidates.map(f=>[f.id,f.number!])));setFeedback(undefined);setOpenFloor('');
+  }}>Select latest</button>;
+  const kind = included.length + (included.length === 1 ? ' drawing' : ' drawings');
+  return <section className="split-side" aria-label="Saved drawings">
+    <div className="split-head"><div className="row spread"><h1>Saved drawings</h1>{latest}</div>
+      <p>{candidates.length ? 'Open one to review it. Tick the ones to export.' : 'Save a drawing revision to review it and export it here.'}</p></div>
+    <fieldset className="saved-drawings" disabled={!!busy}>
+      <ul>{[...floors].reverse().map(floor=>{
+        const checked=floor.id in selected;
+        return <li key={floor.id} aria-current={open===floor.id?'true':undefined}><div>
+          <input type="checkbox" checked={checked} aria-label={'Include '+floor.name} disabled={!floor.number||(!checked&&included.length>=maximumExportSheets)}
+            onChange={event=>choose(floor.id,event.target.checked?floor.number!:undefined)}/>
+          {floor.number?<a href={`/projects/${projectId}/floors/${floor.id}/revisions?revision=${floor.number}`}><b>{floor.name}</b><small>Revision {floor.number}</small></a>:<span><b>{floor.name}</b><small>No revision yet</small></span>}
+          {floor.number&&<span className={'chip'+({draft:'',submitted:' info',approved:' success',rejected:' danger'})[floor.reviewStatus]}>{floor.reviewStatus==='draft'?'Not sent':reviewLabels[floor.reviewStatus]}</span>}</div>
+          {checked&&<button className="text" aria-expanded={openFloor===floor.id} aria-label={'Choose revision for '+floor.name}
+            onClick={()=>setOpenFloor(openFloor===floor.id?'':floor.id)}>Exports revision {selected[floor.id]}. Change</button>}
+          {checked&&openFloor===floor.id&&<PreviousRevisions projectId={projectId} floor={floor} value={selected[floor.id]!}
+            select={(number)=>{choose(floor.id,number);setOpenFloor('');}}/>}
+        </li>;
+      })}</ul>
+      {candidates.length>maximumExportSheets&&<p>Choose up to {maximumExportSheets} drawings.</p>}
+      {candidates.length>0&&<div className="export-box"><h2>Export {kind}</h2>
+        <label>Discipline<select value={discipline} onChange={(event) => { setDiscipline(event.target.value); setFeedback(undefined); }}>
           <option value="">All disciplines</option>
           {disciplines.map((name) => <option key={name}>{name}</option>)}
         </select></label>
-        {discipline && <p>Only {discipline} drawing objects are included. The plan underlay stays visible on each selected sheet.</p>}
-        <p className="sub">{included.length} sheets selected · {discipline||'All disciplines'}</p></div></div>
-        <p className="info">Exports retain the selected revisions, scale and review status. The 2 mm checks remain in effect.</p>
-        <div className="actions">
-          <button type="button" className="primary" disabled={!included.length} onClick={()=>void download('html')}>{busy==='html'?'Preparing HTML…':'Interactive HTML'}</button>
-          <button type="button" className="secondary" disabled={!included.length} onClick={() => void download('pdf')}>{busy === 'pdf' ? 'Preparing PDF…' : 'PDF for printing'}</button>
-          <button className="secondary" type="button" disabled={!included.length} onClick={() => void download('csv')}>{busy === 'csv' ? 'Preparing CSV…' : 'Takeoff CSV'}</button>
-        </div>
-      </fieldset>
-      {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'error' : undefined}>{feedback.message}</p>}
-    </>}
+        {discipline && <p>Only {discipline.toLowerCase()} objects are included. The plan stays visible.</p>}
+        <button type="button" className="primary" disabled={!included.length} onClick={() => void download('pdf')}>{busy === 'pdf' ? 'Preparing PDF…' : 'PDF for printing'}</button>
+        <div className="export-pair"><button type="button" disabled={!included.length} onClick={()=>void download('html')}>{busy==='html'?'Preparing HTML…':'Interactive HTML'}</button>
+          <button type="button" disabled={!included.length} onClick={() => void download('csv')}>{busy === 'csv' ? 'Preparing CSV…' : 'Takeoff CSV'}</button></div>
+        <p>Drawings that are not approved are marked NOT APPROVED.</p>
+        {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'error' : 'success-message'}>{feedback.message}</p>}
+      </div>}
+    </fieldset>
   </section>;
 }

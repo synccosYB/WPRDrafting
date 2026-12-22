@@ -17,48 +17,35 @@ const dateFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_Yor
 const lengthFormat = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 function ignore() {}
 
-export function RevisionHistory({ projectId, floorId }: { projectId: string; floorId: string }) {
+export function RevisionHistory({ projectId, floorId, initial }: { projectId: string; floorId: string; initial?: number | undefined }) {
   const path = `/projects/${projectId}/floors/${floorId}/revisions`;
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<number | undefined>(() => {
     const revision = Number(new URLSearchParams(window.location.search).get('revision'));
-    return Number.isSafeInteger(revision) && revision > 0 ? revision : undefined;
+    return Number.isSafeInteger(revision) && revision > 0 ? revision : initial;
   });
   const history = useLoad<History>(`${path}?page=${page}`);
   const details = history.data;
-  if (!details) return <LoadState {...history} />;
+  if (!details) return <section className="revision-history"><LoadState {...history} /></section>;
+  const shown = selected ?? (page === 1 ? details.revisions[0]?.number : undefined);
 
   return <section className="revision-history">
-    <header className="page-title">
-      <div><h1>Revisions &amp; output</h1><p className="page-subtitle">{details.projectName} · {details.floorName}</p></div>
-      <a href={`/projects/${projectId}/floors/${floorId}/draft`}>Back to drawing</a>
+    <header className="revision-bar">
+      <div><h2>{details.floorName}{shown ? ', revision ' + shown : ''}</h2>
+        <p>{details.revisions.length ? 'Pick a revision to see its drawing and checks.' : 'No revisions saved. Go back to the drawing and save your work.'}</p></div>
+      <a className="button-link" href={`/projects/${projectId}/floors/${floorId}/draft`}>Open drawing</a>
     </header>
-    {details.revisions.length>0&&<div className="workflow-note"><strong>Latest saved revision · {details.latestNumber}</strong> · {selected?'Check the selected drawing and review status below.':'Select a revision to inspect checks and output.'} <a href={'/projects/'+projectId}>Project overview →</a></div>}
-    <div className="panel revision-panel">
-      {details.revisions.length === 0 ? <p className="empty-state">No revisions saved. Go back to the drawing and save your work.</p> : <>
-        <table className="responsive-table" role="table">
-          <thead role="rowgroup"><tr role="row">
-            <th role="columnheader">Revision</th><th role="columnheader">Saved by</th><th role="columnheader">Date</th>
-            <th role="columnheader">Objects</th><th role="columnheader">Calibration</th><th role="columnheader">Review</th>
-          </tr></thead>
-          <tbody role="rowgroup">{details.revisions.map((row) => <tr key={row.number} role="row">
-            <td role="cell" className="primary-cell"><button type="button" className="secondary"
-              aria-pressed={row.number === selected} onClick={() => setSelected(row.number)}>Revision {row.number}</button></td>
-            <td role="cell" data-label="Saved by">{row.savedBy}</td>
-            <td role="cell" data-label="Date">{dateFormat.format(new Date(row.createdAt))}</td>
-            <td role="cell" data-label="Objects">{row.objectCount}</td>
-            <td role="cell" data-label="Calibration">{row.calibrated ? 'Confirmed' : 'Unconfirmed'}</td>
-            <td role="cell" data-label="Review">{reviewLabels[row.reviewStatus]}</td>
-          </tr>)}</tbody>
-        </table>
-        {(page > 1 || details.hasNext) && <nav className="actions revision-pages" aria-label="Revision history pages">
-          <button type="button" className="secondary" disabled={page === 1} onClick={() => { setSelected(undefined); setPage(page - 1); }}>Previous</button>
-          <span>Page {page}</span>
-          <button type="button" className="secondary" disabled={!details.hasNext} onClick={() => { setSelected(undefined); setPage(page + 1); }}>Next</button>
-        </nav>}
-      </>}
-    </div>
-    {selected && <RevisionDetails key={selected} path={path} selected={selected} latest={details.latestNumber} refresh={history.reload} />}
+    {details.revisions.length > 0 && <div className="revision-list" role="group" aria-label="Revisions">
+      {details.revisions.map((row) => <button type="button" key={row.number} aria-pressed={row.number === shown} aria-label={`Revision ${row.number}`} onClick={() => setSelected(row.number)}>
+        <span>Revision {row.number}</span><small>{row.reviewStatus === 'draft' ? 'Not sent' : reviewLabels[row.reviewStatus]}, {dateFormat.format(new Date(row.createdAt))}, {row.savedBy}</small>
+        <small>{row.objectCount} {row.objectCount === 1 ? 'object' : 'objects'}{row.calibrated ? '' : ', scale not confirmed'}</small></button>)}
+    </div>}
+    {(page > 1 || details.hasNext) && <nav className="actions revision-pages" aria-label="Revision history pages">
+      <button type="button" disabled={page === 1} onClick={() => { setSelected(undefined); setPage(page - 1); }}>Newer</button>
+      <span>Page {page}</span>
+      <button type="button" disabled={!details.hasNext} onClick={() => { setSelected(undefined); setPage(page + 1); }}>Older</button>
+    </nav>}
+    {shown && <RevisionDetails key={shown} path={path} selected={shown} latest={details.latestNumber} refresh={history.reload} />}
   </section>;
 }
 
@@ -72,29 +59,24 @@ function RevisionDetails({ path, selected, latest, refresh }: { path: string; se
   const output = version.data;
   const calibrated = output.revision.transform?.status === 'confirmed';
   const exportPath = '/api' + path + '/' + selected;
-  return <section className="panel revision-preview">
-    <header className="page-title">
-      <h2>Revision {selected} · Read only</h2>{output.riserSnapshot&&<p>Riser draft version {output.riserSnapshot.version} · {output.riserSnapshot.layout.risers.length} risers. Riser points and schedule are generated from this saved version.</p>}
-      <div className="actions">
-        {latest && latest !== selected && <button type="button" className="secondary" aria-pressed={comparing}
-          onClick={() => setComparing(!comparing)}>Compare with latest</button>}
-        {calibrated && output.source ?
-          <a className="primary-link" href={exportPath + '/pdf'}>Download PDF</a> :
-          <button type="button" disabled>Download PDF</button>}
-        {calibrated && output.source && <HtmlDownload url={exportPath+'/pdf'}/>}
-        {calibrated && output.source && <button type="button" className="secondary" aria-expanded={preview}
-          onClick={() => setPreview(!preview)}>Preview PDF</button>}
-        <button type="button" className="secondary" aria-expanded={takeoff} onClick={() => setTakeoff(!takeoff)}>Material takeoff</button>
-      </div>
-    </header>
-    {!calibrated ? <p>Confirm the scale before exporting.</p> : !output.source && <p>The original plan for this revision is unavailable.</p>}
-    {comparing && latest ? <Comparison path={path} before={output} latest={latest} /> : <ReadOnlyCanvas output={output} />}
-    {output.riserSnapshot&&<RiserSchedule projectId={path.split('/')[2]!} version={output.riserSnapshot.version}/>}
-    {preview && <iframe className="revision-pdf" title={`PDF preview of revision ${selected}`} src={exportPath + '/pdf?preview=1'} />}
-    <AcceptancePanel acceptance={output.review.acceptance} path={`${path}/${selected}/acceptance`}
-      sheet={output.sheetNumber} onEdit={setEditingChecks} refresh={version.reload} />
-    <ReviewControls review={output.review} submitPath={`${path}/${selected}/submit`} editingChecks={editingChecks}
-      refresh={() => { version.reload(); refresh(); }} />
+  return <section className="revision-grid" aria-label={`Revision ${selected}`}>
+    <div className="actions">
+      {calibrated && output.source ?
+        <a className="button-link primary" href={exportPath + '/pdf'}>Download PDF</a> :
+        <button type="button" disabled>Download PDF</button>}
+      {calibrated && output.source && <HtmlDownload url={exportPath+'/pdf'}/>}
+      {calibrated && output.source && <button type="button" aria-expanded={preview}
+        onClick={() => setPreview(!preview)}>Preview PDF</button>}
+      <button type="button" aria-expanded={takeoff} onClick={() => setTakeoff(!takeoff)}>Material takeoff</button>
+      {latest && latest !== selected && <button type="button" aria-pressed={comparing}
+        onClick={() => setComparing(!comparing)}>Compare with latest</button>}
+    </div>
+    <div className="revision-drawing">
+      {!calibrated ? <p>Confirm the scale before exporting.</p> : !output.source && <p>The original plan for this revision is unavailable.</p>}
+      {comparing && latest ? <Comparison path={path} before={output} latest={latest} /> : <ReadOnlyCanvas output={output} />}
+      {output.riserSnapshot&&<p className="subtle">Saved with riser draft version {output.riserSnapshot.version}, {output.riserSnapshot.layout.risers.length} risers.</p>}
+      {output.riserSnapshot&&<RiserSchedule projectId={path.split('/')[2]!} version={output.riserSnapshot.version}/>}
+      {preview && <iframe className="revision-pdf" title={`PDF preview of revision ${selected}`} src={exportPath + '/pdf?preview=1'} />}
     {takeoff && <section className="revision-takeoff">
       <div className="page-title"><h2>Material takeoff</h2><a href={exportPath + '/takeoff.csv'}>Download CSV</a></div>
       {!calibrated && <p>Lengths are available on revisions saved with confirmed calibration.</p>}
@@ -115,6 +97,13 @@ function RevisionDetails({ path, selected, latest, refresh }: { path: string; se
         </tr>)}</tbody>
       </table>}
     </section>}
+    </div>
+    <aside className="revision-checks" aria-label="Checks and decision">
+      <AcceptancePanel acceptance={output.review.acceptance} path={`${path}/${selected}/acceptance`}
+        sheet={output.sheetNumber} onEdit={setEditingChecks} refresh={version.reload} />
+      <ReviewControls review={output.review} submitPath={`${path}/${selected}/submit`} editingChecks={editingChecks}
+        refresh={() => { version.reload(); refresh(); }} />
+    </aside>
   </section>;
 }
 

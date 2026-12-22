@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { MouseEvent } from 'react';
 import { sheetToWorld } from '../../../src/domain/calibration.ts';
 import type { GridEvidence } from '../../../src/domain/grid-alignment.ts';
@@ -36,8 +37,8 @@ function Coordinates({ label, units, value, change }: {
   </fieldset>;
 }
 
-export function FloorCalibration({ path, version, source, scale, saved, reload }: {
-  path: string; version: number; source: CalibrationSource & { imageUrl: string };
+export function FloorCalibration({ path, version, source, scale, saved, reload, plan }: {
+  plan: HTMLElement | null; path: string; version: number; source: CalibrationSource & { imageUrl: string };
   scale?: string | null; saved: SavedCalibration | null; reload: () => void;
 }) {
   const prior = saved?.inputs;
@@ -97,39 +98,16 @@ export function FloorCalibration({ path, version, source, scale, saved, reload }
     return snapped.x >= 0 && snapped.y >= 0 && snapped.x <= source.widthPoints && snapped.y <= source.heightPoints ? snapped : point;
   }
   const currentPick = pointNames.includes(pick) ? pick : 'A';
-  return <section className="panel setup-panel">
-    <div className="actions calibration-heading">
-      <h2>Calibration</h2>
-      <span className={`status-chip ${saved ? 'status-success' : 'status-warning'}`}>
-        {saved ? 'Confirmed for this sheet' : 'Unconfirmed'}
-      </span>
-    </div>
-    {saved && <p>Verified calibration is available for the next drawing revision. Check error {saved.verification.errorMm.toFixed(3)} mm.</p>}
-    <form className="form-stack" onSubmit={(event) => {
-      event.preventDefault();
-      if (calibration && result?.verification.passed) void write.run(path + '/calibration', { mappingVersion: version, calibration }, reload);
-    }}>
-      <div className="sheet-fields">
-        <label>Method<select value={method} onChange={(event) => setMethod(event.target.value === 'printed' ? 'printed' : 'distance')}>
-          <option value="printed">Printed scale</option><option value="distance">Known distance</option>
-        </select></label>
-        {method === 'printed' ? <label>Printed scale<input maxLength={60} value={scaleText} onChange={(event) => setScale(event.target.value)}
-          placeholder={'1:100 or 1/8" = 1\'-0"'} /></label> :
-          <label>Known distance A to B (mm)<input type="number" min="0.01" max="10000000000" step="any" value={distance}
-            onChange={(event) => setDistance(event.target.value)} /></label>}
-      </div>
-      <div className="actions">
-        {pointNames.map((name) => <button key={name} type="button" className="secondary" aria-pressed={currentPick === name}
+  const planView = <section className="split-main calibration-plan" aria-label="Plan">
+    <div className="viewer-toolbar"><div className="row" role="group" aria-label="Point to pick">
+        {pointNames.map((name) => <button key={name} type="button" aria-pressed={currentPick === name}
           onClick={() => setPick(name)}>Pick {name}</button>)}
         <label className="inline"><input type="checkbox" checked={snap} disabled={!linework.data?.length}
           onChange={(event) => setSnap(event.target.checked)} />Snap to PDF lines</label>
         <label className="inline">Plan zoom<select value={zoom} onChange={(event) => setZoom(Number(event.target.value))}>
           {[100, 200, 400, 800].map((value) => <option key={value} value={value}>{value}%</option>)}
         </select></label>
-      </div>
-      {(linework.error || linework.data?.length === 0) &&
-        <p className="subtle">Line snapping is unavailable for this sheet. You can still select points or enter coordinates.</p>}
-      <p className="subtle">Select point {currentPick} on the plan or enter its PDF coordinates. Use an independently known position for point C.</p>
+      </div></div>
       {imageError && <p className="error" role="alert">The plan preview could not load. Reload floor setup or enter verified PDF coordinates.</p>}
       <div className="sheet-preview calibration-preview">
         <div className="sheet-image" style={{ width: `${zoom}%`, aspectRatio: source.widthPoints / source.heightPoints }}>
@@ -148,9 +126,30 @@ export function FloorCalibration({ path, version, source, scale, saved, reload }
           })}
         </div>
       </div>
-      <output className="calibration-readout">{cursorWorld
+    <div className="plan-status"><output className="calibration-readout">{cursorWorld
         ? `World X ${cursorWorld.x.toFixed(2)} mm · Y ${cursorWorld.y.toFixed(2)} mm`
-        : 'Move over the plan to view world coordinates after entering the calibration values.'}</output>
+        : 'Move over the plan to view world coordinates after entering the calibration values.'}</output></div>
+  </section>;
+  return <>
+    {plan && createPortal(planView, plan)}
+    {saved && <p className="done-line">Scale confirmed. The check point is {saved.verification.errorMm.toFixed(3)} mm off.</p>}
+    <form className="form-stack" onSubmit={(event) => {
+      event.preventDefault();
+      if (calibration && result?.verification.passed) void write.run(path + '/calibration', { mappingVersion: version, calibration }, reload);
+    }}>
+      <div className="sheet-fields">
+        <label>Method<select value={method} onChange={(event) => setMethod(event.target.value === 'printed' ? 'printed' : 'distance')}>
+          <option value="printed">Printed scale</option><option value="distance">Known distance</option>
+        </select></label>
+        {method === 'printed' ? <label>Printed scale<input maxLength={60} value={scaleText} onChange={(event) => setScale(event.target.value)}
+          placeholder={'1:100 or 1/8" = 1\'-0"'} /></label> :
+          <label>Known distance A to B (mm)<input type="number" min="0.01" max="10000000000" step="any" value={distance}
+            onChange={(event) => setDistance(event.target.value)} /></label>}
+      </div>
+      <p className="subtle">Pick point {currentPick} on the plan, or type its position below. Point C must be a spot whose position you know from somewhere else.</p>
+      {(linework.error || linework.data?.length === 0) &&
+        <p className="subtle">Line snapping is unavailable for this sheet. You can still select points or enter coordinates.</p>}
+      <details open><summary>Points and direction</summary>
       <div className="setup-point-grid">
         {pointNames.map((name) => <Coordinates key={name} label={`Plan point ${name}`} units="PDF points" value={points[name]}
           change={(point) => setPoints({ ...points, [name]: point })} />)}
@@ -165,15 +164,16 @@ export function FloorCalibration({ path, version, source, scale, saved, reload }
           <option value="-1">Up</option><option value="1">Down</option>
         </select></label>
       </div>
-      {result && <p role="status" className={result.verification.passed ? '' : 'error'}>
-        {result.verification.passed ? 'Check passed' : 'Check failed'} · {result.verification.errorMm.toFixed(3)} mm error (limit 0.5 mm).
-        {' '}Calculated C: X {result.verification.actual.x.toFixed(2)} mm, Y {result.verification.actual.y.toFixed(2)} mm.
-      </p>}
+      </details>
+      {result && <div role="status" className={'measure ' + (result.verification.passed ? 'ok' : 'bad')}>
+        <b>{result.verification.errorMm.toFixed(3)} mm</b><span>{result.verification.passed ? 'Check passed' : 'Check failed'}. That is how far off point C is. The limit here is 0.5 mm.
+        {' '}Calculated C: X {result.verification.actual.x.toFixed(2)} mm, Y {result.verification.actual.y.toFixed(2)} mm.</span>
+      </div>}
       {(write.error || problem) && <p className="error" role="alert">{write.error || problem}</p>}
-      <div className="actions"><button disabled={write.busy || !result?.verification.passed}>Apply verified calibration</button></div>
+      <button className="primary" disabled={write.busy || !result?.verification.passed}>Apply verified calibration</button>
     </form>
     <VectorMeasure key={path + version} url={`${path}/calibration-lines?mappingVersion=${version}`} />
-  </section>;
+  </>;
 }
 
 function VectorMeasure({url}:{url:string}) {

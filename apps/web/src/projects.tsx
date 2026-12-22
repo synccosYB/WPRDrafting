@@ -80,5 +80,5 @@ export function ProgressNote({children}:{children:import('react').ReactNode}){
 }
 
 export function floorSetup(floor:ProjectDetails['floors'][number]){
-  return !floor.linkedSheet?'Sheet missing':!floor.calibrated?'Needs calibration':!floor.detailsConfirmed?'Needs review':'Ready';
+  return !floor.linkedSheet?'Sheet missing':!floor.detailsConfirmed?'Needs review':!floor.calibrated?'Needs calibration':'Ready';
 }

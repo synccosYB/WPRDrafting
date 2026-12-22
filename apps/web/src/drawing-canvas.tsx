@@ -111,7 +111,7 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
     shape(ctx, visible, view);
     if (object.id === props.selected) {
       ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#17628b';
+      ctx.strokeStyle = '#0A64AD';
       ctx.lineWidth = 1.5;
       for (const point of visible.points) {
         const screen = toScreen(point, view);
@@ -125,8 +125,8 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
     ctx.globalAlpha=props.inheritedRisers?0.48:1;
     for(const circle of props.riserOverlay.circles){
       ctx.globalAlpha=props.inheritedRisers||props.inheritedRiserIds?.includes(circle.riserId)?0.48:1;
-      const center=toScreen(circle.center,view);ctx.beginPath();ctx.strokeStyle='#17628b';ctx.lineWidth=1.5;ctx.setLineDash([5,3]);ctx.arc(center.x,center.y,circle.radius*view.scale,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
-      for(const fixture of circle.fixtures){const p=toScreen(fixture.point,view);ctx.fillStyle='#17628b';ctx.fillRect(p.x-2,p.y-2,4,4);}
+      const center=toScreen(circle.center,view);ctx.beginPath();ctx.strokeStyle='#0A64AD';ctx.lineWidth=1.5;ctx.setLineDash([5,3]);ctx.arc(center.x,center.y,circle.radius*view.scale,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
+      for(const fixture of circle.fixtures){const p=toScreen(fixture.point,view);ctx.fillStyle='#0A64AD';ctx.fillRect(p.x-2,p.y-2,4,4);}
     }
     for(const riser of props.riserOverlay.risers){
       ctx.globalAlpha=props.inheritedRisers||props.inheritedRiserIds?.includes(riser.id)?0.48:1;
@@ -145,12 +145,12 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
     ctx.globalAlpha = 0.75;
     ctx.setLineDash([3, 3]);
     for (const object of props.proposals) {
-      shape(ctx, object, view, { color: '#17628b', width: 2 });
+      shape(ctx, object, view, { color: '#0A64AD', width: 2 });
       const first = object.points[0];
       if (first) {
         const point = toScreen(first, view);
         ctx.font = '11px Inter Variable, system-ui, sans-serif';
-        ctx.fillStyle = '#17628b';
+        ctx.fillStyle = '#0A64AD';
         ctx.fillText('AI', point.x + 9, point.y - 7);
       }
     }
@@ -188,7 +188,7 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
   if (props.anchor && props.cursor) {
     const a = toScreen(props.anchor, view);
     const b = toScreen(props.cursor, view);
-    ctx.strokeStyle = ctx.fillStyle = '#17628b';
+    ctx.strokeStyle = ctx.fillStyle = '#0A64AD';
     ctx.lineWidth = 2;
     ctx.setLineDash([5, 4]);
     ctx.beginPath();
@@ -201,7 +201,7 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
   }
   if (split !== null) {
     ctx.restore();
-    ctx.fillStyle = '#17628b';
+    ctx.fillStyle = '#0A64AD';
     ctx.fillRect(size.width * split / 100 - 1, 0, 2, size.height);
   }
 }

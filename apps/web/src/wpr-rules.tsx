@@ -1,4 +1,4 @@
-import {ProjectShell,Icon,type Props} from './dashboard.tsx';
+import {Shell,Icon,type Props} from './shell.tsx';
 import {minimumValidationCases} from '../../../src/domain/rule-validation.ts';
 import {ink} from './drawing-geometry.ts';
 import './rules-layout.css';
@@ -16,7 +16,7 @@ function TeachingSheetPicker({ onSelect }: { onSelect: (id: string) => void }) {
   return <fieldset className="form-stack">
     <legend>Teaching sheet</legend>
     {!result.data ? <LoadState {...result} /> : result.data.projects.length === 0
-      ? <p>Upload a teaching PDF in a project's Plan Sets first.</p>
+      ? <p>Upload a teaching PDF in a project's Plans first.</p>
       : <label>Project<select required value={projectId} onChange={(event) => { setProject(event.target.value); onSelect(''); }}>
         <option value="">Choose project</option>
         {result.data.projects.map(({ id, name, code }) => <option key={id} value={id}>{name} · {code}</option>)}
@@ -63,7 +63,6 @@ export function WprRules(props:Props) {
   const [notice, setNotice] = useState('');
   const form = useWrite();
   const rule = result.data?.rules.find(({ id }) => id === ruleId);
-  const menu=useRef<HTMLDialogElement>(null);
   const modal=useRef<HTMLDialogElement>(null);
   const scroll=useRef<HTMLDivElement>(null);
   const [mode,setMode]=useState<'detail'|'teach'|'cases'>();
@@ -84,15 +83,11 @@ export function WprRules(props:Props) {
   const index=Math.min(page,pages-1),start=index*20;
   useLayoutEffect(()=>{scroll.current?.scrollTo(0,0)},[index,q,discipline,state]);
   useLayoutEffect(()=>{if(mode){modal.current?.showModal();modal.current?.scrollTo(0,0)}},[mode,versionId]);
-  function reset(d=''){menu.current?.close();search('');filter(d);selectStatus('');turn(0)}
+  function reset(d=''){search('');filter(d);selectStatus('');turn(0)}
   function show(next:NonNullable<typeof mode>,id=''){
     form.clearError();setNotice('');setRule(id);chooseVersion('');setSheet('');setMode(next);
   }
-  const shortcuts=<section><label>Quick filters</label><div className="shortcuts">
-    {['',...ruleDisciplines].map(d=><button key={d} className={discipline===d?'active':''} onClick={()=>reset(d)}>
-      {d?<Trade name={d}/>:<span>All rules</span>}<b>{rules.filter(r=>!d||r.discipline===d).length}</b>
-    </button>)}</div></section>;
-  return <ProjectShell {...props} menu={menu} variant=" settings-users rules-page" crumb="WPR Rules" context={shortcuts}>
+  return <Shell {...props} section="settings" fixed className="project-dashboard settings-users rules-page">
     <main id="main-content">
       <div className="row spread"><h1>Settings</h1><div className="row">
         <button onClick={()=>show('cases')}>Validation cases</button>
@@ -183,7 +178,7 @@ export function WprRules(props:Props) {
         </>:null}
       </dialog>
     </main>
-  </ProjectShell>
+  </Shell>
 }
 type Version=WprRuleView['versions'][number]|undefined;
 const status=(v:Version)=>v?.active?'Active':'Draft';

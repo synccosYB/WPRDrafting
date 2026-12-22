@@ -1,7 +1,7 @@
 import { useLayoutEffect,useRef,useState } from 'react';
 import type { FormEvent } from 'react';
 import { useLoad, useWrite } from './api.ts';
-import {ProjectShell,Icon,type Props} from './dashboard.tsx';
+import {Shell,Icon,type Props} from './shell.tsx';
 import type { Account } from './api.ts';
 import './settings-users.css';
 import { dateFormat, LoadState } from './projects.tsx';
@@ -15,7 +15,6 @@ function statusOf(u:User){return !u.active?'Inactive':u.invited?'Invited':'Activ
 type Panel={kind:'invite'}|{kind:'actions'|'edit'|'history';id:string};
 export function Settings(props:Props){
   const {actor}=props;
-  const menu=useRef<HTMLDialogElement>(null);
   const modal=useRef<HTMLDialogElement>(null);
   const list=useRef<HTMLDivElement>(null);
   const directory=useLoad<User[]>('/users');
@@ -49,7 +48,7 @@ export function Settings(props:Props){
   },[]);
   useLayoutEffect(()=>{if(panel)modal.current?.showModal()},[panel]);
   function reset(value=states[0]){
-    menu.current?.close();search('');filterRole('');filterState(value);turn(0);
+    search('');filterRole('');filterState(value);turn(0);
   }
   function present(p:Panel){write.clearError();notify('');open(p)}
   function save(path:string,data:Record<string,unknown>,message=''){
@@ -63,11 +62,7 @@ export function Settings(props:Props){
   function invite(e:FormEvent<HTMLFormElement>){
     e.preventDefault();save('/users',Object.fromEntries(new FormData(e.currentTarget)),'Invitation submitted.');
   }
-  const shortcuts=<section><label>Quick filters</label><div className="shortcuts">
-    {states.map((v,i)=><button key={v} className={v===state?'active':''} onClick={()=>reset(v)}>
-      {i?v:'All users'}<b>{users.filter(u=>!i||statusOf(u)===v).length}</b>
-    </button>)}</div></section>;
-  return <ProjectShell {...props} menu={menu} variant=" settings-users" crumb="Users" context={shortcuts}>
+  return <Shell {...props} section="settings" fixed className="project-dashboard settings-users">
     <main id="main-content">
       <div className="row spread"><h1>Settings</h1><button className="primary" disabled={write.busy} onClick={()=>present({kind:'invite'})}><Icon k="plus"/>Invite a drafter</button></div>
       <SettingsTabs active="users" superAdmin={actor.isSuperAdmin}/>
@@ -142,7 +137,7 @@ export function Settings(props:Props){
         {write.error&&<p role="alert" className="error">{write.error}</p>}
       </dialog>
     </main>
-  </ProjectShell>
+  </Shell>
 }
 function History({ path }: { path: string }) {
   const state = useLoad<Change[]>(`${path}/changes`);

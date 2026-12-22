@@ -19,11 +19,23 @@ import { DrawingInspector } from './drawing-inspector.tsx';
 import type { LayerSettings } from './drawing-inspector.tsx';
 import { SanitaryRouting } from './sanitary-routing.tsx';
 import { LoadState } from './projects.tsx';
+import type { ProjectDetails } from './projects.tsx';
+import { Wordmark } from './brand.tsx';
+import { Icon } from './shell.tsx';
+import { setupLink } from './progress.ts';
+import './drawing-editor.css';
 
 type History = { edits: Edit[]; redo: Edit[] };
 const emptyHistory: History = { edits: [], redo: [] };
 const emptyObjects: readonly DrawingObject[] = [];
 const tools: readonly (readonly [Tool, string])[] = [['select', 'Select'], ['pan', 'Pan'], ...drawingKinds];
+const toolIcons = { select: 'select', pan: 'hand', pipe: 'pipe', duct: 'duct', fixture: 'fixture', head: 'head', note: 'note' } as const;
+type Tab = 'risers' | 'object' | 'ai' | 'layers';
+const tabs: readonly (readonly [Tab, string])[] = [['risers', 'Risers'], ['object', 'Object'], ['ai', 'AI'], ['layers', 'Layers']];
+type Assist = 'fixtures' | 'study' | 'routing';
+const assists: readonly (readonly [Assist, string])[] = [['fixtures', 'Find fixtures'], ['study', 'Proposed plumbing'], ['routing', 'Sanitary routing']];
+type Floors = ProjectDetails['floors'];
+type Place = { project: ProjectDetails['project']; floors: Floors };
 
 function packageFingerprint(drawing: DrawingPackage | null) {
   if (!drawing) return '';
@@ -37,13 +49,11 @@ function sameObject(a: DrawingObject, b: DrawingObject) {
     a.points.every((point, index) => point.x === b.points[index]?.x && point.y === b.points[index]?.y);
 }
 
-export function DrawingEditor({ projectId, floorId, sharedAnchor,onFloorName }: {sharedAnchor:Point|null; onFloorName:(name:string)=>void; projectId: string; floorId: string }) {
+export function DrawingEditor({ projectId, floorId, sharedAnchor, ...place }: Place & { sharedAnchor: Point | null; projectId: string; floorId: string }) {
   const path = `/projects/${projectId}/floors/${floorId}`;
   const load = useLoad<DraftSession>(path + '/drawing');
-  const name=load.data?.floorName;
-  useEffect(()=>{if(name)onFloorName(name)},[name,onFloorName]);
-  if (!load.data) return <LoadState {...load} />;
-  return <Editor sharedAnchor={sharedAnchor} key={floorId} path={path} projectId={projectId} floorId={floorId} initial={load.data} reload={load.reload} />;
+  if (!load.data) return <main id="main-content"><LoadState {...load} /><a href={'/projects/' + projectId}>Back to the project</a></main>;
+  return <Editor {...place} sharedAnchor={sharedAnchor} key={floorId} path={path} projectId={projectId} floorId={floorId} initial={load.data} reload={load.reload} />;
 }
 
 function PlanLineCanvas({ path, ...props }: Parameters<typeof DrawingCanvas>[0] & { path: string }) {
@@ -51,11 +61,15 @@ function PlanLineCanvas({ path, ...props }: Parameters<typeof DrawingCanvas>[0] 
   return <DrawingCanvas {...props} lines={lines.data ?? props.lines} />;
 }
 
-function Editor({ sharedAnchor,path, projectId, floorId, initial, reload }: {
+function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initial, reload }: Place & {
   sharedAnchor:Point|null;path: string; projectId: string; floorId: string; initial: DraftSession; reload: () => void;
 }) {
   const riserWorkspace = useRiserWorkspace(projectId);
-  const [riserOpen,setRiserOpen]=useState(false);
+  const [tab, setTab] = useState<Tab>('object');
+  const [assist, setAssist] = useState<Assist>('study');
+  const [aiVisited, setAiVisited] = useState(false);
+  const checklist = useRef<HTMLDialogElement>(null);
+  const riserOpen = tab === 'risers';
   const [floorLocked,setFloorLocked]=useState(false);
   const [riserPick,setRiserPick]=useState<{message:string;apply:(point:Point)=>void}>();
   const riserState=riserWorkspace.state;
@@ -86,8 +100,8 @@ function Editor({ sharedAnchor,path, projectId, floorId, initial, reload }: {
   const [layers, setLayers] = useState<LayerSettings>({ hidden: new Set(), marks: true, snap: true });
   const [feedback, setFeedback] = useState('');
   const [savedMessage, setSavedMessage] = useState('');
-  const [aiOpen, setAiOpen] = useState(false);
-  const [routingOpen, setRoutingOpen] = useState(false);
+  const aiOpen = tab === 'ai' && assist === 'fixtures';
+  const routingOpen = tab === 'ai' && assist === 'routing';
   const [pickingRiser, setPickingRiser] = useState(false);
   const [riser, setRiser] = useState<Point | null>(null);
   const [studyOpen,setStudyOpen]=useState(true);
@@ -97,6 +111,8 @@ function Editor({ sharedAnchor,path, projectId, floorId, initial, reload }: {
   const [picked,setPicked]=useState('');
   function inspectFixture(id:string){
     setPicked(id);
+    setTab('ai');
+    setAssist('study');
     requestAnimationFrame(()=>side.current?.querySelector('.fixture-data')?.scrollIntoView({block:'nearest'}));
   }
   const [target,locate]=useState<Point|null>(null);
@@ -203,8 +219,32 @@ function Editor({ sharedAnchor,path, projectId, floorId, initial, reload }: {
     });
   }
 
+  function showTab(next: Tab) {
+    if (next === tab) return;
+    if (next === 'risers') { measure(false); setAnchor(null); setTool('select'); riserWorkspace.reload(); }
+    if (next === 'ai' && assist === 'fixtures') setAiVisited(true);
+    setRiserPick(undefined);
+    setPickingRiser(false);
+    setTab(next);
+    side.current?.scrollTo(0, 0);
+  }
+
+  function showAssist(next: Assist) {
+    setRiserPick(undefined);
+    setPickingRiser(false);
+    measure(false);
+    if (next === 'fixtures') setAiVisited(true);
+    if (next !== 'routing') setRiser(null);
+    setAssist(next);
+  }
+
+  function selectObject(id: string) {
+    setSelected(id);
+    if (id && !riserPick && !pickingRiser) setTab('object');
+  }
+
   function chooseTool(next: Tool) {
-    setRiserOpen(false);
+    if (next !== 'pan') setTab('object');
     setTool(next);measure(false);startMeasure(null);readDistance(null);
     side.current?.scrollTo(0,0);
     setRiserPick(undefined);
@@ -359,130 +399,153 @@ function Editor({ sharedAnchor,path, projectId, floorId, initial, reload }: {
 
   const canvasProps = {
     sheetRequest,sharedAnchor,dock,target,picked,inspectFixture,session, objects: visible, marks, underlay, proposals: aiOpen ? aiPreview : undefined, lines: [], snap: layers.snap,
-    sanitaryPreview: studyOpen&&!layers.hidden.has('Plumbing') ? studyPreview : routingOpen ? sanitaryPreview : undefined, riser: routingOpen ? riser : undefined,
+    sanitaryPreview: routingOpen ? sanitaryPreview : studyOpen&&!layers.hidden.has('Plumbing') ? studyPreview : undefined, riser: routingOpen ? riser : undefined,
     tool: measuring || pickingRiser || riserPick ? 'fixture' as const : tool, frozen: write.busy || riserWorkspace.busy,
     floorLocked:floorLocked||Boolean(riserPick),fitRequest,riserOverlay: layers.hidden.has('Plumbing')?undefined:riserLayout,
     riserDraft:riserState?.draft, inheritedRiserIds:riserState?.draft.rangeLinks.filter(link=>link.targetFloorId===floorId).map(link=>link.riserId), inheritedRisers: Boolean(riserLayout&&riserLayout.floorId!==floorId),
-    selected, anchor:measuring?first:anchor, cursor, setCursor, select: setSelected, place: measuring&&!riserPick&&!pickingRiser?(p:Point)=>{
+    selected, anchor:measuring?first:anchor, cursor, setCursor, select: selectObject, place: measuring&&!riserPick&&!pickingRiser?(p:Point)=>{
       if(first){readDistance(Math.hypot(p.x-first.x,p.y-first.y));startMeasure(null);}
       else{startMeasure(p);readDistance(null);}
     }:riserPick ? (point:Point)=>{setRiserPick(undefined);riserPick.apply(point);} : pickingRiser ? markRiser : place, move: replace,
   };
   const scaleReady = session.calibration?.status === 'confirmed' && session.source;
-  return <section className="drawing-page" onKeyDown={key} aria-label="Drafting workspace">
-    {riserPick && <div className="drawing-feedback actions riser-point-picking" role="status"><span>{riserPick.message}</span><button className="secondary" onClick={()=>setRiserPick(undefined)}>Cancel placement</button></div>}
-
-    {stale && <div className="error drawing-feedback" role="alert">
-      This autosaved package uses an older revision or floor setup. Discard it to work on the current drawing.{' '}
-      <button className="secondary" type="button" disabled={autosave.busy} onClick={() => {
-        if (window.confirm('Discard the older autosaved drawing package?')) retryPackage();
-      }}>Discard old package</button>
-    </div>}
-    {autosave.error && <div className="error drawing-feedback" role="alert">
-      Autosave failed. {autosave.error}{' '}
-      {!stale && <button className="secondary" type="button" disabled={autosave.busy || write.busy} onClick={retryPackage}>Retry autosave</button>}
-    </div>}
-    {write.error && <div className="error drawing-feedback" role="alert">{write.error}{' '}
-      <button className="secondary" type="button" disabled={write.busy} onClick={() => {
-        if ((!history.edits.length && !anchor) || window.confirm('Reload the drawing? Edits made since the last autosave may be lost.')) reload();
-      }}>Reload drawing</button></div>}
-    {feedback && <p className="error drawing-feedback" role="alert">{feedback}</p>}
-    {savedMessage && <p className="sr-only" role="status">{savedMessage}</p>}
-    <div className="drawing-layout" style={{ '--drawing-inspector-width': `${inspectorWidth}px` } as CSSProperties}>
-      <div className="drawing-workarea">    <div className="viewer-toolbar drawing-toolbar">
-      <div className="drawing-tools" role="group" aria-label="Drawing tools">
-        <select className="drawing-tool-picker" aria-label="Drawing tool" value={measuring?"measure":tool} disabled={write.busy}
-          onChange={(event) => {
-            if(event.target.value==='measure'){chooseTool('select');measure(true);return;}
-            const choice = tools.find(([value]) => value === event.target.value);
-            if (choice) chooseTool(choice[0]);
-          }}>
-          {tools.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
-          <option value="measure" disabled={!scaleReady}>Measure</option>
-        </select>
-        <button type="button" className="secondary" disabled={write.busy || (riserOpen?Boolean(riserPick)||riserWorkspace.busy||!riserState?.canUndo:!history.edits.length)} title={riserOpen?'Undo project riser edit':'Undo drawing edit'} onClick={undo} aria-label="Undo">↶</button>
-        <button type="button" className="secondary" disabled={write.busy || (riserOpen?Boolean(riserPick)||riserWorkspace.busy||!riserState?.canRedo:!history.redo.length)} title={riserOpen?'Redo project riser edit':'Redo drawing edit'} onClick={redo} aria-label="Redo">↷</button>
+  const confirmed = scaleReady && base?.transform?.status === 'confirmed' && base.mappingVersion === session.mapping.version && !session.pendingCalibration;
+  const here = floors.find((floor) => floor.id === floorId);
+  const nextNumber = (base?.number ?? 0) + 1;
+  const cannotSave = !count || write.busy || autosave.busy || riserWorkspace.busy || stale || Boolean(anchor) || Boolean(riserPick);
+  const changes = count + (count === 1 ? ' change' : ' changes');
+  const kept = !fingerprint ? count ? changes + ' to save' : base ? 'All changes saved' : 'Nothing drawn yet' :
+    autosave.busy ? 'Keeping your draft…' : unsynced ? autosave.error ? 'Draft not kept, ' + changes : 'Keeping your draft…' :
+      (persisted === reopenedFingerprint ? 'Draft reopened, ' : 'Draft kept, ') + changes;
+  const cannotUndo = write.busy || (riserOpen ? Boolean(riserPick) || riserWorkspace.busy || !riserState?.canUndo : !history.edits.length);
+  const cannotRedo = write.busy || (riserOpen ? Boolean(riserPick) || riserWorkspace.busy || !riserState?.canRedo : !history.redo.length);
+  const hint = riserPick ? '' : measuring ? distance !== null ? 'Measured ' + distance.toFixed(2) + ' mm, for reference only' : first ? 'Pick the end point' : 'Pick the start point' :
+    tool === 'select' ? 'Click a line or symbol to edit it' : tool === 'pan' ? 'Drag to move the plan' :
+      isLine(tool) ? anchor ? 'Pick the end point.' : 'Pick the start point.' : 'Pick a position on the drawing.';
+  const floorUrl = (id: string) => `/projects/${projectId}/floors/${id}/draft`;
+  return <section className="editor" onKeyDown={key} aria-label="Drafting workspace">
+    <header className="editor-bar">
+      <a className="editor-back" href={'/projects/' + projectId} aria-label={'Back to ' + project.name}><Icon k="left" /><Wordmark /></a>
+      <div className="editor-title"><h1>{session.floorName}<span>, {session.projectName}</span></h1>
+        <small>{here?.source?.sheetNumber && <span className="mono">{here.source.sheetNumber}</span>}<span>{base ? 'Revision ' + base.number : 'New drawing'}</span></small></div>
+      <span className="editor-kept" role="status">{kept}</span>
+      <div className="editor-history">
+        <button type="button" disabled={cannotUndo} title={riserOpen ? 'Undo riser change' : 'Undo drawing change'} onClick={undo} aria-label="Undo"><Icon k="undo" /></button>
+        <button type="button" disabled={cannotRedo} title={riserOpen ? 'Redo riser change' : 'Redo drawing change'} onClick={redo} aria-label="Redo"><Icon k="redo" /></button>
       </div>
-      <div ref={setDock} className="editor-dock">
-        <button type="button" onClick={()=>{
-          const btn=side.current?.querySelector<HTMLButtonElement>('.layer-switch');
-          btn?.click();btn?.closest('.drawing-inspector')?.scrollIntoView({block:'start'});
-        }}>Layers</button>
-      </div>
+      <nav className="editor-links" aria-label="This floor">
+        <a href={here ? setupLink(projectId, here) : path + '/setup'}>Floor setup</a><a href={path + '/revisions'}>Revisions</a>
+        <button type="button" onClick={() => checklist.current?.showModal()}>Checklist</button>
+      </nav>
+      <button type="button" className="editor-save" aria-label={write.busy ? undefined : 'Save revision ' + nextNumber} disabled={cannotSave} onClick={save}>
+        {write.busy ? 'Saving…' : 'Save revision ' + nextNumber}</button>
+    </header>
+    <dialog className="planDialog" ref={checklist} aria-label="Before you send it for review">
+      <button className="dismiss" aria-label="Close" onClick={() => checklist.current?.close()}>×</button>
+      <h2>Before you send it for review</h2>
+      <p>Check flagged fixtures, outlets and fittings. Proposed connections are suggestions only.</p>
+      <p>Sign-off needs at least 3 independent checks. Any deviation over 2 mm blocks sign-off.</p>
+      <div className="actions"><a href={path + '/setup?step=3'}>Check the scale</a><a className="button-link" href={path + '/draft'} target="_blank" rel="noreferrer">Open in a new window</a>
+        <a className="button-link primary" href={path + '/revisions'}>Revisions and checks</a></div>
+    </dialog>
+    <div className="editor-alerts">
+      {riserPick && <div className="picking" role="status"><span>{riserPick.message}</span><button onClick={()=>setRiserPick(undefined)}>Cancel placement</button></div>}
+      {stale && <div className="error" role="alert">
+        This kept draft uses an older revision or floor setup. Discard it to work on the current drawing.{' '}
+        <button className="secondary" type="button" disabled={autosave.busy} onClick={() => {
+          if (window.confirm('Discard the older draft?')) retryPackage();
+        }}>Discard old draft</button>
+      </div>}
+      {autosave.error && <div className="error" role="alert">
+        Your draft could not be kept. {autosave.error}{' '}
+        {!stale && <button className="secondary" type="button" disabled={autosave.busy || write.busy} onClick={retryPackage}>Try again</button>}
+      </div>}
+      {write.error && <div className="error" role="alert">{write.error}{' '}
+        <button className="secondary" type="button" disabled={write.busy} onClick={() => {
+          if ((!history.edits.length && !anchor) || window.confirm('Reload the drawing? Edits made since the last autosave may be lost.')) reload();
+        }}>Reload drawing</button></div>}
+      {feedback && <p className="error" role="alert">{feedback}</p>}
+      {savedMessage && <p className="sr-only" role="status">{savedMessage}</p>}
     </div>
+    <main id="main-content" className="editor-work" style={{ '--panel-width': `${inspectorWidth}px` } as CSSProperties}>
+      <div className="editor-rail" role="group" aria-label="Drawing tools">
+        {tools.map(([value, title]) => <button type="button" key={value} aria-pressed={!measuring && !riserPick && !riserOpen && tool === value} disabled={write.busy} aria-label={title}
+          onClick={() => chooseTool(value)}><Icon k={toolIcons[value]} /><span>{value === 'head' ? 'Head' : title}</span></button>)}
+        <button type="button" aria-pressed={riserOpen} onClick={() => showTab('risers')}><Icon k="riser" /><span>Riser</span></button>
+        <button type="button" aria-pressed={measuring} disabled={write.busy || !scaleReady} title={scaleReady ? undefined : 'Set the scale first'} onClick={() => { chooseTool('select'); measure(true); }}><Icon k="measure" /><span>Measure</span></button>
+      </div>
+      <section className="editor-canvas" aria-label="Drawing">
         {scaleReady ? <PlanLineCanvas {...canvasProps} path={`${path}/calibration-lines?mappingVersion=${session.mapping.version}`} /> : <DrawingCanvas {...canvasProps} />}
+        {!scaleReady && !count && <div className="canvas-note"><h2>{here?.linkedSheet ? 'Finish the setup to see the plan here' : 'No sheet is linked to this floor'}</h2>
+          <a className="button-link" href={here ? setupLink(projectId, here) : path + '/setup'}>{here?.linkedSheet ? 'Continue setup' : 'Link a sheet'}</a></div>}
+        <nav className="floor-switch" aria-label="Floors">{[...floors].reverse().map((floor) => <a key={floor.id} href={floorUrl(floor.id)} aria-current={floor.id === floorId ? 'page' : undefined}>
+          {floor.id === floorId ? session.floorName : floor.name}</a>)}</nav>
+        <select className="floor-picker" aria-label="Current floor" value={floorId} onChange={(event) => { const target = event.target.value; event.target.value = floorId; window.location.assign(floorUrl(target)); }}>
+          {floors.map((floor) => <option key={floor.id} value={floor.id}>{floor.id === floorId ? session.floorName : floor.name}</option>)}</select>
+        <div ref={setDock} className="canvas-dock" />
         <div className="drawing-status">
-          <span>{cursor ? `X ${cursor.x.toFixed(2)} · Y ${cursor.y.toFixed(2)} mm` : 'World coordinates in mm'}</span>
-          {measuring&&<b>{distance!==null?'Measured '+distance.toFixed(2)+' mm · reference only':first?'Pick end point':'Pick start point'}</b>}
-          <span>{session.pendingCalibration ? 'Calibration pending save' : scaleReady ? 'Calibrated' : <a href={path + '/setup'}>Unconfirmed calibration</a>}</span>
-          {Boolean(fingerprint) && <span role="status">{autosave.busy ? 'Autosaving drawing…' :
-            !unsynced ? persisted === reopenedFingerprint ? 'Autosaved drawing reopened' : 'Draft autosaved' : 'Draft edits pending autosave'}</span>}
-          {session.pendingPlot && <span>Updated DWG plot pending save</span>}
-          {riserPending&&<span>Riser draft pending revision</span>}
-          {sharedAnchor&&<button className="plain" disabled={floorLocked||Boolean(riserPick)} onClick={()=>showSheet(n=>n+1)}>Full sheet</button>}
-          <span>{count} pending {count === 1 ? 'change' : 'changes'}</span>
+          <span className="mono">{cursor ? `X ${cursor.x.toFixed(2)}  Y ${cursor.y.toFixed(2)} mm` : 'X –  Y – mm'}</span>
+          <span>{hint}</span>
+          {sharedAnchor&&<button className="text" disabled={floorLocked||Boolean(riserPick)} onClick={()=>showSheet(n=>n+1)}>Full sheet</button>}
+          <span className="scale-state">{session.pendingPlot ? 'New DWG plot, not saved yet' : riserPending ? 'Riser changes are saved with the next revision' : session.pendingCalibration ? 'New scale, not saved yet' : scaleReady ? 'Scale confirmed' : <a href={path + '/setup?step=3'}>Set the scale</a>}</span>
         </div>
-      </div>
-      <div className="drawing-side" ref={side}>
-        <div className="inspect-title"><h2>Inspector</h2><span className="chip warning">{base?'R'+base.number+' · ':''}Draft</span></div>
-        {!pickingRiser && tool !== 'select' && tool !== 'pan' && <div className="drawing-placement">
-          <label>Drawing discipline<select value={discipline}
-            onChange={(event) => setDiscipline(disciplines.find((item) => item === event.target.value) ?? 'Plumbing')}>
-            {disciplines.map((name) => <option key={name}>{name}</option>)}
-          </select></label>
-          <span>{isLine(tool) ? anchor ? 'Pick the end point.' : 'Pick the start point.' : 'Pick a position on the drawing.'}</span>
-          {anchor && <button type="button" className="secondary" onClick={() => setAnchor(null)}>Cancel line</button>}
-          <details><summary>Enter coordinates</summary>
-            <form className="drawing-fields" onSubmit={(event) => {
-              event.preventDefault();
-              const data = new FormData(event.currentTarget);
-              place(editablePoint({ x: Number(data.get('x')), y: Number(data.get('y')) }));
-            }}>
-              <label>Place X (mm)<input name="x" type="number" required step="0.01" min={-maxCoordinateMm} max={maxCoordinateMm} /></label>
-              <label>Place Y (mm)<input name="y" type="number" required step="0.01" min={-maxCoordinateMm} max={maxCoordinateMm} /></label>
-              <button type="submit" className="secondary" disabled={write.busy}>Place point</button>
-            </form>
-          </details>
-        </div>}
-        {scaleReady && base?.transform?.status === 'confirmed' && base.mappingVersion === session.mapping.version &&
-          !session.pendingCalibration && <>
-          {studyOpen&&<PlumbingProposal picked={picked} setPicked={inspectFixture} locate={locate} projectId={projectId} floor={session.floorName} preview={setStudyPreview}/>}
-          <button type="button" className="secondary drawing-ai-toggle" aria-expanded={routingOpen}
-            onClick={() => {
-              setRiserPick(undefined);
-              measure(false);setStudyOpen(false);setRoutingOpen(!routingOpen);
-              setPickingRiser(false);
-              if (routingOpen) setRiser(null);
-            }}>Sanitary routing</button>
-          <button type="button" className="secondary drawing-ai-toggle" aria-expanded={studyOpen}
-            onClick={()=>{setStudyOpen(!studyOpen);setRoutingOpen(false);setPickingRiser(false);}}>Proposed plumbing</button>
-
-        </>}
-      <button type="button" className="drawing-save" disabled={!count || write.busy || autosave.busy || riserWorkspace.busy || stale || Boolean(anchor) || Boolean(riserPick)}
-        onClick={save}>{write.busy ? 'Saving…' : `Save revision${count ? ` (${count})` : ''}`}</button>
-        <small>{session.projectName} · {base ? "Revision "+base.number : "New drawing"}</small>
-        <div className="editor-links"><a href={path+'/revisions'}>Revisions</a><a href={path+'/draft'} target="_blank" rel="noreferrer">New window</a></div>
-        <HeatingSystemControl projectId={projectId} readOnly/>
-
-        <button type="button" className="secondary drawing-ai-toggle" aria-expanded={riserOpen} onClick={()=>{measure(false);setRiserOpen(!riserOpen);setRiserPick(undefined);if(!riserOpen)riserWorkspace.reload();}}>Risers &amp; fixtures</button>
-        {riserOpen && (riserState ? <RiserWorkspace key={riserWorkspace.historyEpoch} state={riserState} floorId={floorId} objects={base?.objects??emptyObjects} apply={riserWorkspace.apply} busy={riserWorkspace.busy} error={riserWorkspace.error} reload={riserWorkspace.reload} locked={floorLocked} setLocked={setFloorLocked} close={()=>{setRiserOpen(false);setRiserPick(undefined);}} pick={(message,apply)=>{setTool('select');setAnchor(null);setPickingRiser(false);setRiserPick({message,apply});}} /> : <p>{riserWorkspace.error||'Loading risers…'}</p>)}
-        <button type="button" className="secondary drawing-ai-toggle" aria-expanded={aiOpen} onClick={() => setAiOpen(!aiOpen)}>AI drafting</button>
-        {aiOpen && <AiDrafting path={path} session={session} busy={write.busy} staged={aiActive ? aiStage?.jobId ?? null : null}
-          onStage={stageFixtures} setPreview={setAiPreview} />}
-        {scaleReady && base?.transform?.status === 'confirmed' && base.mappingVersion === session.mapping.version &&
-          !session.pendingCalibration && <>
-          {routingOpen && <SanitaryRouting key={base.number} current={objects} saved={base.objects} source={scaleReady}
-            calibration={base.transform} riser={riser} picking={pickingRiser} disabled={write.busy}
-            onPick={() => { setAnchor(null); setTool('select'); setPickingRiser(!pickingRiser); }}
-            onRiser={markRiser} preview={setSanitaryPreview} onApply={applyRoutes} />}
-        </>}
-        <DrawingInspector calibration={session.calibration} objects={objects} selected={active} choose={setSelected} replace={replace} remove={remove}
-          layers={layers} setLayers={setLayers} underlay={underlay} setUnderlay={setUnderlay} disabled={write.busy} />
-        {gridFloor?.aligned&&<details><summary>Floor actions</summary><button disabled={floorLocked} onClick={()=>setFitRequest(n=>n+1)}>Fit plan to screen</button>
-        <button disabled={riserWorkspace.busy} onClick={()=>{if(window.confirm('Clear this floor’s riser working draft only? Saved drawing revisions remain unchanged.'))riserWorkspace.apply({type:'reset',floorId});}}>Start over</button></details>}
-        <label className="drawing-inspector-width inline">Panel width<input type="range" min="320" max="600" step="20"
-          value={inspectorWidth} onChange={(event) => setInspectorWidth(event.target.valueAsNumber)} /></label>
-      </div>
-    </div>
+      </section>
+      <aside className="editor-panel" aria-label="Details">
+        <div className="editor-tabs" role="group" aria-label="Details">{tabs.map(([value, title]) =>
+          <button type="button" key={value} aria-pressed={tab === value} onClick={() => showTab(value)}>{title}</button>)}</div>
+        <div className="editor-panel-body" ref={side}>
+          {tab === 'risers' && <>
+            <HeatingSystemControl projectId={projectId} readOnly/>
+            {riserState ? <RiserWorkspace key={riserWorkspace.historyEpoch} state={riserState} floorId={floorId} objects={base?.objects??emptyObjects} apply={riserWorkspace.apply} busy={riserWorkspace.busy} error={riserWorkspace.error} reload={riserWorkspace.reload} locked={floorLocked} setLocked={setFloorLocked}
+              pick={(message,apply)=>{setTool('select');setAnchor(null);setPickingRiser(false);setRiserPick({message,apply});}} /> : <p>{riserWorkspace.error||'Loading risers…'}</p>}
+            {gridFloor?.aligned&&<details><summary>Floor actions</summary><div className="actions"><button disabled={floorLocked} onClick={()=>setFitRequest(n=>n+1)}>Fit plan to screen</button>
+              <button disabled={riserWorkspace.busy} onClick={()=>{if(window.confirm('Clear this floor’s riser working draft only? Saved drawing revisions remain unchanged.'))riserWorkspace.apply({type:'reset',floorId});}}>Start over</button></div></details>}
+          </>}
+          {tab === 'object' && <>
+            {!pickingRiser && tool !== 'select' && tool !== 'pan' && <div className="drawing-placement">
+              <h2>New {tools.find(([value]) => value === tool)?.[1].toLowerCase()}</h2>
+              <label>Drawing discipline<select value={discipline}
+                onChange={(event) => setDiscipline(disciplines.find((item) => item === event.target.value) ?? 'Plumbing')}>
+                {disciplines.map((name) => <option key={name}>{name}</option>)}
+              </select></label>
+              {anchor && <button type="button" onClick={() => setAnchor(null)}>Cancel line</button>}
+              <details><summary>Enter coordinates</summary>
+                <form className="drawing-fields" onSubmit={(event) => {
+                  event.preventDefault();
+                  const data = new FormData(event.currentTarget);
+                  place(editablePoint({ x: Number(data.get('x')), y: Number(data.get('y')) }));
+                }}>
+                  <label>Place X (mm)<input name="x" type="number" required step="0.01" min={-maxCoordinateMm} max={maxCoordinateMm} /></label>
+                  <label>Place Y (mm)<input name="y" type="number" required step="0.01" min={-maxCoordinateMm} max={maxCoordinateMm} /></label>
+                  <button type="submit" disabled={write.busy}>Place point</button>
+                </form>
+              </details>
+            </div>}
+            <DrawingInspector tab="object" calibration={session.calibration} objects={objects} selected={active} choose={selectObject} replace={replace} remove={remove}
+              layers={layers} setLayers={setLayers} underlay={underlay} setUnderlay={setUnderlay} disabled={write.busy} /></>}
+          {tab === 'layers' && <DrawingInspector tab="layers" calibration={session.calibration} objects={objects} selected={active} choose={selectObject} replace={replace} remove={remove}
+            layers={layers} setLayers={setLayers} underlay={underlay} setUnderlay={setUnderlay} disabled={write.busy}>
+            {confirmed && <label className="inline"><input type="checkbox" checked={studyOpen} onChange={(event) => setStudyOpen(event.target.checked)} />Show proposed plumbing</label>}
+            <label className="panel-width">Panel width<input type="range" min="320" max="600" step="20"
+              value={inspectorWidth} onChange={(event) => setInspectorWidth(event.target.valueAsNumber)} /></label>
+          </DrawingInspector>}
+          <div hidden={tab !== 'ai'} className="editor-assist">
+            <div className="assist-switch" role="group" aria-label="Suggestions">{assists.map(([value, title]) =>
+              <button type="button" key={value} aria-pressed={assist === value} onClick={() => showAssist(value)}>{title}</button>)}</div>
+            {aiVisited && <div hidden={assist !== 'fixtures'}><AiDrafting path={path} session={session} busy={write.busy} staged={aiActive ? aiStage?.jobId ?? null : null}
+              onStage={stageFixtures} setPreview={setAiPreview} /></div>}
+            {!confirmed && assist !== 'fixtures' && <p className="subtle">Confirm the scale and save a revision to use this.</p>}
+            {confirmed && <>
+              {studyOpen && <div hidden={assist !== 'study'}><PlumbingProposal picked={picked} setPicked={inspectFixture} locate={locate} projectId={projectId} floor={session.floorName} preview={setStudyPreview}/></div>}
+              {!studyOpen && assist === 'study' && <button type="button" onClick={() => setStudyOpen(true)}>Show proposed plumbing</button>}
+              {routingOpen && <SanitaryRouting key={base.number} current={objects} saved={base.objects} source={scaleReady}
+                calibration={base.transform!} riser={riser} picking={pickingRiser} disabled={write.busy}
+                onPick={() => { setAnchor(null); setTool('select'); setPickingRiser(!pickingRiser); }}
+                onRiser={markRiser} preview={setSanitaryPreview} onApply={applyRoutes} />}
+            </>}
+          </div>
+        </div>
+      </aside>
+    </main>
   </section>;
 }

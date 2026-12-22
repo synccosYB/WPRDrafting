@@ -20,7 +20,7 @@ export function HeatingSystemControl({projectId,readOnly=false,compact=false,sum
   if(state.error) return <div className="actions"><span>Heating setting unavailable.</span><button className="secondary" onClick={state.reload}>Retry heating setting</button></div>;
   if(!state.data) return <p className="subtle">Loading heating system…</p>;
   const {mode,version}=state.data;
-  if(readOnly)return <a className="heat-link" href={'/projects/'+projectId}><span>Heating system: {mode?labels[mode]:'Not selected'}</span> · Overview ↗</a>;
+  if(readOnly)return <a className="heat-link" href={'/projects/'+projectId}><span>Heating system: {mode?labels[mode]:'Not selected'}</span>. Change</a>;
   const content=<section aria-label="Project heating system" className="actions heating-system-content">
     <div className="actions">
       {!compact && <strong>Heating system: {mode?labels[mode]:'Not selected'}</strong>}

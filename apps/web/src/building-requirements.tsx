@@ -13,7 +13,7 @@ function Perimeter({parts,name}:{parts:{x:number;y:number}[][][];name:string}){
     [Infinity,Infinity,-Infinity,-Infinity] as readonly [number,number,number,number]);
   const pad=Math.max(X-x,Y-y)*.025;
   return <svg role="img" aria-label={'Apartment '+name+' perimeter review'} viewBox={[x-pad,y-pad,X-x+2*pad,Y-y+2*pad].join(' ')}
-    style={{width:'100%',maxHeight:290,background:'#f4f8fa'}}>
+    style={{width:'100%',height:290,maxHeight:290,display:'block',background:'#f4f8fa'}}>
     {parts.map((rings,i)=><path key={i} fill={i%2?'#f8deb0':'#c5e6ea'} stroke="#145069" strokeWidth={pad/14}
       fillRule="evenodd" d={rings.map(r=>'M'+r.map(p=>p.x+','+p.y).join('L')+'Z').join(' ')}/>)}
   </svg>;

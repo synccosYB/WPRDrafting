@@ -10,7 +10,7 @@ import { snapToPlanLine } from '../../../src/domain/plan-lines.ts';
 import type { PlanLine } from '../../../src/domain/plan-lines.ts';
 import { useLoad, useWrite } from './api.ts';
 
-export type SavedCalibration = { inputs: FloorCalibrationInput; verification: CalibrationCheck; gridEvidence?: GridEvidence | null };
+export type SavedCalibration = { id?:number; inputs: FloorCalibrationInput; verification: CalibrationCheck; gridEvidence?: GridEvidence | null };
 type SheetPoint = 'A' | 'B' | 'C';
 type PointInput = { x: string; y: string };
 const blank = { x: '', y: '' };

@@ -50,22 +50,24 @@ export function engineering(level:Level,room:Room,basis:Basis){
   // Compare the extreme points, even when the first vertex is near the center.
   const bounds=ring.reduce((b,p)=>[Math.min(b[0]!,p.x),Math.min(b[1]!,p.y),Math.max(b[2]!,p.x),Math.max(b[3]!,p.y)],[Infinity,Infinity,-Infinity,-Infinity]);
   const span=Math.hypot(bounds[2]!-bounds[0]!,bounds[3]!-bounds[1]!);
-  const drift=scale&&level.grid?Math.abs(scale-level.grid.transform.scale)*span:Infinity;
-  const polygonArea=ring.reduce((sum,p,i)=>{
+  const drift=scale&&level.floorTransform?Math.abs(scale-level.floorTransform.scale)*span:Infinity;
+  const polygonArea=(ring:Room['outline'])=>Math.abs(ring.reduce((sum,p,i)=>{
     const q=ring[(i+1)%ring.length]!;
     return sum+p.x*q.y-q.x*p.y;
-  },0);
-  const measured=scale?Math.abs(polygonArea)*scale**2/2e6:0;
+  },0));
+  const holes=room.region?.rings.slice(1)??[];
+  const net=polygonArea(ring)-holes.reduce((sum,r)=>sum+polygonArea(r),0);
+  const measured=scale?net*scale**2/2e6:0;
   const perimeter=ring.reduce((n,p,i)=>{
     const q=ring[(i+1)%ring.length]!;
     return n+Math.hypot(p.x-q.x,p.y-q.y);
   },0)*(scale??0);
   const area=room.region&&measured>0&&Math.abs(measured-room.region.area)*1e6<=perimeter*gridToleranceMm&&
-    level.checksOk&&level.grid&&drift<=gridToleranceMm&&room.flags.length===0&&
+    level.checksOk&&level.floorTransform&&drift<=gridToleranceMm&&room.flags.length===0&&
     room.region&&Number.isFinite(room.region.area)&&room.region.area>0?room.region.area:null;
   const geometry:string[]=[];
   if(!level.checksOk)geometry.push('Require three distinct readable CAD dimensions and every check within '+gridToleranceMm+' mm');
-  if(!level.grid)geometry.push('Confirm a unique floor grid');
+  if(!level.floorTransform)geometry.push('Confirm a unique floor grid');
   else if(!Number.isFinite(drift)||drift>gridToleranceMm)geometry.push('Scale drift exceeds '+gridToleranceMm+' mm');
   if(!level.source.geometry?.title&&level.source.geometry?.viewport)geometry.push('Confirm the viewport floor');
   if(!room.handles[0]||level.spaces.filter(s=>s.handles[0]===room.handles[0]).length!==1)geometry.push('Resolve ambiguous CAD reference');
@@ -132,7 +134,7 @@ export function engineering(level:Level,room:Room,basis:Basis){
           const [a,b,c,d]=ring;
           const length=(u:typeof ring[number],w:typeof ring[number])=>Math.hypot(u.x-w.x,u.y-w.y)*scale;
           const width=a&&b?length(a,b):0,depth=a&&d?length(a,d):0;
-          if(!a||!b||!c||!d||!checkedRectangle({points:ring,width,depth,gap:0,edgeGaps:[0,0,0,0],walls:[]},p=>level.mm(p)))
+          if(holes.length||!a||!b||!c||!d||!checkedRectangle({points:ring,width,depth,gap:0,edgeGaps:[0,0,0,0],walls:[]},p=>level.mm(p)))
             reasons.push('Review nonrectangular sprinkler coverage');
           else {
             const nx=Math.ceil(Math.max(width,length(c,d))/limit),ny=Math.ceil(Math.max(depth,length(b,c))/limit);

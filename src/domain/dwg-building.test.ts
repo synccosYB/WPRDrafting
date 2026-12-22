@@ -67,7 +67,7 @@ test('failed measurements keep block candidates separate from label proposals',(
 });
 
 function nativeView(){
-  const v=sample('local');
+  const v=sample('local',[structuredClone(tag)]);
   v.grids=[];
   v.geometry!.title='Floor 15';
   v.geometry!.building!.controls=ring.map(p=>({vertical:'X'+p.x,horizontal:'Y'+p.y,
@@ -113,4 +113,37 @@ test('room ownership excludes holes, boundary uncertainty, duplicate and conflic
   assert.deepEqual(l.unassigned,['4','5','6','7','8']);
   label.region.doors[0]!.error=2.001;
   assert.equal(assemble([v]).levels[0]!.assignments.length,0);
+});
+
+test('compound ownership stays provisional and never allocates shared floor area',()=>{
+  const v=nativeView();
+  const a={...tag,tagHandle:'T',anchor:tag.point};
+  const b={...a,handle:'B',tagHandle:'U',anchor:{x:80,y:50}};
+  v.areas=assess(v.sheet,[a,b]).areas;
+  v.geometry!.marks=[{trade:'P',mode:'block',code:'WC',handle:'X',point:{x:20,y:30},pathOwner:'B'}];
+  const level=assemble([v]).levels[0]!;
+  assert.equal(level.assignments[0]?.owner,'B');
+  assert.ok(level.assignments[0]?.held);
+  assert.ok(level.spaces.every(s=>s.flags.includes('Shared outline')));
+  b.anchor={x:2,y:50};
+  assert.deepEqual(assemble([v]).levels[0]!.unassigned,['X']);
+});
+
+test('recessed contacts preserve the insertion and require evidence beyond the band',()=>{
+  const v=nativeView();
+  const mark={trade:'E',mode:'block',code:'PN',handle:'X',point:{x:-5,y:30},face:{x:2,y:30}};
+  v.geometry!.marks=[mark];
+  assert.deepEqual(assemble([v]).levels[0]!.unassigned,['X']);
+  mark.face.x=2.001;
+  assert.ok(assemble([v]).levels[0]!.assignments[0]?.held);
+  assert.equal(mark.point.x,-5);
+  v.geometry!.building!.checks[0]!.delta=2.001;
+  assert.deepEqual(assemble([v]).levels[0]!.unassigned,['X']);
+});
+
+test('curves without a bounded chord error remain held',()=>{
+  for(const error of [undefined,2,2.001]){
+    const v=sample('curve',[{...tag,region:{...tag.region!,curved:true,curveError:error}}]);
+    assert.equal(assemble([v]).levels[0]!.spaces[0]!.flags.includes('Verify boundary evidence'),error!==2);
+  }
 });

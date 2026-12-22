@@ -265,7 +265,7 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
   const wallDevices=new Set(trade==='P'&&targets.length<=150&&!pinned?
     targets.filter(m=>proximity([m.point,m.point],g)!==undefined):[]);
   const leaf=(m:Terminal)=>wallDevices.has(m)||trade==='FP'&&m.mode==='concept'&&/^REFUSE$/i.test(m.source.trim());
-  targets.sort((a,b)=>Number(leaf(a))-Number(leaf(b)));
+  if(trade==='FP')targets.sort((a,b)=>Number(leaf(a))-Number(leaf(b)));
   const roots=marks.filter(m=>m.mode==='block'&&m.code===system.root);
   const branches:Branch[]=[];
   const holds=[roots.length?'Verify '+system.supply+' assignments.':'Missing '+system.supply+'. Branches are unconnected to a source.'];
@@ -342,7 +342,8 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
       }
       // Never bypass a recorded entry. Only unconfirmed entries may move.
       const movable=entry&&suggested.has(key);
-      const interior=!entry&&branch.nearWallMm!==undefined&&!branch.wallEnds?.length;
+      const mapped=g.wallHandles?.length===g.walls.length&&g.wallHandles.every(Boolean);
+      const interior=!entry&&(mapped||a!==edge.a||b!==edge.b)&&branch.nearWallMm!==undefined&&!branch.wallEnds?.length;
       if((movable||interior)&&budget>0){
         budget--;
         const path=clearPath(a.point,b.point,g);

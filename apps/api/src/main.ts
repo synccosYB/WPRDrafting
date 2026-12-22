@@ -1,3 +1,4 @@
+import { reconcileKey } from './key-costs.ts';
 import { registerMailEvents } from './mail-events.ts';
 import { crossCheckFixtures, fixtureModels } from './ai-cross-check.ts';
 import { openAiCoordination } from './coordination-advisor.ts';
@@ -42,6 +43,13 @@ const app = createServer({
 });
 if (database && mailFrom && process.env.RESEND_WEBHOOK_SECRET) {
   registerMailEvents(app, database.db, process.env.RESEND_WEBHOOK_SECRET, mailFrom);
+}
+if (database && process.env.OPENAI_ADMIN_KEY) {
+  const refresh = () => void reconcileKey(database.db).catch(() => app.log.warn('WPR usage reconciliation unavailable'));
+  app.addHook('onReady', async () => { refresh(); });
+  const timer=setInterval(refresh, 5*60_000);
+  timer.unref();
+  app.addHook('onClose', async () => { clearInterval(timer); });
 }
 app.addHook('onClose', async () => database?.pool.end());
 

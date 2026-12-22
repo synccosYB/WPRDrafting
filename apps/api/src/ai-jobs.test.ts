@@ -100,7 +100,7 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   const [failed] = await db.select().from(aiJobs).where(eq(aiJobs.id, failedId));
   assert.equal(failed?.status, 'failed');
   assert.equal(failed.result, null);
-  assert.equal(failed.chargeNanoUsd, 0);
+  assert.equal(failed.chargeNanoUsd, 13_000_001);
   assert.equal((await db.select().from(floorRevisions).where(eq(floorRevisions.floorId, floorId))).length, 0);
 
   partial = true;
@@ -110,7 +110,7 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   await runAiJob(db, storage, runtime);
   const [partialResult] = await db.select().from(aiJobs).where(eq(aiJobs.id, partialId));
   assert.equal(partialResult?.status, 'succeeded');
-  assert.equal(partialResult.chargeNanoUsd, 0);
+  assert.equal(partialResult.chargeNanoUsd, 13_000_001);
 
   partial = false;
   priced = false;
@@ -169,7 +169,7 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   await runAiJob(db, storage, runtime);
   const [incomplete] = await db.select().from(aiJobs).where(eq(aiJobs.id, incompleteId));
   assert.equal(incomplete?.status, 'succeeded');
-  assert.equal(incomplete.chargeNanoUsd, 0);
+  assert.equal(incomplete.chargeNanoUsd, 13_000_001);
   assert.equal(incomplete.result?.references?.sheets.length, 6);
   assert.equal(incomplete.result?.references?.sheets.filter(({ reviewed }) => reviewed).length, 4);
   assert.ok(incomplete.result?.questions.some((question) => question.includes('Could not review R5, R6')));

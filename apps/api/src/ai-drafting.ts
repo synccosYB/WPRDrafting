@@ -8,7 +8,7 @@ import { fixtureTypes } from '../../../src/domain/ai-drafting.ts';
 import type { AiJobView, AiReferenceOptions } from '../../../src/domain/ai-drafting.ts';
 import { RevisionConflict } from '../../../src/domain/revisions.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
-import { aiEvidenceUrl, currentAiPin, fixtureReview, reviewedFixtures, sameAiPin } from './ai-jobs.ts';
+import { closeStaleAnalysis, aiEvidenceUrl, currentAiPin, fixtureReview, reviewedFixtures, sameAiPin } from './ai-jobs.ts';
 import { aiReferenceHref, aiReferencesPerBatch, selectAiReferenceMode } from './ai-references.ts';
 import { aiBatchProgress } from './ai-batches.ts';
 import type { AiRuntime } from './ai-jobs.ts';
@@ -107,9 +107,8 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
         inArray(aiJobs.status, ['queued', 'running', 'batch_queued', 'batch_running']));
       const [pending] = await tx.select({ id: aiJobs.id, pin: aiJobs.pin }).from(aiJobs).where(active);
       if (pending && !sameAiPin(pending.pin, pin)) {
-        await tx.update(aiJobs).set({ status: 'failed', completedAt: new Date(), chargeNanoUsd: 0, leaseUntil: null,
-          fencingToken: null, error: 'The drawing, selected sheets, or analysis configuration changed.' })
-          .where(and(active, eq(aiJobs.id, pending.id)));
+        await closeStaleAnalysis(tx, and(active, eq(aiJobs.id, pending.id))!,
+          'The drawing, selected sheets, or analysis configuration changed.');
       }
       const [job] = await tx.insert(aiJobs).values({ id: input.requestId, floorId: floor.id, actorId: actor.id,
         prompt: input.prompt, pin:{...pin,agent}, status: 'batch_queued' })

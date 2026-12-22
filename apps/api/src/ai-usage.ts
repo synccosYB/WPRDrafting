@@ -1,3 +1,4 @@
+import { customerMarkupPercent } from './ai-pricing.ts';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { requireUser, requireSuperAdmin } from './accounts.ts';
@@ -60,7 +61,7 @@ export function registerAiUsage(app: FastifyInstance, db: Database) {
       return {
         totals: { analyses:(first?.analyses??0)+(second?.analyses??0),
           chargeNanoUsd:(first?.totalCharge??0)+(second?.totalCharge??0),unpriced:(first?.unpriced??0)+(second?.unpriced??0),
-          ...(internal?{inputTokens:(first?.totalInput??0)+(second?.totalInput??0),outputTokens:(first?.totalOutput??0)+(second?.totalOutput??0),
+          ...(internal?{markupPercent:customerMarkupPercent,inputTokens:(first?.totalInput??0)+(second?.totalInput??0),outputTokens:(first?.totalOutput??0)+(second?.totalOutput??0),
             providerCostNanoUsd:(first?.totalProviderCost??0)+(second?.totalProviderCost??0),unknownProviderCost:(first?.unknownProviderCost??0)+(second?.unknownProviderCost??0)}:{})},
         requests:combined.map(({id,date,project,user,agent,model,status,inputTokens,outputTokens,complete,chargeNanoUsd,kind,providerCostNanoUsd})=>
           ({id,date,project,user,agent,status,chargeNanoUsd,kind,...(internal?{model,inputTokens,outputTokens,complete,providerCostNanoUsd}:{})})),

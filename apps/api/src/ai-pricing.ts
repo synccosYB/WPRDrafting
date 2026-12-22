@@ -1,3 +1,5 @@
+import type { ProviderUsage } from './ai-provider.ts';
+
 // OpenAI Standard USD rates for token-only Responses API calls.
 // https://developers.openai.com/api/docs/pricing
 // Amounts are in billionths of a dollar per token.
@@ -39,4 +41,21 @@ export const customerMarkupPercent = 30;
 
 export function customerCharge(providerCostNanoUsd: number) {
   return Math.round((providerCostNanoUsd * (100 + customerMarkupPercent)) / 100);
+}
+
+
+// Completeness describes coverage. Only verified amounts contribute to the
+// subtotal, and markup is applied once after all passes and batches are combined.
+export function aggregateUsage(parts: (ProviderUsage | undefined)[], complete: boolean) {
+  const receipts = parts.filter((p): p is ProviderUsage => p !== undefined);
+  if (!receipts.length) return undefined;
+  const priced = receipts.flatMap(r => r.providerCostNanoUsd == null ? [] : [r.providerCostNanoUsd]);
+  return {
+    providerRequestId: receipts.map(r => r.providerRequestId).join(', '),
+    inputTokens: receipts.reduce((sum,r) => sum + r.inputTokens,0),
+    outputTokens: receipts.reduce((sum,r) => sum + r.outputTokens,0),
+    providerCostNanoUsd: priced.length ? priced.reduce((sum,cost) => sum + cost,0) : null,
+    complete: complete && receipts.length === parts.length && receipts.every(r => r.complete !== false)
+      && (priced.length === 0 || priced.length === parts.length),
+  };
 }

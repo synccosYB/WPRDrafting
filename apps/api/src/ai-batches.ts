@@ -1,3 +1,4 @@
+import { aggregateUsage } from './ai-pricing.ts';
 import type { Detection, DraftingPin, ReferenceReview } from '../../../src/domain/ai-drafting.ts';
 import { sameLocation } from './ai-cross-check.ts';
 import type { AiProvider } from './ai-provider.ts';
@@ -78,16 +79,5 @@ export function combineAiBatches(batches: AiBatch[], selected: number): Detectio
 }
 
 export function combineAiUsage(batches: AiBatch[]) {
-  const receipts = batches.flatMap(({ usage }) => usage ? [usage] : []);
-  if (!receipts.length) return null;
-  const complete = receipts.length === batches.length && !batches.some(({ incomplete }) => incomplete) &&
-    receipts.every((usage) => usage.complete !== false);
-  return {
-    providerRequestId: receipts.map(({ providerRequestId }) => providerRequestId).join(', '),
-    inputTokens: receipts.reduce((sum, { inputTokens }) => sum + inputTokens, 0),
-    outputTokens: receipts.reduce((sum, { outputTokens }) => sum + outputTokens, 0),
-    providerCostNanoUsd: receipts.every(({ providerCostNanoUsd, complete }) => providerCostNanoUsd != null && complete !== false)
-      ? receipts.reduce((sum, { providerCostNanoUsd }) => sum + providerCostNanoUsd!, 0) : null,
-    complete,
-  };
+  return aggregateUsage(batches.map(b => b.usage), batches.every(b => !b.incomplete)) ?? null;
 }

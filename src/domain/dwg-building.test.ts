@@ -65,3 +65,52 @@ test('failed measurements keep block candidates separate from label proposals',(
   assert.deepEqual(rows[3]!.concepts,['SP · A']);
   assert.ok(rows.every(r=>!r.marks.length));
 });
+
+function nativeView(){
+  const v=sample('local');
+  v.grids=[];
+  v.geometry!.title='Floor 15';
+  v.geometry!.building!.controls=ring.map(p=>({vertical:'X'+p.x,horizontal:'Y'+p.y,
+    model:{x:1000+p.x,y:500-p.y},point:p}));
+  return v;
+}
+test('native registration is scoped to the drawing and respects 2 mm and manual priority',()=>{
+  const v=nativeView();
+  const l=assemble([v]).levels[0]!;
+  assert.equal(l.registration?.count,4);
+  assert.deepEqual(l.geometry.outlines[0]?.points[0],{x:1000,y:500});
+  assert.equal(l.grid,undefined);
+  const c=v.geometry!.building!.controls!;
+  c[1]!.model={x:1102,y:500};
+  assert.ok(assemble([v]).levels[0]!.registration);
+  c[1]!.model={x:1102.0001,y:500};
+  assert.equal(assemble([v]).levels[0]!.registration,undefined);
+  v.grids=sample('local').grids;
+  assert.equal(assemble([v]).levels[0]!.geometry.frame,'Project grid');
+});
+test('duplicate controls, collinear grids and failed dimensions never register automatically',()=>{
+  for(const mode of ['duplicate','line','dimension','untitled']){
+    const v=nativeView(),b=v.geometry!.building!;
+    if(mode==='duplicate')b.controls!.push(b.controls![0]!);
+    if(mode==='line')b.controls=ring.map((_,i)=>({vertical:String(i),horizontal:'one',point:{x:i*30,y:0},model:{x:i*30,y:0}}));
+    if(mode==='dimension')b.checks[0]!.delta=2.001;
+    if(mode==='untitled')v.geometry!.title='';
+    assert.equal(assemble([v]).levels[0]!.registration,undefined);
+  }
+});
+test('room ownership excludes holes, boundary uncertainty, duplicate and conflicting symbols',()=>{
+  const v=nativeView();
+  const label=v.areas[0]!.evidence[0]!;
+  const hole=ring.map(p=>({x:60+p.x/5,y:40+p.y/5}));
+  label.region={...tag.region!,rings:[ring,hole],area:.01152,doors:[{handle:'D',width:900,error:2}]};
+  v.geometry!.marks=['P','M','E','FP','P','M','E','FP','P','M'].map((trade,i)=>({
+    trade,mode:'block',code:'fixture',handle:String(Math.min(i,8)),
+    point:{x:[10,20,30,40,61,58,70,45,22,32][i]!,y:50},
+    ...(i===7?{strokeCenter:{x:65,y:50}}:{})
+  }));
+  const l=assemble([v]).levels[0]!;
+  assert.deepEqual(l.assignments.map(a=>a.trade),['P','M','E','FP']);
+  assert.deepEqual(l.unassigned,['4','5','6','7','8']);
+  label.region.doors[0]!.error=2.001;
+  assert.equal(assemble([v]).levels[0]!.assignments.length,0);
+});

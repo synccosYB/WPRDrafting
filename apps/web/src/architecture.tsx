@@ -41,7 +41,7 @@ function Coordination({g}:{g:ViewGeometry}){
   const units=g.units??[];
   const edges=g.building?.restrictions??[];
   const pts=[...units.flatMap(u=>u.rings.flat()),...edges.flatMap(e=>[e.start,e.end])];
-  const extent=pts.reduce((b,p)=>({x:Math.min(p.x,b.x),y:Math.min(p.y,b.y),r:Math.max(p.x,b.r),t:Math.max(p.y,b.t)}),
+  const extent=pts.reduce<{x:number;y:number;r:number;t:number}>((b,p)=>({x:Math.min(p.x,b.x),y:Math.min(p.y,b.y),r:Math.max(p.x,b.r),t:Math.max(p.y,b.t)}),
     {x:Infinity,y:Infinity,r:-Infinity,t:-Infinity});
   return <details style={{overflowWrap:'anywhere'}}>
     <summary>Coordination · {units.length} unit outlines · {edges.length} structural segments</summary>

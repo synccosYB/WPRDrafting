@@ -99,3 +99,21 @@ footer{margin-top:auto}
    .scheduleVersion{font-size:10px}
  }
 }
+
+.project-detail .auto-drafting {
+  line-height:1.5;
+  & h3 {font-size:18px;margin:10px 0 5px}
+  & p {margin:7px 0;color:#3a5468}
+  & a {color:#075b73;text-decoration:underline;text-underline-offset:3px}
+  & button, & .download-set {
+    display:inline-flex;align-items:center;justify-content:center;min-height:40px;height:auto;
+    white-space:normal;text-align:center;max-width:100%;cursor:pointer;border-radius:7px;
+    padding:8px 12px;font-weight:600;line-height:1.4;border:1px solid #bfd2df;
+    color:#174863;background:#f2f7fa;text-decoration:none;
+  }
+  & button[aria-pressed=true], & .download-set {background:#075b73;color:white;border-color:#075b73}
+  & button:hover, & .download-set:hover {box-shadow:0 0 0 2px #6cb4ba}
+  & input, & select {display:block;max-width:100%;padding:8px;border-radius:6px;border:1px solid #a5bccc}
+  & small {font-size:13px;color:#456279}
+  & summary {cursor:pointer;font-weight:600;margin:10px 0}
+}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { areaReview,spaces,registeredOutline,overlaps,compareRooms,assess,type Grid,type Assessment } from './architecture.ts';
+import { buildingReview,areaReview,spaces,registeredOutline,overlaps,compareRooms,assess,type Grid,type Assessment } from './architecture.ts';
 
 const grid:Grid={name:'1',floorId:'1',root:1,calibration:1,transform:{origin:{x:0,y:0},rotation:0,scale:1,handedness:1,status:'confirmed',sourcePageId:'a',sourceVersion:1}};
 const points=[{x:0,y:0},{x:4000,y:0},{x:4000,y:3000},{x:0,y:3000}];
@@ -60,4 +60,32 @@ test('flag area discrepancies and supplemental traces even with a matching numbe
   const r={printed:[{handle:'AC',sqft:100}],area:9.290304,rings:[points],walls:[],doors:[],curved:false};
   assert.match(areaReview({...r,area:14},['Hall']),/discrepancy/);
   assert.match(areaReview({...r,supplemental:true},['Hall']),/hold/);
+});
+
+test('exclude inconsistent edge gaps and crossed footprints',()=>{
+  assert.equal(registeredOutline({...room,edgeGaps:[0,0,2.001,0]},grid),null);
+  assert.equal(registeredOutline({...room,edgeGaps:[0,NaN,0,0]},grid),null);
+  assert.equal(registeredOutline({...room,points:[points[0]!,points[1]!,points[0]!,points[1]!],depth:4000},grid),null);
+});
+test('multiple shafts require unique reciprocal XY matches independent of tag order',()=>{
+  const a=sample(grid),b=sample({...grid,floorId:'2'});
+  for(const f of [a,b]){
+    const list=f.areas[0]!.evidence;
+    list[0]!.reason='SHAFT';
+    list.push({...list[0]!,handle:'FB',room:{...room,points:points.map(p=>({...p,x:p.x+6000}))}});
+  }
+  b.areas[0]!.evidence.reverse();
+  const pair=compareRooms(a,b)[0]!;
+  assert.equal(pair.repeated.length,2);
+  assert.equal(pair.shafts.filter(v=>v.includes('Within')).length,2);
+  b.areas[0]!.evidence.push({...b.areas[0]!.evidence[0]!,handle:'FC'});
+  assert.equal(compareRooms(a,b)[0]!.shafts.filter(v=>v.includes('Within')).length,1);
+});
+test('missing measurements stay unresolved and 2 mm is inclusive',()=>{
+  const review=buildingReview(sample(grid),{restrictions:[],notes:[],checks:[2,2.000001,null].map((delta,i)=>({delta,label:'test',handle:String(i)}))});
+  assert.equal(review.checked,2);
+  assert.equal(review.failed[0]?.handle,'1');
+  assert.equal(review.unknown[0]?.handle,'2');
+  assert.equal(review.hold,true);
+  assert.ok(buildingReview(sample(grid)).issues.some(v=>v.includes('No visible')));
 });

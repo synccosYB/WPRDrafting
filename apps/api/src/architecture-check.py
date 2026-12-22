@@ -75,3 +75,9 @@ assert boundary_gap(2.01) is None
 assert boundary_gap(0,"A-AREA")["area"]==9
 assert boundary_gap(0,"A-FLOR") is None
 assert boundary_gap(0,"A-FLOR",True)["supplemental"]
+
+parse_inches=architecture_scan.__globals__["printed_inches"]
+assert parse_inches("""2' - 8\"""") == 32
+assert parse_inches("""2'-8 1/2\"""") == 32.5
+assert parse_inches('3" S.G.') is None
+assert parse_inches('<>') is None

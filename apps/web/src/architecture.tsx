@@ -6,7 +6,7 @@ import type {Question,Register} from '../../../src/domain/clarifications.ts';
 import {trades} from '../../../src/domain/trade-drawing.ts';
 import { drawTrade } from '../../../src/domain/trade-drawing.ts';
 import type { Geometry,XY } from '../../../src/domain/trade-drawing.ts';
-import { rooms,compareRooms,spaces,areaReview } from '../../../src/domain/architecture.ts';
+import { buildingReview,type BuildingEvidence,rooms,compareRooms,spaces,areaReview } from '../../../src/domain/architecture.ts';
 import { useState } from 'react';
 import type { Assessment, Sheet } from '../../../src/domain/architecture.ts';
 import { useLoad } from './api.ts';
@@ -31,7 +31,7 @@ export function Architecture({projectId}:{projectId:string}){
 }
 
 function Review({path,sheets}:{path:string;sheets:Sheet[]}){
-  const state=useLoad<Assessment & {geometry?:Geometry;register:Register;prompts:Question[]}>(path);
+  const state=useLoad<Assessment & {geometry?:Geometry & {building?:BuildingEvidence};register:Register;prompts:Question[]}>(path);
   const [other,setOther]=useState('');
   const [updated,save]=useState<Register>();
   const [trade,choose]=useState(0);
@@ -39,12 +39,24 @@ function Review({path,sheets}:{path:string;sheets:Sheet[]}){
   if(!state.data)return <p role="status">Scanning original DWG labels…</p>;
   const register=updated&&updated.source===state.data.register.source&&updated.version>state.data.register.version?updated:state.data.register;
   const found=rooms(state.data);
+  const evidence=state.data.geometry?.building;
+  const review=buildingReview(state.data,evidence);
   const traced=spaces(state.data);
   const {sheet,areas,common,disciplines,unmatched}=state.data;
   return <>
     {state.data.geometry&&<Clarifications path={path} g={state.data.geometry} register={register} prompts={state.data.prompts}
       onSave={(r,t)=>{save(r);choose(Math.max(0,trades.findIndex(v=>v===t)));}}/>}
     <p><strong>On hold · Review only</strong> — {sheet.layout} · page {sheet.page} · {areas.length} use categories · {unmatched} unclassified labels</p>
+    <details style={{overflowWrap:'anywhere'}}>
+      <summary>Building checks · {review.checked} dimensions checked · {review.failed.length} over 2 mm · {review.unknown.length} unreadable</summary>
+      <p>Linear dimensions across top views. Room and structural evidence covers the primary view only. Confirm structural limits and clear heights independently before routing.</p>
+      {[...review.layers].map(([name,ids])=><details key={name}>
+        <summary>{name} · {ids.size} possible structural objects</summary>
+        <p>{[...ids].join(', ')}</p>
+      </details>)}
+      {evidence?.notes.map((note,i)=><p key={i}>{note.handle} · {note.text}</p>)}
+      <ul>{review.issues.map((issue,i)=><li key={i}>{issue}</li>)}</ul>
+    </details>
     <p>{found.length} candidate wall outlines. Check doors, missing spaces and shared boundaries. Dimensions are provisional. The 2 mm checks and engineering review remain required.</p>
     <details>
       <summary>Area review · {traced.regions.length} outlines · {traced.unresolved.length} open tags</summary>
@@ -112,6 +124,10 @@ function Comparison({a,path,trade}:{a:Assessment;path:string;trade:number}){
   return <div style={{maxHeight:'26vh',overflowY:'auto'}}>
     <p>{['Review stack and drain continuity','Review ducts and vertical shafts','Review conduit and feeder paths','Review risers and floor penetrations'][trade]}. XY overlaps only. Heights and clearances remain unresolved.</p>
     {pairs.map((p,i)=><details key={i}><summary>{p.name} · {p.walls.length} wall pairs · {p.matches.length} rectangular overlaps · {p.blocked} outlines excluded from area checks</summary>
+      <details><summary>{p.repeated.length} matching room footprints within 2 mm</summary>
+        <p>Same use category and XY corners only. Verify apartment layouts and riser continuity separately.</p>
+        {p.repeated.map((m,j)=><p key={j}>{m}</p>)}
+      </details>
       {p.shafts.map((m,j)=><p key={'shaft'+j}>{m}</p>)}
       {p.walls.map((m,j)=><p key={'wall'+j}>{m}</p>)}
       {p.matches.map((m,j)=><p key={j}>{m}</p>)}

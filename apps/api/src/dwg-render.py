@@ -259,14 +259,20 @@ def secondary_anchor(parts, kind, center, name):
     return near[0],method
 
 
+def printed_inches(label):
+    match = re.fullmatch(r"""(?:(\d+)'\s*-\s*)?(\d+)(?: (\d+)/([1-9]\d*))?" """.strip(),label)
+    if not match:
+        return None
+    ft,inch,n,d = match.groups()
+    return int(ft or 0)*12+int(inch)+int(n or 0)/int(d or 1)
+
+
 def dimension_review(source,dim):
     """Explain only automatic architectural labels. Never substitute printed lengths."""
     import re
-    match=re.fullmatch(r"""(?:(\d+)'-)?(\d+)(?: (\d+)/([1-9]\d*))?" """.strip(),dim['label'])
-    if not match:
+    shown = printed_inches(dim["label"])
+    if shown is None:
         return None
-    ft,inch,n,d=match.groups()
-    shown=int(ft or 0)*12+int(inch)+int(n or 0)/int(d or 1)
     native=dim['lengthMm']
     delta=abs(native-shown*25.4)
     if round(delta,6)<=2:
@@ -434,7 +440,7 @@ def floor_regions(drawing, visible, project, exterior=False):
                     doors.append((handle,xy(box.extmin),xy(box.extmax)))
                     if re.search(r"\b(?:ELEVATOR|LIFT) DOORS?\b",re.sub("[^A-Z]+"," ",e.dxf.name.upper())):
                         elevator_doors.append(doors[-1])
-            elif layer in ("A-WALL","I-WALL","A-GLAZ","A-GLAZ-CURT","A-GLAZ-CWMG","S-COLS","A-FLOR-HRAL","C-PROP-LINE"):
+            elif layer in ("A-WALL","I-WALL","A-GLAZ","A-GLAZ-CURT","A-GLAZ-CWMG","S-COLS","A-COLS","A-FLOR-HRAL","C-PROP-LINE"):
                 for child in e.virtual_entities():
                     if child.dxf.layer!="0" and not visible(child):
                         continue
@@ -447,7 +453,7 @@ def floor_regions(drawing, visible, project, exterior=False):
                     if len(coords)>2 and math.dist(coords[0],coords[-1])<.01:
                         edges.append(LineString(coords))
                         handles.append(handle)
-        elif re.fullmatch(r"A-FLOR|A-FLOR-OTLN|A-AREA|S-COLS|(?:A|I)-WALL(?:-FULL|-EXTR|-INTR)?",layer):
+        elif re.fullmatch(r"A-FLOR|A-FLOR-OTLN|A-AREA|[AS]-COLS|(?:A|I)-WALL(?:-FULL|-EXTR|-INTR)?",layer):
             for part in e.virtual_entities() if e.dxftype()=="LWPOLYLINE" else [e]:
                 add(part,handle)
         if len(edges)>30000:
@@ -583,7 +589,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
             continue
         layer = e.dxf.layer.upper()
         if e.dxftype()=="LINE":
-            if layer in ("I-WALL","A-WALL","S-COLS","A-GLAZ"):
+            if layer in ("I-WALL","A-WALL","S-COLS","A-COLS","S-WALL","A-GLAZ"):
                 a,b = project(Vec2(e.dxf.start)),project(Vec2(e.dxf.end))
                 if a and b:
                     walls.append([a,b])
@@ -651,6 +657,37 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
                 continue
             mark(trade,code,dict(x=center.x,y=center.y),h["handle"],h["reason"],"concept")
     return dict(layout=layout.name,mmPerPoint=mm_per_point,walls=walls,wallHandles=wall_handles,marks=marks,skipped=skipped)
+
+def building_evidence(drawing, view, bounds, unit, mm, visible, project):
+    # Layer names identify review candidates, never load capacity or clear height.
+    restrictions, notes, checks = [], [], []
+    for e in drawing.modelspace().query("LINE LWPOLYLINE TEXT MTEXT"):
+        if not visible(e):
+            continue
+        layer = e.dxf.layer.upper()
+        if e.dxftype() in ("TEXT", "MTEXT"):
+            value = " ".join(text(e).split())
+            if re.search(r"\b(?:AFF|CLG|CLNG|CEILING|SLAB|TOS|FFE|SOFFIT)\b", value, re.I):
+                pos = project(Vec2(e.dxf.insert))
+                if pos:
+                    notes.append(dict(handle=e.dxf.handle, point=pos, text=value[:180]))
+        elif re.fullmatch(r"[AS]-COLS|S-(?:BEAM|FRAM|WALL|SLAB)", layer):
+            for part in e.virtual_entities() if e.dxftype()=="LWPOLYLINE" else [e]:
+                if part.dxftype() != "LINE":
+                    continue
+                a,b = project(Vec2(part.dxf.start)),project(Vec2(part.dxf.end))
+                if a and b and a != b:
+                    restrictions.append(dict(handle=e.dxf.handle, layer=layer, start=a, end=b))
+    for dim in cad_dimensions(drawing,view,bounds,unit*25.4/72,mm):
+        entity = drawing.entitydb[dim["id"]]
+        if not visible(entity):
+            continue
+        label = dim["label"]
+        shown = printed_inches(label) if mm == 25.4 else None
+        delta = abs(dim["lengthMm"]-shown*25.4) if shown is not None else None
+        checks.append(dict(handle=dim["id"],label=label,delta=delta))
+    return dict(restrictions=restrictions, notes=notes, checks=checks)
+
 
 def architecture_scan(drawing):
     drawings = []
@@ -738,6 +775,8 @@ def architecture_scan(drawing):
         if mm and ratio>0:
             drawings.append(trade_geometry(drawing,layout,visible,project,
                 [h for h in hits if h["layout"]==layout.name],mm/(ratio*unit)))
+            evidence = building_evidence(drawing,view,bounds,unit,mm,visible,project)
+            drawings[-1]["building"] = evidence
     return dict(hits=hits, dimensions=[],drawings=drawings)
 
 

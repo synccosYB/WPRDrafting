@@ -110,6 +110,31 @@ class SourceEvidence(unittest.TestCase):
 
 
 class OwnershipTests(unittest.TestCase):
+    def test_wall_witnesses_reject_grazing_and_blocked_owners(self):
+        def p(x,y):
+            return dict(x=x,y=y)
+        tags=[dict(compartment=True,apartment="3A",number="3A0"+k,handle=k,anchor=p(x,50))
+              for k,x in (("1",10),("2",90))]
+        for faces,expected in [([45,55],True),([45],False),([45,46],False),([45,55,21],False)]:
+            mark=dict(point=p(20,50),zoneOwner="1",pathOwner="1")
+            walls=[(p(x,0),p(x,100)) for x in faces]
+            renderer.partition_witnesses(tags,[mark],walls,["a","b","c"],1)
+            self.assertEqual("partitions" in mark,expected)
+
+    def test_apartment_needs_closed_outline_and_whole_room_containment(self):
+        def p(x,y):
+            return dict(x=x,y=y)
+        for gap in (0,1.9,2.001):
+            model=ezdxf.new()
+            model.modelspace().add_lwpolyline([(0,0),(2000,0),(2000,2000),(0,2000),(0,gap)],
+                                              dxfattribs={"layer":"A-UNIT-BOUNDARY"})
+            tags=[dict(unitBubble=True,reason="3A",point=p(500,500),handle="unit")]
+            for x in (900,2100):
+                tags.append(dict(reason="BATH",point=p(800,800),handle=str(x),
+                                 region=dict(rings=[[p(700,700),p(x,700),p(x,900),p(700,900)]])))
+            units=renderer.unit_boundaries(model,lambda e:True,lambda v:p(v.x,v.y),1,tags)
+            self.assertEqual([u["rooms"] for u in units],[["900"]] if gap<2 else [])
+
     def test_threshold_needs_both_jambs_and_no_ambiguity(self):
         for shift,count,result in [(0,1,["D"]),(2.001,1,None),(900,1,None),(0,2,None)]:
             door=dict(handle="D",error=0,_span=[(shift,0),(900+shift,0)])

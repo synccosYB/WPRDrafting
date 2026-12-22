@@ -121,6 +121,8 @@ function Comparison({a,path,trade}:{a:Assessment;path:string;trade:number}){
 }
 
 function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomLabel[];prompts:Question[];geometry:Geometry;sheet:Sheet;index:number;register:Register}){
+  const [table,setTable]=useState('');
+  const [groups,assign]=useState<Record<string,string>>({});
   const [auto,automatic]=useState(true);
   const [envelope,setEnvelope]=useState<Envelope>({});
   const [supply,setSupply]=useState<XY>();
@@ -129,7 +131,7 @@ function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomL
   const [precision,setPrecision]=useState(false);
   const [simulate,toggle]=useState(false);
   const points=previewPoints(geometry,prompts,trades[index]!,register.answers);
-  const plan=drawTrade(geometry,index,sheet,register.answers,register.version,simulate?points:{},envelope,labels,supply);
+  const plan=drawTrade(geometry,index,sheet,register.answers,register.version,simulate?points:{},envelope,labels,supply,{sheet:table,groups});
   if(!plan)return <p>No supported placements on this layout. Check the source.</p>;
   const blocks=plan.marks.filter(m=>m.mode==='block').length;
   const svg='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(plan.svg);
@@ -149,7 +151,7 @@ function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomL
   const file=sheet.number+'-'+plan.trade+'-'+sheet.sha.slice(0,8)+'-R'+register.version+(simulate?'-SIMULATION':'')+(selected?'-TRIAL-'+selected.id:'')+'-QA';
   return <section aria-label="Generated trade drawing">
     <p>Clarification revision {register.version} · {plan.routing.applied.length} answers applied</p>
-    {Object.keys(points).length>0&&<button type="button" aria-pressed={simulate} onClick={()=>{setSupply(undefined);pick(false);resetView();setEnvelope({});toggle(!simulate)}}>
+    {Object.keys(points).length>0&&<button type="button" aria-pressed={simulate} onClick={()=>{assign({});setTable('');setSupply(undefined);pick(false);resetView();setEnvelope({});toggle(!simulate)}}>
       {simulate?'Return to saved routes':'Simulate alternative routes'}
     </button>}
     {simulate&&<p role="status"><strong>Simulation only · {plan.routing.suggested.length} DWG suggestions · {plan.checks.length} held paths.</strong> Entry points may shift to avoid walls. Heights and openings are unverified. No answers saved.</p>}
@@ -258,6 +260,30 @@ function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomL
       <p>Unrouted handles {plan.routing.omitted.join(', ')||'—'}</p>
       <p>Outside scope {plan.routing.skipped.join(', ')||'—'}</p>
     </details>
+    {plan.mains&&plan.domestic&&<details>
+      <summary>Main sizing · {plan.mains.feed.text}</summary>
+      <p>WPR Domestic Water §4 and §7 · Common cold and heater feed trial only. Confirm all loads, pressure zone and actual supply before release. No approvals or saved changes.</p>
+      {!plan.mains.directed?<p>Choose a trial water supply below to calculate downstream loads.</p>:<>
+        <p role="status">{plan.mains.assigned} of {plan.domestic.bathrooms.length} bathroom groups assigned · {plan.mains.spans.length} non-kitchen spans reviewed · {plan.mains.spans.filter(x=>x.size!==null).length} trial sizes</p>
+        <details><summary>Assign bathroom feeds</summary>
+          <p>Use a toilet connection only as a provisional group entry. Leave uncertain groups blank. Each connection can represent one group.</p>
+          {plan.domestic.bathrooms.map(b=><p key={b.handle}><label>{b.reason} · {b.handle} <select value={groups[b.handle]??''} onChange={e=>assign({...groups,[b.handle]:e.target.value})}>
+            <option value="">Unassigned</option>
+            {plan.mains?.toilets.map(id=><option value={id} key={id} disabled={groups[b.handle]!==id&&Object.values(groups).includes(id)}>WC {id}</option>)}
+          </select></label></p>)}
+        </details>
+        <form onSubmit={e=>{e.preventDefault();setTable(String(new FormData(e.currentTarget).get('rows')??''))}}>
+          <label>WPR sizing rows · FU, US gpm, nominal inches, inside diameter in inches
+            <textarea name="rows" rows={3} style={{width:'100%',boxSizing:'border-box'}} defaultValue={table} onChange={()=>setTable('')} placeholder="Paste decimal rows without headings, separated by tabs or commas"/>
+          </label>
+          <button type="submit">Apply trial rows</button>
+        </form>
+        {plan.mains.error?<p role="alert">{plan.mains.error}</p>:<p>{plan.mains.count} rows · Exact matches only · Velocity 5–10 ft/s</p>}
+        <details><summary>Downstream sizing schedule</summary>
+          {plan.mains.spans.map(row=><p key={row.id}>{row.id} · {row.text}</p>)}
+        </details>
+      </>}
+    </details>}
     {plan.demand&&<section aria-label="Trial water supply">
       <strong>Water supply · review only</strong>
       {!simulate?<p>Simulate alternative routes to test a supply point without changing the saved drawing.</p>:!options.length?
@@ -312,5 +338,3 @@ function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomL
     </details>
   </section>;
 }
-
-

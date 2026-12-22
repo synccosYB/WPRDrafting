@@ -1,3 +1,4 @@
+import {sizeMains,type SizingInput} from './main-sizing.ts';
 import {demandReview} from './demand.ts';
 import {domesticPlan,domesticRules,type RoomLabel} from './domestic.ts';
 import {verticalPlan,type Envelope} from './vertical.ts';
@@ -12,7 +13,7 @@ export type Geometry={
 export const trades=['P','M','E','FP'] as const;
 const names:Record<string,string>={WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[],supply?:XY){
+export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[],supply?:XY,sizing:SizingInput={sheet:'',groups:{}}){
   const trade=trades[index];
   if(!trade||sheet.layout!==g.layout||!Number.isFinite(g.mmPerPoint)||g.mmPerPoint<=0)throw Error('Invalid drawing frame');
   const marks=g.marks.filter(m=>m.trade===trade);
@@ -49,7 +50,14 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   const demand=fabrication&&domestic?demandReview(domestic,fabrication,marks,routing.suggested.length?{
     terminals:routing.branches.flatMap(b=>[b.points[0]!,b.points.at(-1)!]),...(supply?{point:supply}:{})
   }:undefined):null;
+  const mains=demand&&domestic?sizeMains(demand,domestic,routing,marks,sizing):null;
+  const mainRows=new Map(mains?.spans.map(row=>[row.id,row]));
   let teeSymbols="";
+  if(mains){
+    const title='FEED TRIAL / '+mains.feed.text;
+    note({x:left,y:top+height-7},title,4,'P-CW-MAIN-TRIAL');
+    teeSymbols+='<text x="'+left+'" y="'+(top+height-7)+'" font-size="5">'+escapeXml(title)+'</text>';
+  }
   if(demand){
     if(demand.selected){
       const {point,id}=demand.selected;
@@ -78,8 +86,10 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
     for(const [i,span] of domestic.spans.entries()){
       const p=fabrication.pipes[i]!;
       const mid={x:(p.a.x+p.b.x)/2,y:(p.a.y+p.b.y)/2};
-      note(mid,span.label,2,'P-CW-FIRST-PASS');
-      teeSymbols+='<circle cx="'+mid.x+'" cy="'+mid.y+'" r="1.3" fill="'+(span.nominal?'#16796d':'#64748b')+'"><title>'+escapeXml(span.label)+'</title></circle>';
+      const main=mainRows.get(span.id);
+      const spanText=main?span.label.replace('SIZE TBD',main.text):span.label;
+      note(mid,spanText,2,'P-CW-FIRST-PASS');
+      teeSymbols+='<circle cx="'+mid.x+'" cy="'+mid.y+'" r="1.3" fill="'+(span.nominal?'#16796d':'#64748b')+'"><title>'+escapeXml(spanText)+'</title></circle>';
     }
     for(const b of domestic.bathrooms){
       const text='BATH '+b.handle+' / '+b.nominalInches+' IN NOM / INS '+domesticRules.insulationMm+' MM / VERIFY GROUP AND FEED';
@@ -152,7 +162,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   const legend=[...new Set(marks.map(m=>m.code+' '+names[m.code]))].join('   /   ');
   const frame=[left-20,top-55,width,height+55] as const;
   const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+frame.join(' ')+'" font-family="sans-serif"><rect x="'+(left-20)+'" y="'+(top-55)+'" width="'+width+'" height="'+(height+55)+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+teeSymbols+annotations+'</svg>';
-  return {checks,...(fabrication?{vertical,domestic,demand,frame}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
+  return {checks,...(fabrication?{vertical,domestic,demand,mains,frame}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
 }
 
 // Every hold references the selected drawing's handles and local sheet frame.

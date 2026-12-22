@@ -13,6 +13,16 @@ const common: Tasks = [
   'Confirm hazard classification, water supply, obstructions and coverage'
 ];
 const rules: [string,RegExp,Tasks][] = [
+  ['Vertical opening',/\b(SHAFT|RISER|OPENING|FSAE)\b/,[
+    'Check stack offsets, access and sleeve locations',
+    'Identify duct risers, dampers and smoke boundaries',
+    'Check riser feeders, separation and access',
+    'Review standpipe, sprinkler risers and penetration protection']],
+  ['Laundry',/\b(W\/D|WASHER|DRYER|LAUNDRY)\b/,[
+    'Confirm washer supply, drainage and standpipe',
+    'Confirm dryer type, exhaust termination and make-up air',
+    'Obtain washer and dryer ratings and circuit requirements',
+    'Review equipment obstructions and closet protection']],
   ['Parking',/\b(PARKING|GARAGE|CAR PARK|PARKING GARAGE)\b/,[
     'Review area and trench drains, grading, storm disposal and cleanouts',
     'Evaluate garage exhaust, make-up air and controls',
@@ -48,7 +58,7 @@ const rules: [string,RegExp,Tasks][] = [
     'Review enclosure ventilation and access',
     'Check monitoring, pump loads and controls if applicable',
     'Review access and separation from fire water storage']],
-  ['Storage',/\b(STORAGE|WIC|CLOSET|DRESSING|MAIL ROOM)\b/,[
+  ['Storage',/\b(STORAGE|CL|WIC|CLOSET|DRESSING|MAIL ROOM)\b/,[
     'Check drainage exposure and overhead piping restrictions',
     'Check ventilation and stored materials',
     'Review lighting and any charging equipment',
@@ -85,7 +95,8 @@ export function assess(sheet:Sheet,labels:Label[]){
   }).filter(a=>a.evidence.length);
   const matched=new Set(areas.flatMap(a=>a.evidence));
   return {sheet,areas,common,disciplines,hold:true as const,
-    unmatched:labels.filter(l=>l.layout===sheet.layout&&!matched.has(l)).length};
+    unmatched:labels.filter(l=>l.layout===sheet.layout&&!matched.has(l)).length,
+    unknownLabels:labels.filter(l=>l.layout===sheet.layout&&!matched.has(l)).map(({handle,reason})=>({handle,reason}))};
 }
 export type Assessment=ReturnType<typeof assess> & {grids:Grid[]};
 
@@ -101,10 +112,15 @@ export function rooms(a:Assessment){
 }
 
 function projected(room:Envelope,grid:Grid){
-  if(room.points.length!==4||grid.transform.status!=='confirmed'||!(grid.transform.scale>0)||
+  if(grid.transform.status!=='confirmed'||!(grid.transform.scale>0))return null;
+  return checkedRectangle(room,p=>sheetToWorldRaw(p,grid.transform));
+}
+
+export function checkedRectangle(room:Envelope,project:(p:Point)=>Point){
+  if(room.points.length!==4||
     ![room.width,room.depth].every(v=>Number.isFinite(v)&&v>0)||
     room.edgeGaps.length!==4||![room.gap,...room.edgeGaps].every(v=>Number.isFinite(v)&&v>=0))return null;
-  const p=room.points.map(v=>sheetToWorldRaw(v,grid.transform));
+  const p=room.points.map(project);
   for(let i=0;i<4;i++){
     const a=p[i]!, b=p[(i+1)%4]!;
     const delta=Math.abs(Math.hypot(a.x-b.x,a.y-b.y)-(i%2===0?room.width:room.depth));

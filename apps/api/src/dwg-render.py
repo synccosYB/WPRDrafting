@@ -797,7 +797,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
     for group in groups.values():
         ownership_paths(group,marks,mm_per_point)
         tags=[h for h in group if re.fullmatch(
-            r"(?:(?:PRIMARY )?BEDROOM|BATH(?:ROOM)?|KITCHEN|FOYER|CORRIDOR|REFUSE|UTILITY ROOM|LIVING(?:/FAMILY)?|STUDY|POWDER(?: ROOM)?|WIC|GALLERY|VESTIBULE)(?: \d+)?",h["reason"].upper())]
+            r"(?:(?:PRIMARY )?BEDROOM|BATH(?:ROOM)?|KITCHEN|FOYER|CORRIDOR|REFUSE|UTILITY ROOM|LIVING(?:/FAMILY)?|STUDY|BEDROOM(?: \d+)?/ STUDY|STUDY/ BEDROOM|POWDER(?: ROOM)?|WIC|GALLERY|VESTIBULE)(?: \d+)?",h["reason"].upper())]
         if not tags:
             continue
         if len(tags)!=1 or len(group)!=1:

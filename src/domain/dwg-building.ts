@@ -69,13 +69,18 @@ function level(v:DrawingView){
   const evidence=g?.building;
   const review=buildingReview(v,evidence);
   const id=JSON.stringify([v.sheet.id,v.sheet.sha,v.sheet.layout,g?.viewport]);
-  const grid=v.grids.length===1&&v.grids[0]?.transform.status==='confirmed'?v.grids[0]:undefined;
+  const transform=v.grids[0]?.transform;
+  const grid=v.grids.length===1&&transform?.status==='confirmed'&&transform.scale>0&&
+    Number.isFinite(transform.scale)&&Number.isFinite(transform.rotation)&&finite(transform.origin)&&
+    (transform.handedness===1||transform.handedness===-1)?v.grids[0]:undefined;
   const mm=(p:Point)=>({x:p.x*scale,y:p.y*scale});
   const holds=[...review.issues];
   if(!(scale>0&&Number.isFinite(scale)))holds.push('Invalid drawing scale');
   if(review.checked<3)holds.push('Fewer than three readable dimension checks');
   if(!grid)holds.push('Unique confirmed floor grid required');
-  const checksOk=review.checked>=3&&!review.failed.length&&!review.unknown.length&&scale>0&&Number.isFinite(scale);
+  const anchors=new Set(evidence?.checks.map(c=>c.handle).filter(Boolean));
+  if(anchors.size<3)holds.push('Three distinct dimension references required');
+  const checksOk=anchors.size>=3&&review.checked>=3&&!review.failed.length&&!review.unknown.length&&scale>0&&Number.isFinite(scale);
   const structural=new Map<string,{kind:string;points:Point[]}>();
   for(const e of evidence?.restrictions??[]){
     const kind=/COLS/.test(e.layer)?'Column':/BEAM|FRAM/.test(e.layer)?'Beam or framing':
@@ -94,18 +99,18 @@ function level(v:DrawingView){
     const list=groups.get(key)??[];
     list.push(l);groups.set(key,list);
   }
-  const spaces=[...groups.values()].map(tags=>{
-    const tag=tags[0]!;
-    const handles=unique(tags.map(t=>t.handle));
-    const categories=v.areas.filter(a=>a.evidence.some(l=>tags.includes(l)));
+  const boundaries=[...groups.values()];
+  const spaces=boundaries.flatMap((group,boundary)=>group.map(tag=>{
+    const handles=[tag.handle];
+    const categories=v.areas.filter(a=>a.evidence.includes(tag));
     const region=tag.region;
     const envelope=tag.room;
     const flags:string[]=[];
-    if(tags.length>1)flags.push('Shared outline');
+    if(group.length>1)flags.push('Shared outline');
     const owners=units.filter(u=>handles.some(h=>u.rooms.includes(h)));
     const unit=owners.length===1&&handles.every(h=>owners[0]!.rooms.includes(h))?owners[0]:undefined;
     if(owners.length&&!unit)flags.push('Conflicting apartment limits');
-    const name=unique(tags.map(t=>t.reason)).join(' / ');
+    const name=tag.reason;
     const opening=/\b(SHAFT|RISER|OPENING|ELEVATOR|ELEV|FSAE)\b/i.exec(name);
     const kind=opening&&!/\b(LOBBY|ROOM|CONTROL|MACHINE|EQUIPMENT)\b/i.test(name)?
       opening[0].toUpperCase().replace(/^(ELEV|FSAE)$/,'ELEVATOR'):'';
@@ -121,15 +126,15 @@ function level(v:DrawingView){
       flags.push('Rectangular recovery needs review');
     }else flags.push('Missing wall closure');
     if(envelope&&![envelope.gap,...envelope.edgeGaps].every(valid))flags.push('Wall gaps outside tolerance');
-    if(outline.length<3||!outline.every(finite)||!tags.every(t=>inside(t.point,outline,scale)))flags.push('No usable polygon');
+    if(outline.length<3||!outline.every(finite)||!inside(tag.point,outline,scale))flags.push('No usable polygon');
     const requirements=disciplines.map((discipline,i)=>({
       discipline,marks:[] as string[],candidates:[] as string[],concepts:[] as string[],actions:unique(categories.map(a=>a.tasks[i]!)),
       basis:categories.map(a=>a.name)
     }));
     const water=flags.length?undefined:categories.some(a=>a.name==='Kitchen')?domesticRules.kitchen:
       /\bBATH(?:ROOM)?\b/i.test(name)?domesticRules.bathroom:undefined;
-    return {handles,name,unit,kind,flags,outline,requirements,water,region};
-  });
+    return {boundary,handles,name,unit,kind,flags,outline,requirements,water,region};
+  }));
   const unassigned:string[]=[];
   for(const mark of g?.marks??[]){
 
@@ -149,7 +154,8 @@ function level(v:DrawingView){
     row.marks.push(mark.code+' · '+mark.handle);
   }
   if(unassigned.length)holds.push(unassigned.length+' CAD symbols need room assignment');
-  const title=g?.title||v.sheet.floor||v.sheet.number;
+  const title=g?.title||(g?.viewport?'Untitled '+g.viewport:v.sheet.floor||v.sheet.number);
+  if(!g?.title&&g?.viewport)holds.push('Verify viewport floor assignment');
   const notes=evidence?.notes??[];
   const elevations=notes.map(n=>{
     const match=/^\s*(FFE|TOS|SLAB|CEILING|CLG|BEAM)\s*[:=]?\s*([+-]?\d+(?:\.\d+)?)\s*(MM|M)\s*$/i.exec(n.text);
@@ -164,7 +170,8 @@ function level(v:DrawingView){
   const projectPoint=(p:Point)=>grid?sheetToWorldRaw(p,grid.transform):mm(p);
   const geometry={frame:grid?'Project grid':'Local millimetres',zMm:z??null,
     walls:g?.walls.map(([a,b],i)=>({handle:g.wallHandles?.[i],a:projectPoint(a),b:projectPoint(b)}))??[],
-    outlines:spaces.map(s=>({handles:s.handles,points:s.outline.map(projectPoint)}))};
+    outlines:boundaries.map((group,i)=>({handles:group.map(t=>t.handle),
+      points:spaces.find(s=>s.boundary===i)!.outline.map(projectPoint)}))};
   return {id,title,geometry,unassigned,grid,mm,columns,spaces,units,structural,holds:unique(holds),checksOk,review,elevations,z,source:v};
 }
 

@@ -6,7 +6,9 @@ import {disciplines,type Sheet} from '../../../src/domain/architecture.ts';
 import {Engineering} from './engineering.tsx';
 import {roomDecision,type Study} from '../../../src/domain/engineering.ts';
 
-type Scan=DrawingView & {additional?:DrawingView[];studies?:Study[];register:{source:string;canEdit:boolean}};
+import {preliminarySet,preliminaryHtml} from '../../../src/domain/trade-drawing.ts';
+import type {Register} from '../../../src/domain/clarifications.ts';
+type Scan=DrawingView & {additional?:DrawingView[];studies?:Study[];register:Register};
 function Perimeter({parts,name}:{parts:{x:number;y:number}[][][];name:string}){
   const points=parts.flat(2);
   const [x,y,X,Y]=points.reduce(([a,b,c,d],p)=>[Math.min(a,p.x),Math.min(b,p.y),Math.max(c,p.x),Math.max(d,p.y)] as const,
@@ -19,7 +21,41 @@ function Perimeter({parts,name}:{parts:{x:number;y:number}[][][];name:string}){
   </svg>;
 }
 
-export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];path:string}){
+type ReviewLevel=ReturnType<typeof assemble>['levels'][number];
+function AutomaticDrawings({level,register}:{level:ReviewLevel;register?:Register}){
+  const [selected,select]=useState(0);
+  const [zoom,enlarge]=useState(false);
+  const set=useMemo(()=>preliminarySet(level,register?.answers,register?.version),[level,register]);
+  const file=useMemo(()=>set?'data:text/html;charset=utf-8,'+encodeURIComponent(preliminaryHtml(set)):'',[set]);
+  if(!set)return <p>Preliminary sheets held. Verify the floor, grid, wall geometry and at least three distinct dimensions within 2 mm.</p>;
+  const item=set.drawings[selected];
+  const stem=set.source.replace(/[^A-Za-z0-9_-]+/g,'-')+'-R'+set.revision+'-PRELIMINARY';
+  return <section aria-label="Automatic preliminary drawings" style={{marginBlock:14,border:'1px solid #afc7d4',borderRadius:9,padding:12,minWidth:0}}>
+    <strong>Preliminary drawings · {set.drawings.filter(Boolean).length} of 4 sheets</strong>
+    <p>{set.source} · R{set.revision} · {set.checked} dimensions · Maximum error {set.maxError.toFixed(3)} mm</p>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,150px),1fr))',gap:6}}>
+      {disciplines.map((d,i)=><button type="button" key={d} aria-pressed={selected===i} className={selected===i?'primary':'secondary'}
+        style={{height:'auto',whiteSpace:'normal',padding:8}} onClick={()=>{select(i);enlarge(false);}}>
+        {d} · {set.drawings[i]?.plan.routing.branches.length??0} paths</button>)}
+    </div>
+    {item?<div>
+      <p><strong>{item.plan.routing.name} · For review only</strong><br/>{item.summary} · {item.assigned} of {item.physical} CAD blocks assigned to rooms</p>
+      <p style={{color:"#94341d"}}>{item.plan.routing.holds.join(" ")}</p>
+      <div style={{maxWidth:'100%',overflow:'auto',background:'white',border:'1px solid #cbd8e0'}} key={selected+String(zoom)}>
+        <img alt={item.plan.routing.name+' automatic sheet'} style={{display:'block',width:zoom?1900:'100%',maxWidth:'none',height:'auto'}}
+          src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(item.plan.svg)}/>
+      </div>
+      <p>Blue · CAD origin. Orange · concept. Red · wall contact. Purple · within 2 mm. Dashed routes require review.</p>
+      <button className="secondary" type="button" onClick={()=>enlarge(!zoom)}>{zoom?'Fit sheet':'Enlarge sheet'}</button>{' '}
+      <a download={stem+'-'+item.plan.trade+'.svg'} href={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(item.plan.svg)}>SVG</a>{' · '}
+      <a download={stem+'-'+item.plan.trade+'.dxf'} href={'data:text/plain;charset=utf-8,'+encodeURIComponent(item.plan.dxf)}>DXF</a>
+    </div>:<p>No supported symbols for this discipline. Sheet withheld.</p>}
+    <p><a download={stem+'.html'} href={file}>Download preliminary set · HTML</a></p>
+    <small>Saved routing answers only. No construction use. Verify room holds, sizes, coverage, openings, elevations and three independent checkpoints before approval.</small>
+  </section>;
+}
+
+export function Requirements({source,sheets,path,updated}:{source:Scan;updated?:Register;sheets:Sheet[];path:string}){
   const [extra,add]=useState<Scan[]>([]);
   const [progress,status]=useState('');
   const [failed,missing]=useState<string[]>([]);
@@ -86,6 +122,8 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
       </select>
     </label>
     <p>{level.geometry.frame} · {level.geometry.walls.length} wall segments · {level.geometry.outlines.filter(o=>o.points.length).length} traced outlines · {level.units.length} unit outlines · {level.structural.size} structural candidates · {level.geometry.zMm===null?'Floor elevation missing':'FFE candidate '+level.geometry.zMm+' mm'}</p>
+    <AutomaticDrawings key={level.id} level={level} register={level.source===owner?
+      (updated&&owner===source&&updated.source===owner.register.source&&updated.version>owner.register.version?updated:owner.register):undefined}/>
     <section aria-label="Floor registration and room boundaries">
       <strong>Floor registration · {level.geometry.frame}</strong>
       <p>{level.registration?

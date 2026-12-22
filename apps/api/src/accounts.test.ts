@@ -1,4 +1,4 @@
-import { connectionKey,keyReport,reconcileKey,wprKey } from './key-costs.ts';
+import { activeKey,keyReport,reconcileKey,wprKey } from './key-costs.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -200,13 +200,13 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   assert.equal((await get('/auth/session', drafterCookie)).statusCode, 401);
   assert.equal((await post('/auth/sign-in', { ...worker, password: workerPassword })).statusCode, 401);
   // This test database is isolated. No production credentials or requests.
-  const now=Date.UTC(2026,11,22);
-  const day=Date.UTC(2026,11,15)/1000;
-  let value=1.1325, calls=0, key=wprKey;
+  const now=Date.UTC(2026,11,23);
+  const day=Date.UTC(2026,11,22)/1000;
+  let value=1.1325, calls=0, key=activeKey;
   const report:typeof fetch=async url=>{
     calls++;
     const query=new URL(String(url));
-    assert.equal(query.searchParams.get('api_key_ids'),wprKey);
+    assert.equal(query.searchParams.get('api_key_ids'),activeKey);
     assert.equal(query.searchParams.get('group_by'),'api_key_id');
     const result=query.pathname.endsWith('/costs')?{amount:{currency:'usd',value}}:
       {input_tokens:101,output_tokens:12,num_model_requests:5};
@@ -232,22 +232,26 @@ test('setup, invite, reset, session and project permissions against PostgreSQL',
   assert.equal(retained.charge,1_430_000_000);
   assert.ok(retained.issue);
   assert.equal((await database.pool.query('select * from ai_key_daily')).rowCount,1);
-  // The old key has a retained balance. Import the new key independently.
+  // Seed a retired balance and make it overdue. Only the active key can refresh.
+  await database.pool.query("insert into ai_key_sync(key_id,due,issue) values($1,now(),'retired')",[wprKey]);
+  await database.pool.query('insert into ai_key_daily(key_id,day_start,cost_nano,requests) values($1,$2,1100000000,5)',[wprKey,day-86400]);
   const next:typeof fetch=async url=>{
     const query=new URL(String(url));
-    assert.equal(query.searchParams.get('api_key_ids'),connectionKey);
+    assert.equal(query.searchParams.get('api_key_ids'),activeKey);
     const result=query.pathname.endsWith('/costs')?{amount:{currency:'usd',value:.15}}:
       {input_tokens:5,output_tokens:3,num_model_requests:1};
-    return Response.json({data:[{start_time:now/1000,end_time:now/1000+86400,
-      results:[{api_key_id:connectionKey,...result}]}],has_more:false});
+    return Response.json({data:[{start_time:day,end_time:day+86400,
+      results:[{api_key_id:activeKey,...result}]}],has_more:false});
   };
   for(let i=0;i<2;i++){
-    await database.pool.query("update ai_key_sync set due=now()-interval '1 minute' where key_id=$1",[connectionKey]);
+    await database.pool.query("update ai_key_sync set due=now()-interval '1 minute' where key_id=$1",[activeKey]);
     await reconcileKey(database.db,'test',next,now+86400000);
     const both=await keyReport(database.db);
     assert.equal(both.cost,1_250_000_000);
     assert.equal(both.charge,1_625_000_000);
     assert.equal(both.requests,6);
+    assert.equal(both.issue,null);
+    assert.equal((await database.pool.query('select lease,issue from ai_key_sync where key_id=$1',[wprKey])).rows[0].issue,'retired');
   }
   assert.equal((await post('/auth/sign-out', {}, adminCookie)).statusCode, 200);
   assert.equal((await get('/auth/session', adminCookie)).statusCode, 401);

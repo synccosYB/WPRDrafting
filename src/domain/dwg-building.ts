@@ -7,7 +7,7 @@ type Unit={handle:string;label:string;rooms:string[];rings:Point[][]};
 export type DrawingView=Assessment & {geometry?:{
   viewport?:string;title?:string;mmPerPoint:number;building?:BuildingEvidence;
   units?:Unit[];coordination?:string[];walls:[Point,Point][];wallHandles?:string[];
-  marks?:{trade:string;mode:string;code:string;point:Point;strokeCenter?:Point;face?:Point;flush?:string;openFaceOwner?:string;wallOwner?:string;zoneOwner?:string;pathOwner?:string;handle:string}[];
+  marks?:{trade:string;mode:string;code:string;point:Point;strokeCenter?:Point;face?:Point;flush?:string;openFaceOwner?:string;wallOwner?:string;partitions?:string[];zoneOwner?:string;pathOwner?:string;handle:string}[];
 }};
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 const plus=(a:Point,b:Point)=>({x:a.x+b.x,y:a.y+b.y});
@@ -139,7 +139,8 @@ function level(v:DrawingView){
     if(group.length>1||tag.region&&otherLabels.has(JSON.stringify(tag.region.rings)))flags.push(tag.compartment?'Separate fixture zone · shared area':'Shared outline');
     if(tag.textPoint&&!tag.jambVerified)flags.push('Check outline recovered from tag alone');
     const owners=units.filter(u=>handles.some(h=>u.rooms.includes(h)));
-    const unit=owners.length===1&&handles.every(h=>owners[0]!.rooms.includes(h))?owners[0]:undefined;
+    const conflict=!!tag.bubble&&owners.some(u=>u.handle!==tag.bubble&&u.label.toUpperCase().replace(/^(UNIT|APARTMENT|APT)\s+/,'')!==tag.apartment);
+    const unit=!conflict&&owners.length===1&&handles.every(h=>owners[0]!.rooms.includes(h))?owners[0]:undefined;
     if(owners.length&&!unit)flags.push('Conflicting apartment limits');
     const name=tag.reason;
     const opening=/\b(SHAFT|RISER|OPENING|ELEVATOR|ELEV|FSAE)\b/i.exec(name);
@@ -172,10 +173,17 @@ function level(v:DrawingView){
     }));
     const water=flags.length?undefined:categories.some(a=>a.name==='Kitchen')?domesticRules.kitchen:
       /\bBATH(?:ROOM)?\b/i.test(name)?domesticRules.bathroom:undefined;
-    return {boundary,handles,thresholds:closed?thresholds:[],compartment:tag.compartment,textPoint:tag.textPoint,parts:tag.parts,anchor:tag.anchor,tagHandle:tag.tagHandle,name,unit,kind,flags,outline,requirements,water,region,labelPoint:tag.point};
+    return {boundary,handles,number:tag.number,apartment:conflict?undefined:tag.apartment,bubble:tag.bubble,thresholds:closed?thresholds:[],compartment:tag.compartment,textPoint:tag.textPoint,parts:tag.parts,anchor:tag.anchor,tagHandle:tag.tagHandle,name,unit,kind,flags,outline,requirements,water,region,labelPoint:tag.point};
   }));
+  const apartments=unique(spaces.flatMap(s=>s.apartment?[s.apartment]:[])).sort().map(name=>{
+    const rooms=spaces.filter(s=>s.apartment===name);
+    const first=rooms[0]!.unit;
+    return {name,rooms:rooms.length,boundary:first&&rooms.every(s=>s.unit===first)?first.handle:undefined};
+  });
+  if(apartments.some(a=>!a.boundary))holds.push('Verify apartment perimeters against explicit unit outlines');
+  const wallIds=new Set(g?.wallHandles??[]);
   const unassigned:string[]=[];
-  const assignments:{handle:string;trade:string;code:string;owner:string;held:boolean;method:string}[]=[];
+  const assignments:{handle:string;trade:string;code:string;owner:string;held:boolean;method:string;partitions?:string[]}[]=[];
   const seen=new Set<string>();
   const duplicate=new Set<string>();
   for(const m of g?.marks??[])if(m.mode!=='concept'){
@@ -241,8 +249,17 @@ function level(v:DrawingView){
       unassigned.push(mark.handle);
       continue;
     }
-    const held=!!room.flags.length||!!room.kind||method!=='Insertion';
-    assignments.push({handle:mark.handle,code:mark.code,trade:mark.trade,owner:room.handles[0]!,held,method});
+    // A fixture can have one verified owner while the common floor area
+    // still cannot be split. Never clear room flags or allocate shared area.
+    const partitions=unique(mark.partitions??[]).filter(h=>room?.region?.walls.includes(h));
+    const separated=matches.length>1&&!!mark.zoneOwner&&mark.zoneOwner===mark.pathOwner&&
+      !mark.wallOwner&&!mark.face&&!mark.flush&&partitions.length>=2&&partitions.every(h=>!!h&&wallIds.has(h))&&
+      !!room.apartment&&!!room.bubble&&new Set(matches.map(s=>s.number)).size===matches.length&&
+      matches.every(s=>s.apartment===room!.apartment&&s.bubble===room!.bubble&&s.number?.startsWith(s.apartment!)&&
+        !s.kind&&s.flags.length===1&&s.flags[0]==='Separate fixture zone · shared area');
+    if(separated)method='Verified wall separation';
+    const held=!separated&&(!!room.flags.length||!!room.kind||method!=='Insertion');
+    assignments.push({handle:mark.handle,code:mark.code,trade:mark.trade,owner:room.handles[0]!,held,method,...(separated?{partitions}:{})});
     (held?row.candidates:row.marks).push(mark.code+' · '+mark.handle);
   }
   const candidates=assignments.filter(a=>a.held);
@@ -267,7 +284,7 @@ function level(v:DrawingView){
     outlines:boundaries.map((group,i)=>({handles:group.map(t=>t.handle),
       points:spaces.find(s=>s.boundary===i)!.outline.map(projectPoint),
       voids:group[0]?.region?.rings.slice(1).map(r=>r.map(projectPoint))??[]}))};
-  return {id,title,geometry,unassigned,assignments,grid,registration,floorTransform,mm,columns,spaces,units,structural,holds:unique(holds),checksOk,review,elevations,z,source:v};
+  return {id,title,geometry,apartments,unassigned,assignments,grid,registration,floorTransform,mm,columns,spaces,units,structural,holds:unique(holds),checksOk,review,elevations,z,source:v};
 }
 
 type Level=ReturnType<typeof level>;

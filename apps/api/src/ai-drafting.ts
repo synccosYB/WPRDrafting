@@ -134,7 +134,7 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
       if (!current || !job) throw new RequestError(404,'Analysis was not found.');
       const [decision] = await tx.select().from(aiDecisions).where(eq(aiDecisions.jobId,id));
       const result = job.result;
-      if (decision || !result || job.status !== 'succeeded' || job.pin.agent === 'plan-analyst' ||
+      if (decision || !result || job.status !== 'succeeded' || (job.pin.agent === 'plan-analyst' && Object.keys(input.choices).length > 0) ||
           (job.reviewDraft?.version ?? 0) !== input.version ||
           !sameAiPin(job.pin, await currentAiPin(tx,current,runtime))) {
         throw new RequestError(409,'Review changed or unavailable. Reopen the drawing before saving.');

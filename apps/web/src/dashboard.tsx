@@ -100,7 +100,7 @@ export function Dashboard({actor,signOut,signingOut,error}:Props){
         <td><div className="row"><span className="tile project"><Icon k="building"/></span><div><a href={'/projects/'+a.id} onClick={e=>e.stopPropagation()} onKeyDown={e=>e.stopPropagation()}><strong>{a.name}</strong></a><small>{a.code}{a.address&&' · '+a.address}</small></div></div></td>
         <td data-label="Floors">{a.floors.length}</td><td data-label="Last saved">{a.saved?dateFormat.format(a.saved):'—'}</td><td data-label="Status"><span className="chip dot">{status(a)}</span></td><td><Icon k="right"/></td>
       </tr>)}</tbody></table>
-      {!rows.length&&<p className="empty">{query||state||setup?'No matches. Clear filters to see all projects.':'No projects yet.'}</p>}
+      {!rows.length&&<p className="empty">{query||state||setup?'No projects match that search. Clear filters to see all projects.':'No projects yet.'}</p>}
       <div className="row spread footrow"><small>{rows.length?index*20+1:0}–{index*20+rows.length} of {filtered.length} projects</small>
         <div id="pager" hidden={filtered.length<=20}><button disabled={!index} onClick={()=>{page(index-1);turn(0)}}>Previous</button><button disabled={(index+1)*20>=filtered.length} onClick={()=>{page(index+1);turn(0)}}>Next</button></div>
         <button id="clear" className="text" hidden={!query&&!state&&!setup} onClick={clear}>Clear filters</button>

@@ -1,3 +1,6 @@
+import {isDeepStrictEqual} from 'node:util';
+import {acceptable,type Field} from '../../../src/domain/engineering.ts';
+import {roomEngineering} from './schema.ts';
 import {openingDecision,questions,validateDecision} from '../../../src/domain/clarifications.ts';
 import type {Answers} from '../../../src/domain/trade-routing.ts';
 import {clarifications} from './schema.ts';
@@ -125,8 +128,42 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
   app.get('/api/projects/:projectId/architecture/:sheetId',async request=>{
     const {actor,sheet,hits,geometry,additional,prompts,scope,source,canEdit,projectId,sheetId}=await loadArchitecture(request);
     const rows=await db.select().from(clarifications).where(scope).orderBy(asc(clarifications.version));
-    return {...assess(sheet,hits),geometry,additional,prompts,register:register(rows,canEdit,source,actor.id),
+    const t=roomEngineering;
+    const studies=await db.selectDistinctOn([t.viewport,t.handle],{viewport:t.viewport,handle:t.handle,basis:t.basis,version:t.version})
+      .from(t).where(and(eq(t.projectId,projectId),eq(t.sheetId,sheetId),eq(t.source,source)))
+      .orderBy(t.viewport,t.handle,desc(t.version));
+    return {...assess(sheet,hits),geometry,additional,prompts,studies,register:register(rows,canEdit,source,actor.id),
       grids:await db.transaction(tx=>roomGrids(tx,projectId,sheetId))};
+  });
+  app.post('/api/projects/:projectId/architecture/:sheetId/engineering',async request=>{
+    const input=writeInput(requestSchema.extend({
+      source:z.string().length(64),version:z.number().int().min(0).max(2147483646),
+      viewport:z.string().min(1).max(128),handle:z.string().min(1).max(128),
+      basis:z.object({reference:z.string().trim().min(1).max(500),
+        values:z.record(z.string(),z.number().finite())}).strict()
+    }).strict(),request);
+    const {actor,canEdit,projectId,sheetId,source,hits,geometry,additional}=await loadArchitecture(request);
+    if(!canEdit)throw new RequestError(403,'Drawing review permission is required.');
+    if(source!==input.source)throw new RequestError(409,'The architectural source changed. Rescan before saving.');
+    const entries=Object.entries(input.basis.values);
+    if(!entries.length||entries.some(([k,n])=>!acceptable(k as Field,n)))throw new RequestError(422,'Check input values and units.');
+    const {viewport,handle,basis}=input;
+    const tags=geometry?.viewport===viewport?hits:
+      additional.find(v=>v.geometry.viewport===viewport)?.areas.flatMap(a=>a.evidence);
+    if(!tags?.some(t=>t.handle===handle))throw new RequestError(422,'Unknown CAD room reference.');
+    const table=roomEngineering;
+    return db.transaction(async tx=>{
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify([sheetId,source,viewport,handle])},0))`);
+      const scope=and(eq(table.projectId,projectId),eq(table.sheetId,sheetId),eq(table.source,source),
+        eq(table.viewport,viewport),eq(table.handle,handle));
+      const [last]=await tx.select().from(table).where(scope).orderBy(desc(table.version)).limit(1);
+      const version=(last?.version??0)+1;
+      if(last&&last.actorId===actor.id&&last.requestId===input.requestId&&isDeepStrictEqual(last.basis,basis))
+        return {version:last.version,basis,viewport,handle};
+      if(version!==input.version+1)throw new RequestError(409,'This room was updated. Reload before saving.');
+      await tx.insert(table).values({projectId,sheetId,source,viewport,handle,basis,version,actorId:actor.id,requestId:input.requestId});
+      return {version,basis,viewport,handle};
+    });
   });
   app.post('/api/projects/:projectId/architecture/:sheetId/clarifications',async request=>{
     const mm=z.number().finite().min(-100000000).max(100000000);

@@ -96,7 +96,7 @@ export function assess(sheet:Sheet,labels:Label[]){
   const matched=new Set(areas.flatMap(a=>a.evidence));
   return {sheet,areas,common,disciplines,hold:true as const,
     unmatched:labels.filter(l=>l.layout===sheet.layout&&!matched.has(l)).length,
-    unknownLabels:labels.filter(l=>l.layout===sheet.layout&&!matched.has(l)).map(({handle,reason})=>({handle,reason}))};
+    unknownLabels:labels.filter(l=>l.layout===sheet.layout&&!matched.has(l)).map(({handle,reason,region})=>({handle,reason,...(region?{region}:{})}))};
 }
 export type Assessment=ReturnType<typeof assess> & {grids:Grid[]};
 

@@ -81,8 +81,8 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
         level.grid?'Using the saved project registration.':'Registration held. Check the source axes, dimensions and floor title.'}</p>
       <p>Room labels · {resolved} clear · {level.spaces.length-resolved} held</p>
       <details><summary>CAD symbols · {assigned} assigned · {level.assignments.length-assigned} candidates · {level.unassigned.length} unresolved</summary>
-        <p>Only unique insertions outside the 2 mm boundary band can be assigned. Candidates stay on hold.</p>
-        {level.assignments.map(a=><div key={a.handle}>{a.trade} · {a.code} · CAD {a.handle} → {level.spaces.find(s=>s.handles[0]===a.owner)?.name} · CAD {a.owner} · {a.held?'Candidate':'Assigned'}</div>)}
+        <p>Only unique insertions outside the 2 mm boundary band can be assigned. Shared outlines and recessed wall contacts stay on hold. The original CAD insertion never moves.</p>
+        {level.assignments.map(a=><div key={a.handle}>{a.trade} · {a.code} · CAD {a.handle} → {level.spaces.find(s=>s.handles[0]===a.owner)?.name} · CAD {a.owner} · {a.method} · {a.held?'Candidate':'Assigned'}</div>)}
         <p>Unresolved · {level.unassigned.join(', ')||'None'}</p>
       </details>
     </section>
@@ -131,7 +131,7 @@ export function Requirements({source,sheets,path}:{source:Scan;sheets:Sheet[];pa
       <p>Saved proposals use the current CAD geometry. Equipment selection and code compliance require engineering review.</p>
       {!rooms.length&&<p>No matching classified space.</p>}
       {rooms.map(s=><details key={JSON.stringify([level.id,s.name,s.handles,s.boundary])}>
-        <summary>{s.name} · {s.unit?'Unit '+s.unit.handle:'No unique unit'} · CAD {s.handles.join(', ')} · {decisions[level.spaces.indexOf(s)]!.filter(r=>r.proposal).length}/4 ready</summary>
+        <summary>{s.name} · {s.unit?'Unit '+s.unit.handle:'No unique unit'} · CAD {(s.parts??s.handles).join(', ')} · {decisions[level.spaces.indexOf(s)]!.filter(r=>r.proposal).length}/4 ready</summary>
         <p>{s.flags.join(' · ')||'Review floor checks before use'}</p>
         <Engineering key={JSON.stringify([owner.register.source,saved(s.handles[0]!)?.version])} level={level} room={s} path={path+'/'+owner.sheet.id}
           source={owner.register.source} canEdit={owner.register.canEdit} saved={saved(s.handles[0]!)}

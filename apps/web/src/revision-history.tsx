@@ -127,7 +127,6 @@ function ReviewControls({ review, submitPath, editingChecks, refresh }: {
   return <section className="revision-review" aria-label="Review status">
     <div className="actions">
       <strong>{reviewLabels[review.status]}</strong>
-      <span>{review.canDecide?'Check accuracy and record your decision.':review.status==='draft'?'Check the drawing before submitting.':review.status==='submitted'?'Waiting for a reviewer.':review.status==='rejected'?'Read the feedback and save a corrected revision.':'Review complete.'}</span>
       {review.status === 'draft' && <button type="button" disabled={write.busy} onClick={() => void write.run(submitPath, {}, refresh)}>Submit for review</button>}
     </div>
     {review.reason && <p>{review.reason}</p>}

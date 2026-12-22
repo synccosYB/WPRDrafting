@@ -86,7 +86,7 @@ export function architectural(number:string|null,name:string,sha:string|null,pur
     && /(?:\bARCH(?:ITECTURAL)?\b|\bA-?\d{2,4}\b)/i.test(name)
     && !/\b(?:PLUMBING|MECHANICAL|ELECTRICAL|SPRINKLER|MEP|[MPES]-?\d{2,4})\b/i.test(name);
 }
-export type Region={supplemental?:boolean;layers?:string[];printed:{handle:string;sqft:number}[];rings:Point[][];area:number;curved:boolean;doors:{handle:string;width:number}[];walls:string[]};
+export type Region={supplemental?:boolean;layers?:string[];printed:{handle:string;sqft:number}[];rings:Point[][];area:number;curved:boolean;doors:{handle:string;width:number;error?:number}[];walls:string[]};
 export type Label = {region?:Region|null;room?:Envelope|null;layout:string;handle:string;reason:string;point:{x:number;y:number}};
 export function assess(sheet:Sheet,labels:Label[]){
   const areas=rules.map(([name,pattern,tasks])=>{
@@ -227,7 +227,11 @@ function cornerError(a:Point[],b:Point[]){
   return best;
 }
 
+export function uncertainDoor(d:Region['doors'][number]){
+  return !d.handle||!Number.isFinite(d.width)||d.width<=0||d.error===undefined||!Number.isFinite(d.error)||d.error<0||d.error>gridToleranceMm;
+}
 export type BuildingEvidence={
+  controls?:{vertical:string;horizontal:string;point:Point;model:Point}[];
   checks:{viewport?:string;handle:string;label:string;display?:string;measuredMm?:number;delta:number|null}[];
   restrictions:{handle:string;layer:string;start:Point;end:Point}[];
   notes:{handle:string;text:string;point:Point}[];
@@ -243,7 +247,7 @@ export function buildingReview(a:Assessment,e?:BuildingEvidence){
     if(r.supplemental)flags.push('supplemental edges');
     if(names.length!==1)flags.push('shared outline');
     if(!r.walls.length)flags.push('no wall references');
-    if(r.doors.length)flags.push('verify door bridges '+r.doors.map(d=>d.handle).join(', '));
+    if(r.doors.some(uncertainDoor))flags.push('verify door bridges '+r.doors.map(d=>d.handle).join(', '));
     if(r.printed.length>1||r.printed.some(t=>Math.round(r.area/0.09290304)!==t.sqft))flags.push('check printed area');
     if(flags.length)issues.push(names.join(', ')+' · '+flags.join(', '));
   }

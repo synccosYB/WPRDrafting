@@ -85,10 +85,21 @@ export async function createPasswordLink(
   const [account] = await db.select({ passwordHash: users.passwordHash }).from(users)
     .where(and(eq(users.id, userId), eq(users.active, true)));
   if (!account) throw new RequestError(409, 'The account is no longer active.');
+  if ((account.passwordHash==='!') !== (kind==='invite')) throw new RequestError(409,'Check the account activation status.');
   await db.insert(passwordLinks).values({
     userId, tokenHash: digest(token), credentialVersion: digest(account.passwordHash), expiresAt: new Date(Date.now() + expiry),
   }).onConflictDoNothing({ target: passwordLinks.tokenHash });
   return token;
+}
+
+// Supersede only older links after successful submission. Retrying the same
+// request cannot revoke a newer link, and mail failure leaves earlier links intact.
+export async function supersedeLinks(db: Database,userId:string,token:string){
+  await db.execute(sql`update password_links as prior set expires_at=now()
+    from password_links as sent
+    where sent.user_id=${userId} and sent.token_hash=${digest(token)}
+      and prior.user_id=sent.user_id and prior.credential_version=sent.credential_version
+      and prior.created_at<sent.created_at and prior.used_by_request is null and prior.expires_at>now()`);
 }
 
 export function registerAccounts(app: FastifyInstance, options: AccountOptions) {
@@ -155,10 +166,11 @@ export function registerAccounts(app: FastifyInstance, options: AccountOptions) 
     const signal = AbortSignal.timeout(3000);
     try {
       const [account] = await db.select({ id: users.id }).from(users)
-        .where(and(sql`lower(${users.email}) = ${input.email}`, eq(users.active, true)));
+        .where(and(sql`lower(${users.email}) = ${input.email}`, eq(users.active, true),sql`${users.passwordHash} <> '!'`));
       if (account && sendLink) {
         const token = await createPasswordLink(db, secret, 'reset', account.id, input.requestId);
         await sendLink({ userId: account.id, to: input.email, kind: 'reset', token, requestId: input.requestId, signal });
+        await supersedeLinks(db,account.id,token);
       }
     } catch {
       request.log.error('Password reset email could not be delivered');
@@ -172,6 +184,10 @@ export function registerAccounts(app: FastifyInstance, options: AccountOptions) 
     const input = writeInput(requestSchema.extend({ token: z.string().min(1).max(256), password }), request);
     const passwordHash = await hashPassword(input.password);
     await db.transaction(async (tx) => {
+      const [owner]=await tx.select({userId:passwordLinks.userId}).from(passwordLinks).where(eq(passwordLinks.tokenHash,digest(input.token)));
+      if(!owner)throw new RequestError(400,'This link has expired or was already used.');
+      // Match the lock order used by account deactivation.
+      await tx.select({id:users.id}).from(users).where(eq(users.id,owner.userId)).for('update');
       const [link] = await tx.select().from(passwordLinks)
         .where(and(eq(passwordLinks.tokenHash, digest(input.token)), gt(passwordLinks.expiresAt, new Date())))
         .for('update');

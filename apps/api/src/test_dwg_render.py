@@ -110,6 +110,31 @@ class SourceEvidence(unittest.TestCase):
 
 
 class OwnershipTests(unittest.TestCase):
+    def test_split_labels_must_share_one_numbered_tag_and_polygon(self):
+        doc=ezdxf.new()
+        doc.blocks.new("TAG_ROOM - Room Number")
+        model=doc.modelspace()
+        block=model.add_blockref("TAG_ROOM - Room Number",(0,0))
+        entities=[model.add_mtext(name,dxfattribs={"insert":(0,3-i),"char_height":1})
+                  for i,name in enumerate(["PRIMARY","BEDROOM","15A12"])]
+        # ezdxf inserts a SEQEND. Reproduce consecutive export handles.
+        for i,e in enumerate(entities,1):
+            doc.entitydb.reset_handle(e,format(int(block.dxf.handle,16)+100+i,"X"))
+        doc.entitydb.reset_handle(block,format(int(block.dxf.handle,16)+100,"X"))
+        region={"rings":[]}
+        labels=[dict(handle=e.dxf.handle,reason=e.text,region=region,point=dict(x=0,y=i))
+                for i,e in enumerate(entities)]
+        def scan():
+            return renderer.room_tags(doc,labels,lambda e:True,lambda p:dict(x=0,y=0),lambda p:region)
+        labels[1]["region"]={}
+        self.assertEqual(len(scan()),3)
+        labels[1]["region"]=region
+        joined=scan()
+        self.assertEqual(len(joined),2)
+        self.assertEqual(joined[0]["reason"],"PRIMARY BEDROOM")
+        self.assertEqual(joined[0]["handle"],entities[1].dxf.handle)
+        self.assertEqual(joined[0]["parts"],[e.dxf.handle for e in entities[:2]])
+
     def test_paths_require_one_clear_owner_and_respect_voids(self):
         def pt(x,y):
             return dict(x=x,y=y)

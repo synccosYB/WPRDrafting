@@ -396,6 +396,8 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   expect((await page.request.get(revisionUrl + '4')).status()).toBe(404);
   await page.getByLabel('Resolve question 1').fill('Room confirmed as Bath.');
   await page.getByLabel('Resolve question 2').fill('Plan tag confirms drain.');
+  await page.getByRole('button',{name:'Submit answers'}).click();
+  await expect(page.getByText(/Answers saved to this analysis/)).toBeVisible();
   await apply.click();
   await expect(page.getByText('Fixtures are staged as pending edits. Save the revision when you’re ready.')).toBeVisible();
   expect((await page.request.get(revisionUrl + '4')).status()).toBe(404);
@@ -710,6 +712,12 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
       handedness:-1,rotationDegrees:90,check:{sheet:{x:80,y:40},expected:{x:700,y:900}}}},
   });
   expect(refCalibration.status()).toBe(200);
+  await page.goto(referenceSetup!+'?step=3&grid=1');
+  const confirmGrid=page.getByRole('button',{name:'Confirm reference floor'});
+  await expect(confirmGrid).toBeDisabled();
+  await page.getByRole('checkbox',{name:/as the building reference/}).check();
+  await confirmGrid.click();
+  await expect(page.getByText(/Reference floor confirmed/)).toBeVisible();
   await page.goto(`/projects/${id}?tab=plans`);
   await page.getByRole('combobox',{name:'Plan view'}).selectOption({label:'QA typical third floor'});
   const focusedPlan=page.getByRole('img',{name:'QA typical third floor source preview'});

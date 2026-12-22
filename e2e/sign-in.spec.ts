@@ -59,7 +59,7 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
   await page.getByRole('searchbox', { name: 'Search projects' }).clear();
   await expect(page.getByRole('link', { name: /Private project/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0);
-  await page.getByRole('link', { name: /Assigned project/ }).click();
+  await page.getByRole('row', { name: /Assigned project/ }).press('Enter');
   await expect(page.getByRole('button',{name:'Next floors'})).toBeVisible();
   await page.getByRole('button',{name:'Next floors'}).click();
   await expect(page.getByRole('button',{name:'Previous floors'})).toBeEnabled();
@@ -79,7 +79,11 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
   await page.getByRole('dialog').getByRole('button',{name:'Cancel'}).click();
   await view.getByRole('button',{name:'Open riser schedule'}).click();
   await expect(page.getByRole('heading',{name:'Riser schedule'})).toBeVisible();
+  await page.goto('/projects');
+  await page.getByRole('link', { name: /Assigned project/ }).click();
+  await expect(page.getByRole('heading', { name: 'Assigned project' })).toBeVisible();
   const sections=page.getByRole('navigation',{name:'Project sections'});
+  await expect(sections.getByRole('link',{name:'Auto drafting'})).toBeVisible();
   for(const name of ['Plan Sets','Floors','Export','Overview']){
     await sections.getByRole('link',{name,exact:true}).click();
     await expect(sections.locator('[aria-current=page]')).toHaveText(name);

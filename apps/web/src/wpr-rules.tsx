@@ -87,7 +87,7 @@ export function WprRules(props:Props) {
   function show(next:NonNullable<typeof mode>,id=''){
     form.clearError();setNotice('');setRule(id);chooseVersion('');setSheet('');setMode(next);
   }
-  return <Shell {...props} section="settings" fixed className="project-dashboard settings-users rules-page">
+  return <Shell {...props} section="settings" footer={false} className="project-dashboard settings-users rules-page">
     <main id="main-content">
       <div className="row spread"><h1>Settings</h1><div className="row">
         <button onClick={()=>show('cases')}>Validation cases</button>

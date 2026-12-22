@@ -23,9 +23,9 @@ function WorkspaceLinks({actor,section}:{actor:Account;section:Section}){
     <a key={key} href={href} aria-current={section===key?'page':undefined}>{label}</a>)}</nav>;
 }
 
-/** Page frame: one navy bar, an optional project row, the page and the footer. */
-export function Shell({actor,signOut,signingOut,section,project,className='',fixed=false,bare=false,children}:Props&{
-  section:Section;project?:ReactNode;className?:string;fixed?:boolean;bare?:boolean;children:ReactNode;
+/** Page frame: one navy bar, an optional project row, the page and the footer. The frame fills the window and only main scrolls. */
+export function Shell({actor,signOut,signingOut,section,project,className='',footer=true,bare=false,children}:Props&{
+  section:Section;project?:ReactNode;className?:string;footer?:boolean;bare?:boolean;children:ReactNode;
 }){
   const menu=useRef<HTMLDialogElement>(null),account=useRef<HTMLDetailsElement>(null);
   useEffect(()=>{
@@ -36,7 +36,7 @@ export function Shell({actor,signOut,signingOut,section,project,className='',fix
     wide.addEventListener('change',closeMenu);document.addEventListener('pointerdown',outside);document.addEventListener('keydown',escape);
     return ()=>{wide.removeEventListener('change',closeMenu);document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape)};
   },[]);
-  return <div className={'app'+(fixed?' app-fixed':'')}>
+  return <div className="app">
     <a className="skip" href="#main-content">Skip to content</a>
     {!bare&&<header className="appbar">
       <a href="/projects" className="appbar-logo" aria-label="WPR Drafting, all projects"><Wordmark/></a>
@@ -57,7 +57,7 @@ export function Shell({actor,signOut,signingOut,section,project,className='',fix
       </div>
     </dialog>}
     {project}
-    <div className={'app-body '+className}><div id="shell">{children}{!fixed&&<AppFooter/>}</div></div>
+    <div className={'app-body '+className}><div id="shell">{children}{footer&&<AppFooter/>}</div></div>
   </div>;
 }
 

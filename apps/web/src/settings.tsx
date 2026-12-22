@@ -62,7 +62,7 @@ export function Settings(props:Props){
   function invite(e:FormEvent<HTMLFormElement>){
     e.preventDefault();save('/users',Object.fromEntries(new FormData(e.currentTarget)),'Invitation submitted.');
   }
-  return <Shell {...props} section="settings" fixed className="project-dashboard settings-users">
+  return <Shell {...props} section="settings" footer={false} className="project-dashboard settings-users">
     <main id="main-content">
       <div className="row spread"><h1>Settings</h1><button className="primary" disabled={write.busy} onClick={()=>present({kind:'invite'})}><Icon k="plus"/>Invite a drafter</button></div>
       <SettingsTabs active="users" superAdmin={actor.isSuperAdmin}/>

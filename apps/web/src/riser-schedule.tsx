@@ -21,6 +21,7 @@ export function ScheduleView({projectId,version}:{projectId:string;version?:numb
    <div className="actions">{page&&<button className="secondary" onClick={state.reload}>Refresh</button>}
      <HtmlDownload url={'/api'+path+params+'pdf'}/>
      <a className="button-link secondary-link" aria-label="Download schedule PDF" href={'/api'+path+params+'pdf'}>PDF</a><a className="primary-link" aria-label="Download Excel schedule" href={'/api'+path+params+'xlsx'}>Excel</a></div></div>
+ <div className="schedule-scroll">
  {s.issues.length>0&&<ul className="status-warning issues">{s.issues.map(i=><li key={i}>{i}</li>)}</ul>}
  {s.rows.length>0&&<>
  <section className="diagram" aria-label="Riser diagram"><RiserDiagram rows={s.rows}/></section>
@@ -29,7 +30,8 @@ export function ScheduleView({projectId,version}:{projectId:string;version?:numb
    <td data-label="Floor by floor">{r.floors.map(l=><div key={l.floorId}>{l.floor}: {l.system==='HWR'?'return':units(l.system==='Cold'?l.cold:l.hot)}</div>)}</td>
    <td data-label="Fixtures" className="mono-cell">{r.fixtures}</td><td data-label="WSFU" className="mono-cell">{r.system==='HWR'?'—':r.system==='Cold'?units(r.cold):r.system==='Hot'?units(r.hot):units(r.cold)+' cold, '+units(r.hot)+' hot'}</td><td data-label="To check">{r.issues.length?r.issues.join('; '):'Nothing'}</td></tr>)}</tbody></table>
    <div className="totals"><span>Cold WSFU<b style={{color:tone('Cold')}}>{units(cold)}</b></span><span>Hot WSFU<b style={{color:tone('Hot')}}>{units(hot)}</b></span>{s.totals.hwr>0&&<span>Hot water return risers<b>{s.totals.hwr}</b></span>}</div></div></>}
- <p className="subtle">An engineer must review this schedule. Fixtures are counted once per tag on each floor, and cold and hot loads are kept apart.</p></>;
+ <p className="subtle">An engineer must review this schedule. Fixtures are counted once per tag on each floor, and cold and hot loads are kept apart.</p>
+ </div></>;
 }
 
 type Row=Schedule['rows'][number];

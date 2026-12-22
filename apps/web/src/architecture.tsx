@@ -49,7 +49,7 @@ function Review({path,sheets}:{path:string;sheets:Sheet[]}){
     <p><strong>On hold · Review only</strong> — {sheet.layout} · page {sheet.page} · {areas.length} use categories · {unmatched} unclassified labels</p>
     <details style={{overflowWrap:'anywhere'}}>
       <summary>Building checks · {review.checked} dimensions checked · {review.failed.length} over 2 mm · {review.unknown.length} unreadable</summary>
-      <p>Visible linear dimensions in this viewport only. Confirm structural limits and clear heights independently before routing.</p>
+      <p>Linear dimensions across top views. Room and structural evidence covers the primary view only. Confirm structural limits and clear heights independently before routing.</p>
       {[...review.layers].map(([name,ids])=><details key={name}>
         <summary>{name} · {ids.size} possible structural objects</summary>
         <p>{[...ids].join(', ')}</p>

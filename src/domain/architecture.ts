@@ -212,7 +212,7 @@ function cornerError(a:Point[],b:Point[]){
 }
 
 export type BuildingEvidence={
-  checks:{handle:string;label:string;delta:number|null}[];
+  checks:{viewport?:string;handle:string;label:string;delta:number|null}[];
   restrictions:{handle:string;layer:string;start:Point;end:Point}[];
   notes:{handle:string;text:string;point:Point}[];
 };
@@ -235,8 +235,8 @@ export function buildingReview(a:Assessment,e?:BuildingEvidence){
   const unknown=checks.filter(c=>c.delta===null||!Number.isFinite(c.delta)||c.delta<0);
   const failed=checks.filter(c=>c.delta!==null&&Number.isFinite(c.delta)&&c.delta>gridToleranceMm);
   if(!checks.length)issues.push('No visible linear dimensions to check');
-  for(const c of unknown)issues.push(c.handle+' · '+(c.label||'blank dimension')+' · verify manually');
-  for(const c of failed)issues.push(c.handle+' · '+c.label+' · '+c.delta!.toFixed(6)+' mm absolute difference');
+  for(const c of unknown)issues.push((c.viewport?'View '+c.viewport+' · ':'')+c.handle+' · '+(c.label||'blank dimension')+' · verify manually');
+  for(const c of failed)issues.push((c.viewport?'View '+c.viewport+' · ':'')+c.handle+' · '+c.label+' · '+c.delta!.toFixed(6)+' mm absolute difference');
   if(!a.grids.some(g=>g.transform.status==='confirmed'))issues.push('Confirm the floor grid before comparing levels');
   const layers=new Map<string,Set<string>>();
   for(const r of e?.restrictions??[]){

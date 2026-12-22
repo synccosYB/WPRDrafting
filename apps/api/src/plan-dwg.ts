@@ -20,7 +20,7 @@ export type CadSheet = z.infer<typeof dwgSheets>[number];
 
 const drawing = z.object({
   building:z.object({
-    checks:z.array(z.object({handle:z.string(),label:z.string(),delta:z.number().nonnegative().nullable()})).max(2000),
+    checks:z.array(z.object({viewport:z.string(),handle:z.string(),label:z.string(),delta:z.number().nonnegative().nullable()})).max(40000),
     restrictions:z.array(z.object({handle:z.string(),layer:z.string(),start:point,end:point})).max(30000),
     notes:z.array(z.object({handle:z.string(),text:z.string(),point})).max(10000),
   }).optional(),

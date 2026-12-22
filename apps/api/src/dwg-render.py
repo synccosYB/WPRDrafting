@@ -658,7 +658,18 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
             mark(trade,code,dict(x=center.x,y=center.y),h["handle"],h["reason"],"concept")
     return dict(layout=layout.name,mmPerPoint=mm_per_point,walls=walls,wallHandles=wall_handles,marks=marks,skipped=skipped)
 
-def building_evidence(drawing, view, bounds, unit, mm, visible, project):
+def layer_visible(drawing, entity, frozen):
+    layer = entity.dxf.layer
+    if layer.upper() in frozen or entity.dxf.get("invisible", 0):
+        return False
+    if layer in drawing.layers:
+        record = drawing.layers.get(layer)
+        if record.is_off() or record.is_frozen():
+            return False
+    return True
+
+
+def building_evidence(drawing, viewport_layout, bounds, unit, mm, visible, project):
     # Layer names identify review candidates, never load capacity or clear height.
     restrictions, notes, checks = [], [], []
     for e in drawing.modelspace().query("LINE LWPOLYLINE TEXT MTEXT"):
@@ -678,14 +689,23 @@ def building_evidence(drawing, view, bounds, unit, mm, visible, project):
                 a,b = project(Vec2(part.dxf.start)),project(Vec2(part.dxf.end))
                 if a and b and a != b:
                     restrictions.append(dict(handle=e.dxf.handle, layer=layer, start=a, end=b))
-    for dim in cad_dimensions(drawing,view,bounds,unit*25.4/72,mm):
-        entity = drawing.entitydb[dim["id"]]
-        if not visible(entity):
+    # Other viewports may depict different floors. Keep coordinates and room
+    # geometry on the primary view, and identify each measurement by viewport.
+    for viewport in model_views(viewport_layout):
+        v = viewport.dxf
+        if not viewport.is_top_view or v.view_height<=0 or v.height<=0:
             continue
-        label = dim["label"]
-        shown = printed_inches(label) if mm == 25.4 else None
-        delta = abs(dim["lengthMm"]-shown*25.4) if shown is not None else None
-        checks.append(dict(handle=dim["id"],label=label,delta=delta))
+        frozen = {layer.upper() for layer in viewport.frozen_layers}
+        for dim in cad_dimensions(drawing,viewport,bounds,unit*25.4/72,mm):
+            entity = drawing.entitydb[dim["id"]]
+            if not layer_visible(drawing,entity,frozen):
+                continue
+            label = dim["label"]
+            shown = printed_inches(label) if mm == 25.4 else None
+            delta = abs(dim["lengthMm"]-shown*25.4) if shown is not None else None
+            checks.append(dict(viewport=v.handle,handle=dim["id"],label=label,delta=delta))
+            if len(checks)>40000:
+                raise ValueError("Too many viewport dimensions. Split the layout.")
     return dict(restrictions=restrictions, notes=notes, checks=checks)
 
 
@@ -707,14 +727,7 @@ def architecture_scan(drawing):
         frozen = {layer.upper() for layer in view.frozen_layers}
 
         def visible(entity):
-            layer = entity.dxf.layer
-            if layer.upper() in frozen or entity.dxf.get("invisible", 0):
-                return False
-            if layer in drawing.layers:
-                record = drawing.layers.get(layer)
-                if record.is_off() or record.is_frozen():
-                    return False
-            return True
+            return layer_visible(drawing,entity,frozen)
 
         def project(p):
             rel = (p-Vec2(v.view_center_point)).rotate(v.view_twist_angle)*ratio
@@ -775,7 +788,7 @@ def architecture_scan(drawing):
         if mm and ratio>0:
             drawings.append(trade_geometry(drawing,layout,visible,project,
                 [h for h in hits if h["layout"]==layout.name],mm/(ratio*unit)))
-            evidence = building_evidence(drawing,view,bounds,unit,mm,visible,project)
+            evidence = building_evidence(drawing,layout,bounds,unit,mm,visible,project)
             drawings[-1]["building"] = evidence
     return dict(hits=hits, dimensions=[],drawings=drawings)
 

@@ -7,7 +7,7 @@ type Unit={handle:string;label:string;rooms:string[];rings:Point[][]};
 export type DrawingView=Assessment & {geometry?:{
   viewport?:string;title?:string;mmPerPoint:number;building?:BuildingEvidence;
   units?:Unit[];coordination?:string[];walls:[Point,Point][];wallHandles?:string[];
-  marks?:{trade:string;mode:string;code:string;point:Point;strokeCenter?:Point;handle:string}[];
+  marks?:{trade:string;mode:string;code:string;point:Point;strokeCenter?:Point;face?:Point;flush?:string;openFaceOwner?:string;pathOwner?:string;handle:string}[];
 }};
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 const plus=(a:Point,b:Point)=>({x:a.x+b.x,y:a.y+b.y});
@@ -146,7 +146,7 @@ function level(v:DrawingView){
       opening[0].toUpperCase().replace(/^(ELEV|FSAE)$/,'ELEVATOR'):'';
     let outline:Point[]=[];
     if(region){
-      if(region.supplemental||region.curved||region.doors.some(uncertainDoor)||!region.walls.length)flags.push('Verify boundary evidence');
+      if(region.supplemental||(region.curved&&!valid(region.curveError??NaN))||region.doors.some(uncertainDoor)||!region.walls.length)flags.push('Verify boundary evidence');
       if(region.doors.length&&region.area<1)flags.push('Check small enclosed area');
       if(region.printed.length>1||region.printed.some(t=>Math.round(region.area/0.09290304)!==t.sqft))flags.push('Check area label');
       if(region.rings.length&&region.area>0&&region.rings.every(r=>r.length>=3&&r.every(finite))){
@@ -168,10 +168,10 @@ function level(v:DrawingView){
     }));
     const water=flags.length?undefined:categories.some(a=>a.name==='Kitchen')?domesticRules.kitchen:
       /\bBATH(?:ROOM)?\b/i.test(name)?domesticRules.bathroom:undefined;
-    return {boundary,handles,name,unit,kind,flags,outline,requirements,water,region,labelPoint:tag.point};
+    return {boundary,handles,parts:tag.parts,anchor:tag.anchor,tagHandle:tag.tagHandle,name,unit,kind,flags,outline,requirements,water,region,labelPoint:tag.point};
   }));
   const unassigned:string[]=[];
-  const assignments:{handle:string;trade:string;code:string;owner:string;held:boolean}[]=[];
+  const assignments:{handle:string;trade:string;code:string;owner:string;held:boolean;method:string}[]=[];
   const seen=new Set<string>();
   const duplicate=new Set<string>();
   for(const m of g?.marks??[])if(m.mode!=='concept'){
@@ -197,17 +197,43 @@ function level(v:DrawingView){
       continue;
     }
     const matches=spaces.filter(s=>contains(s,mark.point));
-    const room=matches.length===1?matches[0]:undefined;
+    let room=matches.length===1?matches[0]:undefined;
+    let method='Insertion';
+    let openContact=false;
+    if(matches.length>1&&mark.pathOwner&&matches.every(s=>s.boundary===matches[0]!.boundary&&
+      s.anchor&&s.tagHandle&&contains(s,s.anchor)&&s.region&&!otherLabels.has(JSON.stringify(s.region.rings)))){
+      const direct=matches.filter(s=>s.handles[0]===mark.pathOwner);
+      if(direct.length===1){
+        room=direct[0];
+        method='Single clear path to room tag';
+      }
+    }
+    if(!matches.length&&(mark.face||mark.flush)){
+      const face=mark.face;
+      const contacts=spaces.filter(s=>face?contains(s,face):s.handles[0]===mark.flush);
+      if(contacts.length===1&&(!mark.flush||contacts[0]!.handles[0]===mark.flush)){
+        room=contacts[0];
+        method='Recessed block at wall';
+      }
+    }
+    if(!matches.length&&!mark.face&&!mark.flush&&mark.openFaceOwner&&['PN','DB'].includes(mark.code)){
+      const contacts=spaces.filter(s=>s.handles[0]===mark.openFaceOwner&&!s.region&&!s.outline.length);
+      if(contacts.length===1){
+        room=contacts[0];
+        method='Recessed face · open outline';
+        openContact=true;
+      }
+    }
     const row=room?.requirements[index];
     const centered=!mark.strokeCenter||(room&&contains(room,mark.strokeCenter));
-    if(!room||!row||!centered||!checksOk||!floorTransform||!room.region||room.region.supplemental||
-        room.region.doors.some(uncertainDoor)||!room.region.walls.length||!contains(room,room.labelPoint)){
+    if(!room||!row||!centered||!checksOk||!floorTransform||!openContact&&(!room.region||room.region.supplemental||
+        room.region.doors.some(uncertainDoor)||!room.region.walls.length||!contains(room,room.labelPoint))){
       if(row)row.candidates.push(mark.code+' · '+mark.handle);
       unassigned.push(mark.handle);
       continue;
     }
-    const held=!!room.flags.length||!!room.kind;
-    assignments.push({handle:mark.handle,code:mark.code,trade:mark.trade,owner:room.handles[0]!,held});
+    const held=!!room.flags.length||!!room.kind||method!=='Insertion';
+    assignments.push({handle:mark.handle,code:mark.code,trade:mark.trade,owner:room.handles[0]!,held,method});
     (held?row.candidates:row.marks).push(mark.code+' · '+mark.handle);
   }
   const candidates=assignments.filter(a=>a.held);

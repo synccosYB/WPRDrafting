@@ -396,6 +396,7 @@ def floor_regions(drawing, visible, project, exterior=False):
     elevator_doors=[]
     edges, handles, arcs, doors, straight = [], [], set(), [], [[], []]
 
+    errors={}
     def xy(p):
         return (p[0]*mm, p[1]*mm)
 
@@ -417,6 +418,9 @@ def floor_regions(drawing, visible, project, exterior=False):
                 return
             if e.dxftype()=="CIRCLE":
                 coords[-1]=coords[0]
+            radius=e.dxf.radius*mm
+            half=max(math.dist(a,b) for a,b in zip(coords,coords[1:]))/2
+            errors[len(edges)]=radius-math.sqrt(max(0,radius**2-half**2))+.01
             arcs.add(len(edges))
             edges.append(LineString(coords))
         else:
@@ -565,10 +569,140 @@ def floor_regions(drawing, visible, project, exterior=False):
         result=dict(rings=rings,supplemental=exterior,layers=sorted({sources.get(handles[i],"") for i in used}),printed=[],area=poly.area/1e6,curved=any(i in arcs for i in used),
                     doors=[bridges[i] for i in used if i in bridges],
                     walls=sorted(set(handles[i] for i in used if i not in bridges)))
+        if result["curved"]:
+            result["curveError"]=max(errors[i] for i in used if i in arcs)
         cache[key]=result
         return result
     return locate
 
+
+
+def room_tags(drawing, labels, visible, project, boundary):
+    # The export writes a numbered tag as INSERT, name line(s), room ID.
+    # Never group arbitrary neighbouring annotations by distance alone.
+    by_handle={h["handle"]:h for h in labels}
+    removed=set()
+    for h in labels:
+        if not h.get("region") or h["handle"] in removed:
+            continue
+        n=int(h["handle"],16)
+        block=drawing.entitydb.get(format(n-1,"X"))
+        if not block or block.dxftype()!="INSERT" or not visible(block) or block.mcount!=1:
+            continue
+        if not re.search(r"TAG_ROOM.*NUMBER",block.dxf.name,re.I):
+            continue
+        lines=[]
+        for i in range(3):
+            k=format(n+i,"X")
+            ent=drawing.entitydb.get(k)
+            if not ent or ent.dxftype()!="MTEXT" or k not in by_handle or ent.dxf.layer!=block.dxf.layer:
+                break
+            if Vec2(ent.dxf.insert).distance(Vec2(block.dxf.insert))>8*ent.dxf.char_height:
+                break
+            if re.fullmatch(r"\d+[A-Z]\d+",by_handle[k]["reason"],re.I):
+                anchor=project(Vec2(block.dxf.insert))
+                if not anchor or boundary(Vec2(block.dxf.insert)) is not h["region"]:
+                    break
+                primary=h
+                if len(lines)==2:
+                    a,b=lines
+                    if b["region"] is not a["region"] or b["point"]["y"]<=a["point"]["y"]:
+                        break
+                    name=a["reason"]+" "+b["reason"]
+                    if not re.fullmatch(r"POWDER ROOM|PRIMARY BEDROOM|BEDROOM( \d+)?/ STUDY|STUDY/ BEDROOM",name,re.I):
+                        break
+                    primary=b if name.upper()=="PRIMARY BEDROOM" else a
+                    primary["reason"]=name
+                    primary["parts"]=[a["handle"],b["handle"]]
+                    removed.add((a if primary is b else b)["handle"])
+                if lines:
+                    primary.update(anchor=anchor,tagHandle=block.dxf.handle)
+                break
+            lines.append(by_handle[k])
+    return [h for h in labels if h["handle"] not in removed]
+
+
+def recessed_paths(labels, marks, walls, scale):
+    # A block can be hosted inside a partition. Require two returns at the
+    # wall and an unobstructed path from both projecting tips to one tag.
+    from shapely import LineString, Point, STRtree
+    def xy(p):
+        return p["x"],p["y"]
+    band=2/scale
+    index=STRtree([LineString([xy(a),xy(b)]) for a,b in walls])
+    tags=[h for h in labels if re.match("[A-Za-z]",h["reason"])]
+    for m in marks:
+        if m["code"] not in ("PN","DB") or m.get("_touch"):
+            continue
+        tips=set()
+        for a,b in m.get("_lines",[]):
+            for end,tip in ((a,b),(b,a)):
+                p,q=Point(xy(end)),Point(xy(tip))
+                if len(index.query(p,predicate="dwithin",distance=band)) and not len(
+                        index.query(q,predicate="dwithin",distance=band)):
+                    if (q.x-p.x)*(p.x-m["point"]["x"])+(q.y-p.y)*(p.y-m["point"]["y"])>0:
+                        tips.add(xy(tip))
+        if len(tips)!=2 or math.dist(*tips)<=band:
+            continue
+        candidates=[]
+        for h in tags:
+            target=xy(h.get("anchor",h["point"]))
+            if all(not len(index.query(LineString([tip,target]),predicate="dwithin",distance=band))
+                   for tip in tips):
+                candidates.append(h)
+        if len(candidates)==1 and not candidates[0].get("region"):
+            m["openFaceOwner"]=candidates[0]["handle"]
+
+
+def ownership_paths(group, marks, scale):
+    from shapely.geometry import Point, Polygon, LineString
+    def xy(p):
+        return (p["x"],p["y"])
+    rings=[[xy(p) for p in line] for line in group[0]["region"]["rings"]]
+    poly=Polygon(rings[0],rings[1:])
+    if not poly.is_valid:
+        return
+    band=2/scale
+    shared=1<len(group)<=32 and all(h.get("anchor") for h in group)
+    if shared:
+        outer=poly.buffer(band)
+        shared=all(poly.contains(Point(xy(h["anchor"]))) and
+                   poly.boundary.distance(Point(xy(h["anchor"])))>band for h in group)
+    if not shared and not any(m.get("_lines") for m in marks):
+        return
+    left,bottom,right,top=poly.bounds
+    for m in marks:
+        if m["mode"]!="block":
+            continue
+        start=Point(xy(m["point"]))
+        if m.get("_lines"):
+            for a,b in m["_lines"]:
+                if (max(a["x"],b["x"])<left or min(a["x"],b["x"])>right or
+                    max(a["y"],b["y"])<bottom or min(a["y"],b["y"])>top):
+                    continue
+                segment=LineString([xy(a),xy(b)])
+                if not segment.intersects(poly):
+                    continue
+                m.setdefault("_touch",set()).add(group[0]["handle"])
+                if not poly.covers(start) and segment.intersects(poly.exterior):
+                    if segment.intersection(poly.exterior).length>band:
+                        m["flush"]=group[0]["handle"] if len(group)==1 else ""
+                    for end in (a,b):
+                        q=Point(xy(end))
+                        if poly.contains(q) and q.distance(poly.boundary)>band:
+                            m["face"]=end
+        if not shared or not poly.contains(start):
+            continue
+        clear=[]
+        for h in group:
+            path=LineString([start,xy(h["anchor"])])
+            if poly.contains(path) and path.distance(poly.boundary)>band:
+                clear.append(h["handle"])
+            elif outer.covers(path):
+                break  # grazing a wall is inconclusive, not a blocked path
+        else:
+            if len(clear)==1:
+                m["pathOwner"]=clear[0]
 
 
 # Visible block references and traced rooms are separate evidence classes.
@@ -630,6 +764,16 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
             if re.search(pattern,name) and not (code=="PN" and layer[0]!="E"):
                 mark(trade,code,point,e.dxf.handle,e.dxf.name,"block")
                 # Project visible symbol strokes only. Never substitute for the insert.
+                if code in ("PN","DB","SG","IT","HS","SH","WC","TB","SK","RE"):
+                    lines=[]
+                    for part in e.virtual_entities():
+                        if part.dxftype()=="LINE" and visible(part) and part.dxf.layer in ("0",e.dxf.layer):
+                            a,b=project(Vec2(part.dxf.start)),project(Vec2(part.dxf.end))
+                            if not a or not b or len(lines)>=256:
+                                lines=[]
+                                break
+                            lines.append((a,b))
+                    marks[-1]["_lines"]=lines
                 if trade=="P" and code in ("SH","WC"):
                     strokes=[]
                     for part in e.virtual_entities():
@@ -651,11 +795,12 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         groups.setdefault(id(r),[]).append(hit)
     skipped=0
     for group in groups.values():
+        ownership_paths(group,marks,mm_per_point)
         tags=[h for h in group if re.fullmatch(
-            r"(?:(?:PRIMARY )?BEDROOM|BATH(?:ROOM)?|KITCHEN|FOYER|CORRIDOR|REFUSE|UTILITY ROOM|LIVING(?:/FAMILY)?|STUDY|POWDER|WIC|GALLERY|VESTIBULE)(?: \d+)?",h["reason"].upper())]
+            r"(?:(?:PRIMARY )?BEDROOM|BATH(?:ROOM)?|KITCHEN|FOYER|CORRIDOR|REFUSE|UTILITY ROOM|LIVING(?:/FAMILY)?|STUDY|BEDROOM(?: \d+)?/ STUDY|STUDY/ BEDROOM|POWDER(?: ROOM)?|WIC|GALLERY|VESTIBULE)(?: \d+)?",h["reason"].upper())]
         if not tags:
             continue
-        if len(tags)!=1:
+        if len(tags)!=1 or len(group)!=1:
             skipped+=1
             continue
         h=tags[0]
@@ -675,6 +820,12 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
             if any(m["trade"]==trade and m["code"]==code and poly.covers(Point(m["point"]["x"],m["point"]["y"])) for m in marks):
                 continue
             mark(trade,code,dict(x=center.x,y=center.y),h["handle"],h["reason"],"concept")
+    recessed_paths(labels,marks,walls,mm_per_point)
+    for m in marks:
+        m.pop("_lines",None)
+        if len(m.pop("_touch",()))!=1:
+            m.pop("face",None)
+            m.pop("flush",None)
     return dict(layout=layout.name,mmPerPoint=mm_per_point,walls=walls,wallHandles=wall_handles,marks=marks,skipped=skipped)
 
 def layer_visible(drawing, entity, frozen):
@@ -998,6 +1149,7 @@ def architecture_scan(drawing):
                             record(child, item.dxf.handle)
             mm=MM_PER_UNIT.get(drawing.header.get("$INSUNITS"))
             if mm and ratio>0:
+                hits[first:]=room_tags(drawing,hits[first:],visible,project,boundary)
                 drawings.append(trade_geometry(drawing,layout,visible,project,
                     hits[first:],mm/(ratio*unit)))
                 evidence = building_evidence(drawing,view,bounds,unit,mm,visible,project)

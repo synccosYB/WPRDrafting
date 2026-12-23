@@ -545,7 +545,7 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
           <div hidden={tab !== 'ai'} className="editor-assist">
             <div className="assist-switch" role="group" aria-label="Suggestions">{assists.map(([value, title]) =>
               <button type="button" key={value} aria-pressed={assist === value} onClick={() => showAssist(value)}>{title}</button>)}</div>
-            {aiVisited && <div hidden={assist !== 'fixtures'}><AiDrafting path={path} session={session} busy={write.busy} staged={aiActive ? aiStage?.jobId ?? null : null}
+            {aiVisited && <div hidden={assist !== 'fixtures'}><AiDrafting existing={objects} path={path} session={session} busy={write.busy} staged={aiActive ? aiStage?.jobId ?? null : null}
               onStage={stageFixtures} setPreview={setAiPreview} /></div>}
             {!confirmed && assist !== 'fixtures' && <p className="subtle">Confirm the scale and save a revision to use this.</p>}
             {confirmed && <>

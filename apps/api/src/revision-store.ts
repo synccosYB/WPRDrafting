@@ -1,3 +1,5 @@
+import {aiJobs} from './schema.ts';
+import { verifyAutoEdits } from '../../../src/domain/auto-fixtures.ts';
 import type { FixtureReview } from '../../../src/domain/ai-drafting.ts';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { maxDrawingObjects, sameCalibration } from '../../../src/domain/drawing.ts';
@@ -65,8 +67,11 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
         request.setupCalibrationId !== (verified?.id ?? null)) {
       throw new RevisionConflict('The floor calibration changed. Reload the drawing before saving your edits.');
     }
+    let autoSeed: Awaited<ReturnType<typeof reviewedFixtures>> | undefined;
     if (request.aiReview) {
       const seed = await reviewedFixtures(tx, floor, actor, request.aiReview, ai);
+      const [analysis]=await tx.select({pin:aiJobs.pin}).from(aiJobs).where(eq(aiJobs.id,request.aiReview.jobId));
+      if (analysis?.pin.auto) autoSeed=seed;
       if (!matchesSeedEdits(seed, request.edits)) throw new RangeError('The fixture edits do not match the reviewed analysis.');
     }
     const source = await linkedSheet(tx, floor);
@@ -98,6 +103,7 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
       sourceVersion: floor.sourceVersion,
       sourceChecksum: floor.sourceChecksum,
     }, { ...request, edits });
+    if(autoSeed) verifyAutoEdits(revision.objects,autoSeed.map(e=>e.object));
     if (revision.objects.length > maxDrawingObjects && revision.objects.length > (previous?.objects.length ?? 0)) {
       throw new RangeError(`A drawing can contain at most ${maxDrawingObjects.toLocaleString('en-US')} objects.`);
     }

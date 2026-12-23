@@ -3,8 +3,8 @@ import type {DraftPackage} from '../../../src/domain/trade-drawing.ts';
 
 // Both launchers request the same source-scoped, checkpointed stages.
 // Keep the request identity stable over transient network failures.
-export async function generateView(path:string,source:string,version:number,viewport:string,signal:AbortSignal,progress?:(stages:boolean[])=>void){
-  const body=JSON.stringify({requestId:crypto.randomUUID(),source,version,viewport});
+export async function generateView(path:string,source:string,version:number,viewport:string,signal:AbortSignal,progress?:(stages:boolean[])=>void,recognize=false){
+  const body=JSON.stringify({requestId:crypto.randomUUID(),source,version,viewport,recognize});
   for(let n=0;;n++){
     signal.throwIfAborted();
     try{

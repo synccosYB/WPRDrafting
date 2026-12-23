@@ -1,3 +1,7 @@
+import {recognize} from './symbol-recognition.ts';
+import type {CoordinationAdvisor} from './coordination-advisor.ts';
+import {symbolCatalog,type Recognition} from '../../../src/domain/symbol-recognition.ts';
+import {symbolReviews} from './schema.ts';
 import {PassThrough} from 'node:stream';
 import {viewGrids} from '../../../src/domain/building-generation.ts';
 import {sizingSchedule} from '../../../src/domain/route-engineering.ts';
@@ -67,7 +71,7 @@ const reviewInput = requestSchema.extend({
   createAdditionalFloor: z.boolean().optional(),
 });
 
-export async function registerPlans(app: FastifyInstance, db: Database, storage?: PlanStorage) {
+export async function registerPlans(app: FastifyInstance, db: Database, storage?: PlanStorage,advisor?:CoordinationAdvisor) {
   await app.register(multipart, { limits: { files: 1, fields: 4, parts: 6, fieldSize: 1024, fileSize: planChunkBytes + 1 } });
 
   async function requireProject(request: FastifyRequest, projectId: string) {
@@ -105,7 +109,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     return architectureSheets(projectId);
   });
 
-  async function loadArchitecture(request:FastifyRequest,writing=false){
+  async function loadArchitecture(request:FastifyRequest,writing=false,recognition?:{source:string;viewport:string}){
     const {projectId,sheetId}=readInput(projectParams.extend({sheetId:uuid}),request.params);
     const actor=await requireProject(request,projectId);
     const canEdit=actor.role==='admin'||actor.canReviewDrawings;
@@ -140,14 +144,32 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     }
     const geometry=views[0];
     const primary=hits.filter(h=>h.viewport===geometry?.viewport);
+    const original=geometry?questions(geometry):[];
+    // Preserve the original register identity. New services use distinct keys under the same DWG revision.
+    const source=hashText(JSON.stringify([sheet.sha,sheet.layout,sheet.page,sheet.floor,original.filter(q=>!q.sources&&q.key.startsWith(q.trade+'/'))]));
+    const reports=new Map<string,Recognition>();
+    let classify:(()=>Promise<void>)|undefined;
+    for(const view of views){
+      const allow=!!(canEdit&&recognition&&recognition.source===source&&view.viewport===recognition.viewport&&
+        views.filter(v=>v.viewport===view.viewport).length===1&&view.title);
+      const ctx={actorId:actor.id,projectId,sheetId,sha:sheet.sha,advisor,allow:false};
+      const native={...view};
+      const report=await recognize(db,view,ctx);
+      if(allow&&report?.state==='available')classify=async()=>{
+        const updated=await recognize(db,native,{...ctx,allow:true});
+        if(updated&&native.viewport){
+          view.marks=native.marks;
+          reports.set(native.viewport,updated);
+        }
+      };
+      if(report&&view.viewport)reports.set(view.viewport,report);
+    }
+    const prompts=geometry&&reports.size?questions(geometry):original;
     const additional=views.slice(1).map(g=>({
       ...assess(sheet,hits.filter(h=>h.viewport===g.viewport)),geometry:g,grids:[],prompts:questions(g)
     }));
-    const prompts=geometry?questions(geometry):[];
-    // Preserve the original register identity. New services use distinct keys under the same DWG revision.
-    const source=hashText(JSON.stringify([sheet.sha,sheet.layout,sheet.page,sheet.floor,prompts.filter(q=>!q.sources&&q.key.startsWith(q.trade+'/'))]));
     const scope=and(eq(clarifications.projectId,projectId),eq(clarifications.sheetId,sheetId),eq(clarifications.source,source));
-    return {actor,canEdit,sheet,geometry,hits:primary,additional,source,scope,prompts,projectId,sheetId};
+    return {classify,reports,actor,canEdit,sheet,geometry,hits:primary,additional,source,scope,prompts,projectId,sheetId};
   }
   function register(rows:(typeof clarifications.$inferSelect)[],canEdit:boolean,source:string,actorId:string){
     const answers:Answers={};
@@ -196,8 +218,8 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
   // completed prefix, including a deliberately withheld (null) sheet.
   app.post('/api/projects/:projectId/architecture/:sheetId/generate',async (request,reply)=>{
     const input=writeInput(requestSchema.extend({source:z.string().length(64),viewport:z.string().min(1).max(256),
-      version:z.number().int().nonnegative()}).strict(),request);
-    const context=await loadArchitecture(request);
+      version:z.number().int().nonnegative(),recognize:z.boolean().optional()}).strict(),request);
+    const context=await loadArchitecture(request,false,input.recognize?input:undefined);
     if(request.headers.accept!=='application/x-ndjson')return generate(context,input);
     const stream=new PassThrough();
     const send=(value:unknown)=>{if(!stream.destroyed)stream.write(JSON.stringify(value)+'\n')};
@@ -216,22 +238,38 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const views=[primary,...additional.map((v,i)=>({...v,grids:viewGrids(grids,titles,i+1)}))].filter(v=>v.geometry?.viewport===input.viewport);
     if(views.length!==1)throw new RequestError(409,'Choose a unique floor view.');
     const view=views[0]!;
-    const level=assemble([view]).levels[0]!;
+    let level=assemble([view]).levels[0]!;
     const rows=await db.select().from(clarifications).where(scope).orderBy(asc(clarifications.version));
     const current=register(rows,canEdit,source,actor.id);
     const revision=view===primary?current.version:0;
     if(revision!==input.version)throw new RequestError(409,'Answers changed. Reload to continue.');
-    const prepared=prepareDraft(level,view===primary?current.answers:{},revision);
+    const prepare=()=>prepareDraft(level,view===primary?current.answers:{},revision);
+    let prepared=prepare();
+    if(context.classify&&prepared&&prepared.maxError<=gridToleranceMm){
+      await context.classify();
+      level=assemble([view]).levels[0]!;
+      prepared=prepare();
+    }
     if(!prepared || !(prepared.maxError<=gridToleranceMm))
       throw new RequestError(422,'Check the grid, walls and three independent dimensions within 2 mm.');
     const {stage,...header}=prepared;
     const fingerprint=hashText(JSON.stringify(['four-trades-v5',source,view,revision]));
     const key={sheetId,viewport:input.viewport};
     const where=and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,input.viewport));
+    const report=context.reports.get(input.viewport);
+    const reviewCount=report?.rows.reduce((total,row)=>total+row.version,0);
+    async function checkReviews(reader:Pick<typeof db,'select'>){
+      if(!report)return;
+      const t=symbolReviews;
+      const [result]=await reader.select({n:sql<number>`count(*)::int`}).from(t)
+        .where(and(eq(t.sheetId,sheetId),eq(t.viewport,input.viewport),eq(t.source,report.pin)));
+      if(result?.n!==reviewCount)throw new RequestError(409,'Symbol decisions changed. Refresh this view.');
+    }
     let drawings:DraftStage[]=[];
     for(let i=0;i<trades.length;i++){
       drawings=await db.transaction(async tx=>{
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify(key)},0))`);
+        await checkReviews(tx);
         const [last]=await tx.select({version:clarifications.version}).from(clarifications).where(scope).orderBy(desc(clarifications.version)).limit(1);
         if((view===primary && (last?.version??0)!==revision) ||
            !isDeepStrictEqual(grids,await roomGrids(tx,projectId,sheetId)))
@@ -259,8 +297,31 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     // Cached geometry contains no engineering verdict. Resolve the newest
     // worksheet revision even if all four routing stages were reused.
     const studies=(await savedStudies(projectId,sheetId,source)).filter(s=>s.viewport===input.viewport);
-    return {...header,drawings,studies,schedule:sizingSchedule(level,drawings,studies)};
+    await checkReviews(db);
+    return {...header,recognition:report,recognizedMarks:report?view.geometry!.marks:undefined,drawings,studies,schedule:sizingSchedule(level,drawings,studies)};
   }
+  app.post('/api/projects/:projectId/architecture/:sheetId/symbol-review',async request=>{
+    const input=writeInput(requestSchema.extend({pin:z.string().length(64),viewport:z.string().min(1).max(256),
+      handle:z.string().min(1).max(128),code:z.string().max(16),version:z.number().int().nonnegative()}).strict(),request);
+    const {reports,actor,sheetId,geometry,additional}=await loadArchitecture(request,true);
+    const report=reports.get(input.viewport);
+    const row=report?.rows.find(r=>r.handle===input.handle);
+    if(!report||report.pin!==input.pin||!row||row.status==='Invalid anchor'||
+      [geometry,...additional.map(v=>v.geometry)].filter(v=>v?.viewport===input.viewport).length!==1)
+      throw new RequestError(409,'DWG anchor changed. Refresh the floor.');
+    if(input.code!=='IGNORE'&&!Object.hasOwn(symbolCatalog,input.code))throw new RequestError(422,'Choose a supported symbol.');
+    const {handle,viewport,code,pin}=input;
+    return db.transaction(async tx=>{
+      const t=symbolReviews;
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify({sheetId,viewport})},0))`);
+      const [prior]=await tx.select().from(t).where(and(eq(t.sheetId,sheetId),eq(t.viewport,viewport),eq(t.source,pin),eq(t.handle,handle)))
+        .orderBy(desc(t.version)).limit(1);
+      if(prior?.code===code)return {version:prior.version};
+      if((prior?.version??0)!==input.version)throw new RequestError(409,'Another reviewer changed this symbol. Refresh the floor.');
+      await tx.insert(t).values({sheetId,source:pin,viewport,handle,code,version:input.version+1,actorId:actor.id});
+      return {version:input.version+1};
+    });
+  });
   app.post('/api/projects/:projectId/architecture/:sheetId/engineering',async request=>{
     const input=writeInput(requestSchema.extend({
       source:z.string().length(64),version:z.number().int().min(0).max(2147483646),

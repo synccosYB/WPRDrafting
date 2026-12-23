@@ -102,7 +102,7 @@ type Result=typeof coordinationAiResults.$inferSelect;
 function advisoryView(run:Run,result:Result|null,pin:{sourcePin:string;baseVersion:number;candidatePin:string}) {
   const stale=run.sourcePin!==pin.sourcePin||run.baseVersion!==pin.baseVersion||run.candidatePin!==pin.candidatePin;
   return {id:run.id,agent:'coordination' as const,baseVersion:run.baseVersion,createdAt:run.createdAt,prompt:privateAgentText(run.prompt,run.model),
-    stale,status:result?.status??'running',advice:stale?null:publicAdvice(result?.advice??null,run.model)};
+    stale,status:result?.status??'running',advice:stale||!result?.advice||!("summary" in result.advice)?null:publicAdvice(result.advice,run.model)};
 }
 
 export function registerBuildingModel(app: FastifyInstance, db: Database, advisor?:CoordinationAdvisor) {
@@ -115,7 +115,7 @@ export function registerBuildingModel(app: FastifyInstance, db: Database, adviso
       const pin=await pendingProposals(tx,id);
       const rows=await tx.select({run:coordinationAiRuns,result:coordinationAiResults}).from(coordinationAiRuns)
         .leftJoin(coordinationAiResults,eq(coordinationAiResults.runId,coordinationAiRuns.id))
-        .where(eq(coordinationAiRuns.projectId,id)).orderBy(desc(coordinationAiRuns.createdAt),desc(coordinationAiRuns.id)).limit(10);
+        .where(and(eq(coordinationAiRuns.projectId,id),sql`${coordinationAiRuns.fingerprint} not like 'symbols:%'`)).orderBy(desc(coordinationAiRuns.createdAt),desc(coordinationAiRuns.id)).limit(10);
       return {available:!!advisor,agent:'coordination' as const,runs:rows.map(r=>advisoryView(r.run,r.result,pin)),
         sourcePin:pin.sourcePin,baseVersion:pin.baseVersion,candidatePin:pin.candidatePin};
     },{isolationLevel:'repeatable read',accessMode:'read only'});

@@ -43,6 +43,11 @@ export function verifyCadPreview(cad:CadSheet[],pages:readonly {widthPoints:numb
 }
 
 const drawing = z.object({
+  unclassified:z.object({
+    symbols:z.array(z.object({handle:z.string().min(1).max(128),point,room:z.string().optional(),kind:z.number().int().nonnegative()})).max(2000),
+    types:z.array(z.object({name:z.string().max(140),layer:z.string().max(100),image:z.string().max(32000)})).max(96),
+    overflow:z.number().int().nonnegative()
+  }).optional(),
   viewport:z.string().optional(),title:z.string().optional(),
   traces:z.array(z.object({name:z.string(),cells:z.number().int().nonnegative(),rooms:z.array(z.string()),parts:z.array(z.array(z.array(point).min(3).max(8192)).nonempty()).nonempty()})).optional(),
   units:z.array(z.object({handle:z.string(),label:z.string(),area:z.number().positive(),rooms:z.array(z.string()),rings:z.array(z.array(point).min(3)).nonempty()})).optional(),

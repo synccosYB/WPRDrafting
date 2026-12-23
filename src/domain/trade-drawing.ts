@@ -319,6 +319,8 @@ type Item=NonNullable<Generated['drawings'][number]>;
 export type DraftStage=Omit<Item,'plan'> & {plan:Pick<Item['plan'],'checks'|'trade'|'svg'|'dxf'|'legend'> & {
   routing:Pick<Item['plan']['routing'],'name'|'holds'>}} | null;
 export type DraftPackage=Omit<Generated,'drawings'> & {drawings:DraftStage[];
+  recognizedMarks?:Geometry['marks'];
+  recognition?:import('./symbol-recognition.ts').Recognition;
   studies?:import('./engineering.ts').Study[];
   schedule?:ReturnType<typeof import('./route-engineering.ts').sizingSchedule>};
 export function compactStage(item:Item|null):DraftStage{
@@ -337,6 +339,7 @@ export function preliminaryPages(set:DraftPackage){
     const links=connections.roots.length+' '+connections.source+' candidates · '+unresolved.length+' unresolved terminals · '+connections.outside.length+' devices outside routing scope';
     return '<article><header><b>WPR DRAFTING &nbsp; / &nbsp; '+plan.trade+'-01</b><strong>PRELIMINARY · NOT FOR CONSTRUCTION</strong></header>'+
       '<h1>'+escapeXml(plan.routing.name)+' <small> / '+source+' · R'+set.revision+'</small></h1>'+
+      (set.recognition?'<p>Recognition · '+set.recognition.native+' DWG matches · '+set.recognition.pending+' unresolved symbols across this view. Orange concepts require review.</p>':'')+
       '<p>'+summary+' · '+assigned+' of '+physical+' CAD blocks assigned to rooms</p><p>'+escapeXml(links)+'</p>'+
       '<p class="warning">'+escapeXml(plan.routing.holds.join(' '))+'</p><div class="plan">'+plan.svg+'</div><footer><b>Blue</b> CAD origin · <b>Orange</b> concept · Dashed paths unverified · Red wall contact · Purple within 2 mm<br>'+
       escapeXml(plan.legend)+'<br>'+set.checked+' dimensions · Maximum deviation '+set.maxError.toFixed(3)+' mm · '+set.heldRooms+' room holds · '+set.candidates+' candidates · '+set.unassigned+' unresolved blocks across this floor.'+

@@ -56,7 +56,10 @@ export type Detection = {
     sheets: ReferenceReview[];
   };
 };
+export type FixtureArea = {left:number;right:number;top:number;bottom:number};
 export type DraftingPin = {
+  sharedSheet?:boolean;
+  area?:FixtureArea;
   auto?:boolean;
   cad?: {sha:string;layout:string};
   registration?: Registration;
@@ -90,6 +93,7 @@ export type FixtureReviewDraft = {
 };
 
 export type AiJobView = {
+  area?:FixtureArea;
   auto?:boolean;
   reviewDraft?: FixtureReviewDraft | null;
   registration?: Registration;

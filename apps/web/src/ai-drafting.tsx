@@ -1,6 +1,6 @@
 import { overlapsFixture, withinFixtureTolerance } from '../../../src/domain/auto-fixtures.ts';
 import { AlignmentEditor,AlignmentReport } from './sheet-alignment.tsx';
-import type { Registration } from '../../../src/domain/ai-drafting.ts';
+import type { FixtureArea, Registration } from '../../../src/domain/ai-drafting.ts';
 import { useEffect, useState } from 'react';
 import {agentNames,effectiveDraftingAgent} from '../../../src/domain/synccos-agents.ts';
 import type { DraftingAgentChoice } from '../../../src/domain/synccos-agents.ts';
@@ -13,7 +13,7 @@ import { formatAiCharge } from './ai-usage.tsx';
 import { api, useWrite } from './api.ts';
 
 type FixtureEdit = Extract<Edit, { type: 'add' | 'replace' }>;
-type Jobs = { dwg:boolean; enabled: boolean; ready: boolean; jobs: AiJobView[]; references: AiReferenceOptions };
+type Jobs = { sharedSheet:boolean; dwg:boolean; enabled: boolean; ready: boolean; jobs: AiJobView[]; references: AiReferenceOptions };
 
 export function AiDrafting({ existing, path, session, busy, staged, onStage, setPreview }: {
   existing:readonly DrawingObject[]; path: string; session: DraftSession; busy: boolean; staged: string | null;
@@ -24,6 +24,8 @@ export function AiDrafting({ existing, path, session, busy, staged, onStage, set
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState('');
   const [prompt, setPrompt] = useState('Detect visible plumbing fixtures on this floor plan.');
+  const [corner,setCorner]=useState<{x:number;y:number}>();
+  const [area,setArea]=useState<FixtureArea>();
   const [agent,setAgent]=useState<DraftingAgentChoice>('automatic');
   const [selected, setSelected] = useState('');
   const [referenceMode, setReferenceMode] = useState<ReferenceMode>('recommended');
@@ -53,7 +55,7 @@ export function AiDrafting({ existing, path, session, busy, staged, onStage, set
 
   function run(text: string, mode: ReferenceMode,selectedAgent:DraftingAgentChoice=agent,pair=alignment,auto=false) {
     void write.run<{ id: string }>(url, {
-      auto:auto||undefined, prompt: text, baseRevision: session.revision?.number ?? 0, mappingVersion: session.mapping.version, calibrationId: session.calibrationId,
+      area:auto&&data?.sharedSheet?area:undefined,auto:auto||undefined, prompt: text, baseRevision: session.revision?.number ?? 0, mappingVersion: session.mapping.version, calibrationId: session.calibrationId,
       referenceMode: mode,agent:selectedAgent,alignment:mode==='source'?undefined:pair??undefined,
     }, ({ id }) => { setSelected(id); reload(); });
   }
@@ -63,7 +65,27 @@ export function AiDrafting({ existing, path, session, busy, staged, onStage, set
     {data && !data.enabled && <p>The SyncCOS Agents are not available yet.</p>}
     {data?.enabled && !data.ready && <p>Link a plan and confirm calibration before running fixture detection.</p>}
     {data?.enabled && data.ready && <div className="form-stack">
-      <button type="button" disabled={write.busy||busy||active||Boolean(staged)}
+      {data.sharedSheet && session.source && <>
+        <strong>Shared sheet · {session.floorName}</strong>
+        <small>{area?'Check the highlighted area before running detection.':corner?'Tap the opposite corner.':'Tap two opposite corners around this floor only.'}</small>
+        <button type="button" aria-label="Mark floor area" disabled={active||write.busy} style={{position:'relative',display:'block',padding:0,width:'100%',height:'auto',border:0}}
+          onClick={event=>{
+            const r=event.currentTarget.getBoundingClientRect();
+            const x=(event.clientX-r.left)/r.width,y=(event.clientY-r.top)/r.height;
+            if(x<0||y<0||x>1||y>1)return;
+            if(!corner){setArea(undefined);setCorner({x,y});return;}
+            const dx=Math.abs(x-corner.x),dy=Math.abs(y-corner.y);
+            if(dx<.02||dy<.02||dx*dy>=.95){setError('Select two corners around only this floor.');return;}
+            setArea({left:Math.min(x,corner.x),top:Math.min(y,corner.y),right:Math.max(x,corner.x),bottom:Math.max(y,corner.y)});
+            setCorner(undefined);setError('');
+          }}>
+          <img alt="Shared plan for floor selection" src={session.source.imageUrl} style={{display:'block',width:'100%',height:'auto'}}/>
+          {corner&&<span style={{position:'absolute',left:corner.x*100+'%',top:corner.y*100+'%',background:'#0045b5',borderRadius:8,width:10,height:10,transform:'translate(-50%,-50%)'}}/>}
+          {area&&<span style={{position:'absolute',left:area.left*100+'%',top:area.top*100+'%',width:(area.right-area.left)*100+'%',height:(area.bottom-area.top)*100+'%',background:'#0065c522',border:'2px solid #005ab8'}}/>}
+        </button>
+        {(corner||area)&&<button type="button" className="secondary" onClick={()=>{setArea(undefined);setCorner(undefined);setError('')}}>Reset area</button>}
+      </>}
+      <button type="button" disabled={write.busy||busy||active||Boolean(staged)||(data.sharedSheet&&!area)}
         onClick={()=>run('Auto-Detect Fixtures · Find every visible plumbing fixture, including dishwashers and washing machines. Report unresolved symbols and location conflicts.', 'source','drafting',undefined,true)}>
         Auto-Detect Fixtures</button>
       <small>{data.dwg?'DWG symbols first, then AI for missed fixtures.':'No DWG linked. AI will scan the calibrated plan.'} Current floor only. AI usage is billable. Review before applying.</small>
@@ -123,7 +145,7 @@ export function AiDrafting({ existing, path, session, busy, staged, onStage, set
           <button type="button" className="secondary" disabled={write.busy || busy || Boolean(staged)}
             onClick={() => void write.run(`${url}/${current.id}/discard`, {}, reload)}>Discard analysis</button>
           {current.status === 'failed' && <button type="button" className="secondary" onClick={() => run(current.prompt, current.referenceMode ?? 'all',current.agent,current.registration?.input??null,current.auto)}
-            disabled={!data?.ready || write.busy || active || busy || Boolean(staged)}>Retry analysis</button>}
+            disabled={(current.auto&&data?.sharedSheet&&!area)||!data?.ready || write.busy || active || busy || Boolean(staged)}>Retry analysis</button>}
         </div>
       </>}
     </>}

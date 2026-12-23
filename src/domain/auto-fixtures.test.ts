@@ -40,3 +40,16 @@ test('AI confidence alone never passes and vector checks must be within toleranc
   assert.equal(check(.104).fixtures[0]?.verified,false);
   assert.equal(scanFloor(pin,[],[]).merge(aiOutput).fixtures[0]?.verified,false);
 });
+
+test('shared sheets require a floor area and filter before CAD grouping and after AI',()=>{
+  const shared={...pin,sharedSheet:true};
+  assert.throws(()=>scanFloor(shared,[hit],[]),/shared sheet/);
+  const lower={...shared,area:{left:0,top:.5,right:1,bottom:1}};
+  const other={...hit,point:{x:10,y:80},check:{x:10,y:80}};
+  const scan=scanFloor(lower,[hit,other],[]);
+  assert.equal(scan.covered.length,1);
+  assert.equal(scan.covered[0]?.point.y,.8);
+  const result=scan.merge({fixtures:[ai],questions:[]});
+  assert.equal(result.fixtures.length,1);
+  assert.equal(result.fixtures[0]?.verified,true);
+});

@@ -117,7 +117,7 @@ export function Requirements({source,sheets,path,updated,guided=false}:{guided?:
   const rooms=level.spaces.filter(s=>[s.name,...s.handles,s.unit?.handle,s.unit?.label,s.number,s.apartment].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
   const checks=model.levels.reduce((n,l)=>n+l.review.failed.length,0);
   const unknown=model.levels.reduce((n,l)=>n+l.review.unknown.length,0);
-  if(guided)return <DraftSheets model={model} progress={progress} failed={failed} retryScan={()=>void scan()} enableScan={enableScan} key={level.id} level={level} register={runs[level.id]??owner.register} primary={level.source===owner}
+  if(guided)return <DraftSheets onStudy={r=>save(prev=>({...prev,[key(r.handle)]:r}))} model={model} progress={progress} failed={failed} retryScan={()=>void scan()} enableScan={enableScan} key={level.id} level={level} register={runs[level.id]??owner.register} primary={level.source===owner}
     remember={register=>remember(prev=>({...prev,[level.id]:register}))}
     path={path+'/'+owner.sheet.id} prompts={owner.prompts??[]} resume={!!runs[level.id]||!!owner.runs?.some(r=>r.viewport===level.source.geometry?.viewport)} project={path.slice(0,path.lastIndexOf('/architecture'))}
     picker={views.length>1&&<select aria-label="Floor view" value={index} onChange={e=>select(Number(e.target.value))}>

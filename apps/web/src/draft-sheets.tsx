@@ -1,3 +1,5 @@
+import {Engineering} from './engineering.tsx';
+import type {Study} from '../../../src/domain/engineering.ts';
 import {BuildingIntelligence} from './building-intelligence.tsx';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
@@ -15,8 +17,8 @@ const svgUrl=(svg:string)=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponen
 const count=(n:number,one:string)=>n+' '+one+(n===1?'':'s');
 
 /** The four first-draft sheets of one floor, next to the things a person still has to check. */
-export function DraftSheets({remember,model,progress,failed:scanFailures,retryScan,enableScan,level,register,primary,path,prompts,resume,project,picker}:{
-  remember:(register:Register)=>void;model:ReturnType<typeof assemble>;progress:string;failed:string[];retryScan:()=>void;enableScan:(value:boolean)=>void;
+export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures,retryScan,enableScan,level,register,primary,path,prompts,resume,project,picker}:{
+  onStudy:(s:Study)=>void;remember:(register:Register)=>void;model:ReturnType<typeof assemble>;progress:string;failed:string[];retryScan:()=>void;enableScan:(value:boolean)=>void;
   level:Level;register:Register;primary:boolean;path:string;prompts:Question[];resume:boolean;project:string;picker:ReactNode
 }){
   const [answers,save]=useState(register);
@@ -57,7 +59,10 @@ export function DraftSheets({remember,model,progress,failed:scanFailures,retrySc
   const generated=set?.drawings.filter(Boolean).length??0;
   const paths=set?.drawings.reduce((n,d)=>n+(d?.plan.checks.length??0),0)??0;
   const connectionHolds=set?.drawings.some(d=>d&&(d.services.some(s=>s.sources!==1)||d.connections.outside.length||d.connections.terminals.some(t=>!t.linked)));
-  const todo=[connectionHolds,held.length,symbols,failed.length,unknown.length,open.length,paths,set?disciplines.length-generated:0].filter(Boolean).length;
+  const [selected,selectRoom]=useState('');
+  const room=selected?level.spaces.find(r=>r.handles[0]===selected):undefined;
+  const pending=set?.schedule?.filter(row=>row.checks.length).length??0;
+  const todo=[pending,connectionHolds,held.length,symbols,failed.length,unknown.length,open.length,paths,set?disciplines.length-generated:0].filter(Boolean).length;
   const stem=set?set.source.replace(/[^A-Za-z0-9_-]+/g,'-')+'-R'+set.revision+'-PRELIMINARY':'';
   const opened=large===undefined?undefined:set?.drawings[large];
   return <section aria-label="First drafts" className="drafts">
@@ -71,6 +76,18 @@ export function DraftSheets({remember,model,progress,failed:scanFailures,retrySc
         <strong>{generated} of {disciplines.length} preliminary sheets · {paths} paths to check · {open.length} open questions · R{version}</strong>}
     </div>
     {running&&<BuildingIntelligence model={model} level={level} progress={progress} failed={scanFailures} retry={retryScan} set={set}/>}
+    {set&&<details className="panel" style={{overflowWrap:'anywhere'}}>
+      <summary>Engineering · {set.schedule?.length?pending+' room and discipline checks held':'Confirm room assignments'}</summary>
+      <p>Choose a room to enter its design basis. Saving recalculates all four sheets. Plan lengths exclude vertical runs and allowances.</p>
+      <label>Room <select style={{maxWidth:'100%'}} value={selected} onChange={e=>selectRoom(e.target.value)}>
+        <option value="">Select a room</option>
+        {level.spaces.filter(r=>!r.kind&&r.handles[0]&&level.spaces.filter(x=>x.handles[0]===r.handles[0]).length===1)
+          .map(r=><option key={r.handles[0]} value={r.handles[0]}>{r.number} {r.name} · {r.handles[0]}</option>)}
+      </select></label>
+      {room&&<Engineering key={selected} level={level} room={room} path={path} source={answers.source}
+        canEdit={answers.canEdit} saved={set.studies?.find(s=>s.handle===selected)}
+        onSave={s=>{onStudy(s);finish(undefined);fail('');retry(n=>n+1)}}/>}
+    </details>}
     {running&&set&&primary&&drawable(geometry)&&open.length>0&&
       <Clarifications path={path} g={geometry} register={answers} prompts={open} onSave={next=>{remember(next);save(next);enlarge(undefined);}}/>}
     {running&&!primary&&<p>Secondary viewport · review only. Routing answers apply to the primary view.</p>}
@@ -88,6 +105,15 @@ export function DraftSheets({remember,model,progress,failed:scanFailures,retrySc
               return <p key={s.id}><strong>{s.name}</strong> · {s.paths} paths · {total-gaps}/{total} CAD terminals traced
                 <br/>{!s.sources?'Locate the '+s.source:s.sources>1?'Confirm which '+s.source+' serves each terminal':gaps?'Review route gaps':'Verify assignments and sizing'}</p>;
             })}
+            <details style={{overflowWrap:'anywhere'}}><summary>Room sizing · {set.schedule?.filter(r=>r.trade===item.plan.trade&&!r.checks.length).length??0} proposals for review</summary>
+              <p>Room estimates only. Verify actual routing, elevations and shared mains.</p>
+              {set.schedule?.filter(r=>r.trade===item.plan.trade).map(r=><details key={r.handle}>
+                <summary>{r.room} · {r.handle} · {r.checks.length?'Held':'Review'} · R{r.revision}</summary>
+                <p>{r.reference||'Enter a design basis'}</p>
+                {!!r.checks.length&&<p>{r.checks.join(' · ')}</p>}
+                {Object.entries(r.values).map(([k,n])=><div key={k}>{k} <strong>{Number(n.toPrecision(7))}</strong></div>)}
+              </details>)}
+            </details>
             <details><summary>What is on hold</summary><p>{item.plan.routing.holds.join(' ')||'Nothing on this sheet.'}</p></details>
             <footer><a download={stem+'-'+item.plan.trade+'.dxf'} href={'data:text/plain;charset=utf-8,'+encodeURIComponent(item.plan.dxf)}>DXF</a>
               <a download={stem+'-'+item.plan.trade+'.svg'} href={svgUrl(item.plan.svg)}>SVG</a></footer>
@@ -98,6 +124,7 @@ export function DraftSheets({remember,model,progress,failed:scanFailures,retrySc
       <aside>
         <div className="panel todo"><h3>{todo?count(todo,'thing')+(todo===1?' needs':' need')+' a person':'Review the building checks above'}</h3>
           <p>Clear these before you rely on the sheets.</p>
+          {!!pending&&<p>Open Engineering above to resolve {pending} held room and discipline checks.</p>}
           {!!paths&&<p>{paths} paths need review. Open the holds on each sheet.</p>}
           {set&&generated<disciplines.length&&<p>Missing sheets · {disciplines.filter((_,i)=>!set.drawings[i]).join(', ')}</p>}
           {!!open.length&&<p>Open Engineering clarifications above to answer {open.length} questions.</p>}

@@ -261,7 +261,7 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0){
     const connections={
       roots:evidence.flatMap(s=>s.roots.map(h=>s.id+' '+h)),
       source:'service source',
-      terminals:evidence.flatMap(s=>s.terminals.map(t=>({...t,handle:s.id+' '+t.handle}))),
+      terminals:evidence.flatMap(s=>s.terminals.map(t=>({...t,service:s.id,cad:t.handle,handle:s.id+' '+t.handle}))),
       outside:plan.routing.skipped.filter(h=>physical.some(m=>m.handle===h))
     };
     const services=evidence.map(({id,name,paths,source,roots,terminals})=>({
@@ -286,7 +286,9 @@ type Generated=NonNullable<ReturnType<typeof preliminarySet>>;
 type Item=NonNullable<Generated['drawings'][number]>;
 export type DraftStage=Omit<Item,'plan'> & {plan:Pick<Item['plan'],'checks'|'trade'|'svg'|'dxf'|'legend'> & {
   routing:Pick<Item['plan']['routing'],'name'|'holds'>}} | null;
-export type DraftPackage=Omit<Generated,'drawings'> & {drawings:DraftStage[]};
+export type DraftPackage=Omit<Generated,'drawings'> & {drawings:DraftStage[];
+  studies?:import('./engineering.ts').Study[];
+  schedule?:ReturnType<typeof import('./route-engineering.ts').sizingSchedule>};
 export function compactStage(item:Item|null):DraftStage{
   if(!item)return null;
   const {plan,...metadata}=item;
@@ -307,6 +309,10 @@ export function preliminaryHtml(set:DraftPackage){
       '<p class="warning">'+escapeXml(plan.routing.holds.join(' '))+'</p><div class="plan">'+plan.svg+'</div><footer><b>Blue</b> CAD origin · <b>Orange</b> concept · Dashed paths unverified · Red wall contact · Purple within 2 mm<br>'+
       escapeXml(plan.legend)+'<br>'+set.checked+' dimensions · Maximum deviation '+set.maxError.toFixed(3)+' mm · '+set.heldRooms+' room holds · '+set.candidates+' candidates · '+set.unassigned+' unresolved blocks across this floor.'+
       '<br>Partial wall reference. Verify sizing, coverage, elevations, openings and independent coordinates. Do not scale from print.</footer>'+
+      (set.schedule?'<details><summary>Room sizing · preliminary plan lengths only</summary>'+
+        set.schedule.filter(row=>row.trade===plan.trade).map(row=>'<p><b>'+escapeXml(row.room+' · CAD '+row.handle+' · R'+row.revision+' · '+row.reference)+'</b><br>'+
+          escapeXml(row.checks.join(' · ')||'Review sizing proposal')+'<br>'+
+          Object.entries(row.values).map(([k,n])=>escapeXml(k)+' '+Number(n.toPrecision(7))).join('<br>')+'</p>').join('')+'</details>':'')+
       '<details><summary>Routing evidence and holds</summary><p>'+escapeXml(plan.routing.holds.join(' '))+'</p>'+
       plan.checks.map(c=>'<p>'+escapeXml(c.service+' '+c.from+' → '+c.to+' · '+c.need)+'</p>').join('')+
       '<p>Outside routing scope · '+escapeXml(plan.routing.skipped.join(', ')||'None')+'</p><p>Source SHA-256 · '+escapeXml(set.sha)+'</p></details></article>';

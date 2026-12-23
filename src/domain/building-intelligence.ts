@@ -21,7 +21,7 @@ export function connectionEvidence(g:Geometry,trade:Trade,answers:Answers,route:
     if(ids.has(m.handle))ambiguous.add(m.handle);
     ids.set(m.handle,m);
   }
-  const edges=new Map<string,Set<string>>();
+  const edges=new Map<string,Map<string,number>>();
   function matches(handle:string,p:XY|undefined){
     const mark=ids.get(handle);
     if(!p||!mark||mark.mode!=='block'||ambiguous.has(handle))return false;
@@ -32,15 +32,22 @@ export function connectionEvidence(g:Geometry,trade:Trade,answers:Answers,route:
   for(const b of route.branches){
     if(b.crossings.length||b.nearWallMm!==undefined||b.interiorHold||b.wallEnds?.length||
       !matches(b.from,b.points[0])||!matches(b.to,b.points.at(-1)))continue;
-    const children=edges.get(b.from)??new Set<string>();
-    children.add(b.to);edges.set(b.from,children);
+    const children=edges.get(b.from)??new Map<string,number>();
+    const mm=b.points.slice(1).reduce((sum,p,i)=>{
+      const a=b.points[i]!;
+      return sum+Math.hypot(p.x-a.x,p.y-a.y)*g.mmPerPoint;
+    },0);
+    if(!Number.isFinite(mm)||mm<=0)continue;
+    children.set(b.to,mm);edges.set(b.from,children);
   }
   const roots=blocks.filter(m=>m.code===system.root&&!ambiguous.has(m.handle));
-  const reached=new Set(roots.map(m=>m.handle));
-  for(const key of reached)for(const child of edges.get(key)??[])reached.add(child);
+  const reached=new Map<string,number>(roots.map(m=>[m.handle,0]));
+  for(const [key,length] of reached)for(const [child,mm] of edges.get(key)??[]){
+    if(!reached.has(child))reached.set(child,length+mm);
+  }
   return {source:system.supply,roots:roots.map(r=>r.handle),
     terminals:blocks.filter(m=>system.codes.includes(m.code)).map(m=>({
-      handle:m.handle,linked:reached.has(m.handle),code:m.code
+      handle:m.handle,linked:reached.has(m.handle),lengthMm:reached.get(m.handle)??null,code:m.code
     })),outside:route.skipped.filter(h=>ids.get(h)?.mode==='block')};
 }
 

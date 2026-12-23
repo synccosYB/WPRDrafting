@@ -1,3 +1,4 @@
+import {sizingSchedule} from '../../../src/domain/route-engineering.ts';
 import { draftRuns } from './schema.ts';
 import { assemble } from '../../../src/domain/dwg-building.ts';
 import { prepareDraft,compactStage,trades,type DraftStage } from '../../../src/domain/trade-drawing.ts';
@@ -154,13 +155,16 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     }
     return {version:rows.at(-1)?.version??0,answers,canEdit,source,actorId};
   }
+  function savedStudies(projectId:string,sheetId:string,source:string){
+    const t=roomEngineering;
+    return db.selectDistinctOn([t.viewport,t.handle],{viewport:t.viewport,handle:t.handle,basis:t.basis,version:t.version})
+      .from(t).where(and(eq(t.projectId,projectId),eq(t.sheetId,sheetId),eq(t.source,source)))
+      .orderBy(t.viewport,t.handle,desc(t.version));
+  }
   app.get('/api/projects/:projectId/architecture/:sheetId',async request=>{
     const {actor,sheet,hits,geometry,additional,prompts,scope,source,canEdit,projectId,sheetId}=await loadArchitecture(request);
     const rows=await db.select().from(clarifications).where(scope).orderBy(asc(clarifications.version));
-    const t=roomEngineering;
-    const studies=await db.selectDistinctOn([t.viewport,t.handle],{viewport:t.viewport,handle:t.handle,basis:t.basis,version:t.version})
-      .from(t).where(and(eq(t.projectId,projectId),eq(t.sheetId,sheetId),eq(t.source,source)))
-      .orderBy(t.viewport,t.handle,desc(t.version));
+    const studies=await savedStudies(projectId,sheetId,source);
     const runs=await db.select({viewport:draftRuns.viewport}).from(draftRuns).where(eq(draftRuns.sheetId,sheetId));
     return {runs,...assess(sheet,hits),geometry,additional,prompts,studies,register:register(rows,canEdit,source,actor.id),
       grids:await db.transaction(tx=>roomGrids(tx,projectId,sheetId))};
@@ -186,7 +190,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     if(!prepared || !(prepared.maxError<=gridToleranceMm))
       throw new RequestError(422,'Check the grid, walls and three independent dimensions within 2 mm.');
     const {stage,...header}=prepared;
-    const fingerprint=hashText(JSON.stringify(['four-trades-v3',source,view,revision]));
+    const fingerprint=hashText(JSON.stringify(['four-trades-v4',source,view,revision]));
     const key={sheetId,viewport:input.viewport};
     const where=and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,input.viewport));
     let drawings:DraftStage[]=[];
@@ -216,7 +220,10 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       .orderBy(desc(clarifications.version)).limit(1);
     if(view===primary && (latest?.version??0)!==revision)
       throw new RequestError(409,'Routing decisions changed. Reload this view.');
-    return {...header,drawings};
+    // Cached geometry contains no engineering verdict. Resolve the newest
+    // worksheet revision even if all four routing stages were reused.
+    const studies=(await savedStudies(projectId,sheetId,source)).filter(s=>s.viewport===input.viewport);
+    return {...header,drawings,studies,schedule:sizingSchedule(level,drawings,studies)};
   });
   app.post('/api/projects/:projectId/architecture/:sheetId/engineering',async request=>{
     const input=writeInput(requestSchema.extend({

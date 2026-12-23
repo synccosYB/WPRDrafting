@@ -7,6 +7,10 @@ import { ink, translateObject } from './drawing-geometry.ts';
 
 export type LayerSettings = { hidden: ReadonlySet<DrawingObject['discipline']>; marks: boolean; snap: boolean };
 
+export function objectName(object: DrawingObject, index: number) {
+  return `${drawingKinds.find(([kind]) => kind === object.kind)?.[1]} ${index + 1}`;
+}
+
 export function DrawingInspector({ tab, calibration, objects, selected, choose, replace, remove, layers, setLayers, underlay, setUnderlay, disabled, children }: {
   tab: 'object' | 'layers'; children?: ReactNode;
   calibration?: Calibration | null;
@@ -21,12 +25,12 @@ export function DrawingInspector({ tab, calibration, objects, selected, choose, 
           onChange={(event) => choose(event.target.value)}>
           <option value="">Select an object ({objects.length})</option>
           {objects.map((object, index) => <option key={object.id} value={object.id}>
-            {drawingKinds.find(([kind]) => kind === object.kind)?.[1]} {index + 1}{object.label ? ` · ${object.label}` : ''}
+            {objectName(object, index)}{object.label ? ` · ${object.label}` : ''}
           </option>)}
         </select></label>
         {selected?.kind === 'fixture' && selected.points[0] && calibration?.status === 'confirmed' &&
           <SheetPosition point={selected.points[0]} calibration={calibration} />}
-        {!selected && <p className="subtle">{objects.length ? 'Click a line or symbol on the drawing to edit it, or pick it from the list.' : 'Nothing is drawn yet. Pick a tool to start.'}</p>}
+        {!selected && <p className="subtle">Choose an existing object from the list to edit it.</p>}
         {selected && <ObjectDetails key={JSON.stringify(selected)} object={selected} replace={replace} remove={remove} disabled={disabled} />}
       </> : <>
         <fieldset className="layer-list"><legend>Disciplines</legend>

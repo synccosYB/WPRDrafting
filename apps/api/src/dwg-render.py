@@ -1107,7 +1107,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         ("P", "SG", r"\bSTEAM GENERATOR\b"),
         ("P", "HS", r"\bHAND ?SHOWER\b"),
         ("P", "WC", r"\b(?:TOILET|WC|WATER CLOSET)\b"),
-        ("P", "SK", r"\b(?:SINK|LAVATORY|LAV)\b"),
+        ("P", "SK", r"\b(?:SINK|LAVATORY|LAV|WASHBASIN)\b"),
         ("P", "DR", r"\b(?:DRAIN|FD)\b"),
         ("P", "TB", r"\b(?:TUB|BATHTUB)\b"),
         ("P", "SH", r"\bSHOWER ?HEAD\b"),
@@ -1128,6 +1128,10 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
     ]
     walls, marks, groups = [], [], {}
     unknown, pictures, overflow = [], {}, 0
+    fire_refs=set()
+    def fire_reference(value):
+        return re.search(r"\b(?:SPRINKLERS?|SPRINKLERHEAD|SPRINK|SPRK|SPKL|FIRE PROTECTION|FIRE SUPPRESSION|FIRE RISER|STANDPIPE|CHUVEIRO AUTOMATICO)\b",
+                         re.sub("[^A-Z0-9]+"," ",value.upper()))
     strokes=[]
     def collect(part,layer):
         nonlocal overflow
@@ -1165,10 +1169,25 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
             pictures[key]=dict(name=label[:140],layer=entity.dxf.layer.upper()[:100],image=symbol_picture(entity,visible))
         unknown.append(dict(handle=entity.dxf.handle,point=point,kind=list(pictures).index(key)))
 
-    for e in drawing.modelspace().query("LINE INSERT CIRCLE LWPOLYLINE ARC"):
+    for e in drawing.modelspace().query("LINE INSERT CIRCLE LWPOLYLINE ARC TEXT MTEXT"):
         if not visible(e):
             continue
         layer = e.dxf.layer.upper()
+        if e.dxftype() in ("TEXT","MTEXT"):
+            if fire_reference(text(e)) and project(Vec2(e.dxf.insert)):
+                fire_refs.add("Note "+e.dxf.handle)
+            continue
+        if (re.match(r"^(?:FP|F)[-_]",layer) or fire_reference(layer)) and len(fire_refs)<128:
+            if e.dxftype()=="LINE":
+                pos=e.dxf.start
+            elif e.dxftype()=="INSERT":
+                pos=e.ocs().to_wcs(e.dxf.insert)
+            elif e.dxftype()=="LWPOLYLINE":
+                pos=e[0][:2] if len(e) else None
+            else:
+                pos=e.ocs().to_wcs(e.dxf.center)
+            if pos is not None and project(Vec2(pos)):
+                fire_refs.add("Layer "+layer[:100])
         wall=bool(re.fullmatch(r"(?:I|A|S)[-_](?:WALLS?|COLS|GLAZ|SHAFT)(?:[-_](?:FULL|EXST|NEW))?",layer))
         if not wall and e.dxftype() in ("LINE","ARC","LWPOLYLINE"):
             for part in e.virtual_entities() if e.dxftype()=="LWPOLYLINE" else [e]:
@@ -1215,6 +1234,16 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         if not point:
             continue
         name=re.sub("[^A-Z0-9]+"," ",e.dxf.name.upper())
+        if fire_reference(name):
+            fire_refs.add("Block "+e.dxf.handle+" "+e.dxf.name[:100])
+        # Architectural provisions are evidence of coordination demand, not
+        # terminal locations. They never enter the routable service catalog.
+        if e.dxf.handle and not re.search(r"\b(?:TAG|NOTE|LEGEND|CLEARANCE|SYMBOL|DETAIL|SCHEDULE)\b",name):
+            code=next((c for c,pattern in [("PTAC",r"\bPTAC[0-9]*\b"),("REFR",r"\bREFRIGERATOR\b"),("COOK",r"\bCOOKTOP\b")]
+                       if re.search(pattern,name)),None)
+            if code:
+                mark("M" if code=="PTAC" else "E",code,point,e.dxf.handle,e.dxf.name,"concept")
+                continue
         if re.search(r"\b(?:HOLDER|ACCESSORY|CONTROLS?|CABINETS?|SCREEN|PAPER|TAG|CLEARANCE|SIGN|LEGEND|NOTE|COVER|DETAIL|FAUCET|VALVE|PIPING|PIPE)\b",name):
             continue
         if re.search(r"\bSWITCH\b",name) and not re.fullmatch(r"(?:E )?(?:LIGHT|LIGHTING) SWITCH",name):
@@ -1252,6 +1281,8 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
                 break
 
         else:
+            if re.match(r"^(?:S-COLS|G-ANNO|A-ANNO)(?:-|$)",layer) and not fire_reference(name):
+                continue
             if not e.dxf.handle or re.search(r"\b(?:TITLE|BORDER|LOGO|FURNITURE|CHAIR|TABLE|WINDOW|DOOR|STAIR|DIMENSION|GRID|TEXT|ANNOTATION)\b",name):
                 continue
             unresolved(e,point,(e.dxf.name,layer),e.dxf.name)
@@ -1302,7 +1333,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         if len(m.pop("_touch",()))!=1:
             m.pop("face",None)
             m.pop("flush",None)
-    return dict(layout=layout.name,mmPerPoint=mm_per_point,walls=walls,wallHandles=wall_handles,marks=marks,skipped=skipped,strokes=strokes,unclassified=dict(symbols=unknown,types=list(pictures.values()),overflow=overflow))
+    return dict(fireReferences=sorted(fire_refs)[:128],layout=layout.name,mmPerPoint=mm_per_point,walls=walls,wallHandles=wall_handles,marks=marks,skipped=skipped,strokes=strokes,unclassified=dict(symbols=unknown,types=list(pictures.values()),overflow=overflow))
 
 def layer_visible(drawing, entity, frozen):
     layer = entity.dxf.layer

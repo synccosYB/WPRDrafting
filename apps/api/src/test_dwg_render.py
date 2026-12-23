@@ -15,6 +15,22 @@ spec.loader.exec_module(renderer)
 
 
 class TradePlanTests(unittest.TestCase):
+    def test_named_provisions_are_not_physical_terminals(self):
+        doc=ezdxf.new()
+        model=doc.modelspace()
+        for i,(name,layer) in enumerate([('SMS_WIN_PTAC1','A-GLAZ'),('FUR_KIT_Cooktop','Q-SPCQ'),
+                           ('FUR_KIT_Refrigerator','Q-SPCQ'),('Washbasin','P-SANR-FIXT'),
+                           ('Water closet','P-FIXT'),('Sprinkler head','FP-EQPM')]):
+            doc.blocks.new(name)
+            model.add_blockref(name,(100*i,3),dxfattribs={'layer':layer})
+        model.add_line((0,1),(10,1),dxfattribs={'layer':'M-EQPM'})
+        result=renderer.trade_geometry(doc,model,lambda e:True,lambda p:dict(x=p.x,y=p.y),[],1)
+        self.assertEqual([m['code'] for m in result['marks'] if m['mode']=='block'],['SK','WC','SP'])
+        self.assertEqual([m['code'] for m in result['marks'] if m['mode']=='concept'],['PTAC','COOK','REFR'])
+        self.assertTrue(result['fireReferences'])
+        self.assertEqual(len(result['strokes']),1)
+
+
     def test_elevator_jamb_seams_separate_adjacent_rooms_without_extending_walls(self):
         doc=ezdxf.new()
         doc.header["$INSUNITS"]=4

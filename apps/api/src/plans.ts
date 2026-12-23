@@ -260,7 +260,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       version:z.number().int().nonnegative()}).strict(),request);
     const context=await loadArchitecture(request,true,input);
     const {view,prepared}=await prepareView(context,input);
-    return {report:context.reports.get(input.viewport),marks:view.geometry!.marks,maxError:prepared.maxError};
+    return {fireReferences:view.geometry!.fireReferences,report:context.reports.get(input.viewport),marks:view.geometry!.marks,maxError:prepared.maxError};
   });
   async function prepareView(context:Awaited<ReturnType<typeof loadArchitecture>>,input:{source:string;viewport:string;version:number}){
     const {actor,sheet,hits,geometry,additional,scope,source,canEdit,projectId,sheetId}=context;

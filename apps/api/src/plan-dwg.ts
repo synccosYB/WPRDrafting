@@ -50,8 +50,12 @@ async function processCad(bytes: Buffer, sha256: string, scan:boolean|'architect
     const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
     const worker = fileURLToPath(new URL(`./dwg-decode.${extension}`, import.meta.url));
     await run(process.execPath, [worker, input, dxf], {
-      timeout: 18_000, maxBuffer: 256 * 1024, cwd: folder, env: {},
-    }).catch(() => { throw new RequestError(422, 'The DWG could not be decoded. Check the file and re-export the sheet.'); });
+      timeout: scan===true ? 90_000 : 18_000, maxBuffer: 256 * 1024, cwd: folder, env: {},
+    }).catch((error:{killed?:boolean;signal?:string;code?:string|number}) => {
+      if(error.killed||error.signal)throw new RequestError(503,'The DWG decoder timed out or was interrupted.');
+      if(error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER')throw new RequestError(422,'The DWG decoder exceeded its message limit.');
+      throw new RequestError(422, 'The DWG could not be decoded. Check the file and re-export the sheet.');
+    });
     const python = process.env.WPR_CAD_PYTHON ?? 'python3';
     const script = resolve('apps/api/src/dwg-render.py');
     await run(python, ['-I', script, dxf, pdf, info, sha256,...(scan==='architecture'?['--architecture']:scan?['--fixtures']:[])], {

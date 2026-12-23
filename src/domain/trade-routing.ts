@@ -14,11 +14,21 @@ export type PreviewPoints=Record<string,Pick<Decision,'xMm'|'yMm'>>;
 export const atPoint=(d:Pick<Decision,'xMm'|'yMm'>,g:Geometry)=>({x:d.xMm/g.mmPerPoint,y:-d.yMm/g.mmPerPoint});
 type Terminal=Geometry['marks'][number];
 type Branch={approvedOpening?:{point:XY;wall:string};alternative?:string;from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number;wallEnds?:string[];interiorHold?:boolean};
-export const systems:Record<string,{name:string;codes:string[];supply:string;root?:string}>={
+export const systems:Record<string,{name:string;codes:string[];supply:string;root?:string;review?:string}>={
   P:{name:'Cold water',root:'WS',codes:['SK','WC','TB','SH'],supply:'water service'},
-  M:{name:'Supply air',codes:['SA'],root:'AH',supply:'air handler'},
-  E:{name:'Lighting',codes:['LT'],root:'PN',supply:'panel'},
-  FP:{name:'Sprinkler branch',root:'FR',codes:['SP'],supply:'fire riser'}
+  M:{name:'Supply air',codes:['SA'],root:'AH',supply:'air handler',review:'Verify supply airflow and duct sizes'},
+  E:{name:'Lighting',codes:['LT'],root:'PN',supply:'panel',review:'Confirm lighting circuits and loads'},
+  FP:{name:'Sprinkler branch',root:'FR',codes:['SP'],supply:'fire riser',review:'Check head coverage and hydraulic demand'},
+  'P-HW':{name:'Hot water',root:'WH',codes:['SK','TB','SH','WM','DW'],supply:'water heater',review:'Confirm hot water demand and pipe sizes'},
+  'P-SAN':{name:'Sanitary',root:'SS',codes:['WC','SK','TB','SH','DR','WM'],supply:'sanitary stack',review:'Verify trap connections, invert elevations and slope'},
+  'P-VENT':{name:'Vent',root:'VS',codes:['WC','SK','TB','SH','DR','WM'],supply:'vent stack',review:'Locate vent takeoffs and verify heights'},
+  'P-STORM':{name:'Storm',root:'ST',codes:['RD'],supply:'storm leader',review:'Confirm drainage area, inverts and slope'},
+  'M-RETURN':{name:'Return air',root:'AH',codes:['RA'],supply:'air handler',review:'Verify return airflow and duct sizes'},
+  'M-EXHAUST':{name:'Exhaust',root:'EF',codes:['EX'],supply:'exhaust fan',review:'Verify fan duty and duct sizes'},
+  'E-POWER':{name:'Receptacle circuits',root:'PN',codes:['RE'],supply:'panel',review:'Confirm circuit grouping, protection and loads'},
+  'E-SW':{name:'Lighting control',root:'SW',codes:['LT'],supply:'lighting switch',review:'Confirm switching zones'},
+  'E-FEED':{name:'Panel feeder',root:'XF',codes:['PN'],supply:'transformer',review:'Verify panel loads and feeder sizes'},
+  'FP-MAIN':{name:'Fire main',root:'FS',codes:['FR'],supply:'fire service',review:'Confirm riser demand and hydraulic calculations'}
 };
 const distance=(a:XY,b:XY)=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y);
 const cross=(a:XY,b:XY,c:XY)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
@@ -241,7 +251,15 @@ function approach(p:XY,q:XY,g:Geometry){
 }
 
 // Minimum rectilinear span sketch. An unrooted tree shows adjacency only.
-export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview:PreviewPoints={}){
+export function routeNetworks(g:Geometry,trade:string,answers:Answers={},preview:PreviewPoints={}){
+  const ids=[trade,...Object.keys(systems).filter(id=>id.startsWith(trade+'-')&&
+    g.marks.some(m=>m.trade===trade&&m.mode==='block'&&systems[id]!.codes.includes(m.code)))];
+  return ids.map(id=>({id,route:proposeRoutes(g,trade,answers,preview,id)}));
+}
+
+export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview:PreviewPoints={},service=trade){
+  const primary=service===trade;
+  const direct=!primary||trade==='E';
   const applied=new Set<string>(),suggested=new Set<string>();
   let budget=12;
   function input(k:string){
@@ -250,13 +268,13 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
     return undefined;
   }
   const adjusted=(m:Terminal)=>{
-    const k=inletKey(trade,m.handle),d=input(k);
+    const k=inletKey(service,m.handle),d=input(k);
     if(!d)return m;
     return {...m,point:atPoint(d,g)};
   };
-  const system=systems[trade]!;
+  const system=systems[service]!;
   const marks=g.marks.filter(m=>m.trade===trade);
-  const targets=marks.filter(m=>system.codes.includes(m.code)).sort((a,b)=>a.handle.localeCompare(b.handle));
+  const targets=marks.filter(m=>(primary||m.mode==="block")&&system.codes.includes(m.code)).sort((a,b)=>a.handle.localeCompare(b.handle));
   // Avoid making a refuse room a transit hub just because its tag sorts first.
   // Still account for the head and its unresolved service entry.
   // A wall-band insertion remains a terminal, never a shortcut through a wall.
@@ -268,14 +286,17 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
   if(trade==='FP')targets.sort((a,b)=>Number(leaf(a))-Number(leaf(b)));
   const roots=marks.filter(m=>m.mode==='block'&&m.code===system.root);
   const branches:Branch[]=[];
-  const holds=[roots.length?'Verify '+system.supply+' assignments.':'Missing '+system.supply+'. Branches are unconnected to a source.'];
+  const holds=[roots.length?'Verify '+system.supply+' assignments.':'Missing '+system.supply+'. Confirm the source before connecting terminals.'];
   const skipped=marks.filter(m=>!targets.includes(m)&&!roots.includes(m)).map(m=>m.handle);
-  if(targets.length>250||targets.length*g.walls.length>3000000){
+  if(system.review)holds.push(system.review+'.');
+  if(roots.length>1&&targets.length){
+    holds.push('Assign terminals to the correct '+system.supply+' before routing.');
+  }else if(targets.length>250||targets.length*g.walls.length>3000000){
     holds.push('Too many candidates for interactive routing. Split the layout.');
   }else{
     const remaining=new Set(targets);
     const tree=roots.slice();
-    if(!tree.length&&targets.length&&trade!=='E'){
+    if(!tree.length&&targets.length&&!direct){
       tree.push(targets[0]!);
       remaining.delete(targets[0]!);
     }
@@ -288,7 +309,7 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
       if(!edge)break;
       remaining.delete(edge.b);
       const a=adjusted(edge.a),b=adjusted(edge.b);
-      const key=entryKey(trade,a.handle,b.handle),entry=input(key);
+      const key=entryKey(service,a.handle,b.handle),entry=input(key);
       let branch:Branch|null=null;
       const record=answers[key];
       if(record?.opening){
@@ -317,7 +338,7 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
       }else branch=connect(a,b,g);
       if(!branch){
         holds.push(a.handle+' to '+b.handle+' cannot be routed. Verify the endpoint geometry.');
-        if(trade!=='E'&&!leaf(edge.b))tree.push(edge.b);
+        if(!direct&&!leaf(edge.b))tree.push(edge.b);
         continue;
       }
       if(!branch.crossings.length){
@@ -354,7 +375,7 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
         }
       }
       branches.push(branch);
-      if(trade!=='E'&&!leaf(edge.b))tree.push(edge.b);
+      if(!direct&&!leaf(edge.b))tree.push(edge.b);
     }
   }
   const used=new Set(branches.flatMap(b=>[b.from,b.to]));
@@ -367,7 +388,26 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
   if(suggested.size)holds.push('SIMULATION ONLY - unconfirmed points and entries.');
   if(applied.size)holds.push("Reviewer inputs applied. Check elevations and independent 2 mm controls before sign-off.");
   const result={suggested:[...suggested],applied:[...applied],name:system.name,branches,holds,skipped,omitted,conflicts,approved:false as const};
-  if(trade==="P"&&suggested.size)kitchenBranches(result,g,points=>inspect(points,g.walls)?.length===0&&proximity(points,g)===undefined);
+  if(service==="P"&&suggested.size)kitchenBranches(result,g,points=>inspect(points,g.walls)?.length===0&&proximity(points,g)===undefined);
+  // Validate after every detour and fabrication adjustment. Never round or
+  // snap geometry to make an endpoint pass.
+  const ends=new Map([...roots,...targets].map(m=>{
+    const key=inletKey(service,m.handle),d=answers[key]??preview[key];
+    return [m.handle,d?atPoint(d,g):m.point] as const;
+  }));
+  const matches=(handle:string,p:XY)=>{
+    const end=ends.get(handle);
+    return end&&Math.hypot(end.x-p.x,end.y-p.y)*g.mmPerPoint<=gridToleranceMm;
+  };
+  result.branches=result.branches.filter(b=>{
+    const ok=b.points.length>=2&&b.points.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y))&&
+      matches(b.from,b.points[0]!)&&matches(b.to,b.points.at(-1)!);
+    if(!ok)holds.push(b.from+' to '+b.to+' withheld. Check endpoints within 2 mm.');
+    return ok;
+  });
+  const drawn=new Set(result.branches.flatMap(b=>[b.from,b.to]));
+  result.omitted=targets.filter(m=>!drawn.has(m.handle)).map(m=>m.handle);
+  result.conflicts=result.branches.reduce((n,b)=>n+b.crossings.length,0);
   return result;
 }
 

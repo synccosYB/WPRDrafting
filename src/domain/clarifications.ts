@@ -1,35 +1,35 @@
 import {trades} from './architecture.ts';
 import type {Geometry,XY} from './trade-drawing.ts';
 import type {Answers,Decision,PreviewPoints} from './trade-routing.ts';
-import {contactPoint,openingRoute,atPoint,inletKey,entryKey,proposeRoutes} from './trade-routing.ts';
+import {contactPoint,openingRoute,atPoint,inletKey,entryKey,routeNetworks} from './trade-routing.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
 
 export type Register={actorId?:string;source:string;version:number;answers:Answers;canEdit:boolean};
 export type Question={key:string;trade:string;title:string;origin:XY;paths:string[];walls:string[]};
 export function questions(g:Geometry){
   const result=new Map<string,Question>();
-  for(const trade of trades){
-    const route=proposeRoutes(g,trade);
+  for(const trade of trades)for(const {id,route} of routeNetworks(g,trade)){
+    const prefix=id===trade?'':route.name+' · ';
     for(const b of route.branches){
       const path=b.from+' → '+b.to;
       for(const handle of b.wallEnds??[]){
         const mark=g.marks.find(m=>m.handle===handle&&m.trade===trade);
         if(!mark||mark.mode!=='block')continue;
-        const key=inletKey(trade,handle);
+        const key=inletKey(id,handle);
         const label=mark.code==='SH'?'shower':mark.code==='WC'?'toilet':mark.code;
-        const row:Question=result.get(key)??{key,trade,title:'Where is the '+label+' inlet for '+handle+'?',origin:mark.point,paths:[],walls:[]};
+        const row:Question=result.get(key)??{key,trade,title:prefix+'Where is the '+label+' inlet for '+handle+'?',origin:mark.point,paths:[],walls:[]};
         row.paths.push(path);
         result.set(key,row);
       }
       if(!b.crossings.length)continue;
-      const key=entryKey(trade,b.from,b.to);
+      const key=entryKey(id,b.from,b.to);
       const terminal=g.marks.find(m=>m.trade===trade&&m.handle===b.to);
       const name=trade==='FP'?'sprinkler':trade==='E'?'electrical':trade;
       const walls=new Set<string>();
       for(const point of b.crossings)g.walls.forEach(([a,z],i)=>{
         if(g.wallHandles?.[i]&&gap(point,a,z)*g.mmPerPoint<0.001)walls.add(g.wallHandles[i]!);
       });
-      result.set(key,{key,trade,title:'Where is the approved '+name+' entry for '+(terminal?.mode==='concept'?terminal.source+' ':'')+path+'?',origin:b.crossings[0]!,paths:[path],walls:[...walls]});
+      result.set(key,{key,trade,title:prefix+'Where is the approved '+name+' entry for '+(terminal?.mode==='concept'?terminal.source+' ':'')+path+'?',origin:b.crossings[0]!,paths:[path],walls:[...walls]});
     }
   }
   return [...result.values()];
@@ -58,7 +58,7 @@ export function validateDecision(q:Question,d:Decision,g:Geometry){
 // Derived on demand, outside the signed prompt list and the answer register.
 export function suggestPoint(q:Question,g:Geometry){
   const entry=q.key.includes('/entry/');
-  const fixture=entry?undefined:g.marks.find(m=>m.mode==='block'&&inletKey(m.trade,m.handle)===q.key);
+  const fixture=entry?undefined:g.marks.find(m=>m.trade===q.trade&&m.mode==='block'&&inletKey(q.key.split("/")[0]!,m.handle)===q.key);
   const p=entry?q.origin:fixture?.strokeCenter;
   if(!p)return null;
   const wall=entry?g.walls.findIndex(([a,b],i)=>q.walls.includes(g.wallHandles?.[i]??'')&&gap(p,a,b)*g.mmPerPoint<0.001):-1;

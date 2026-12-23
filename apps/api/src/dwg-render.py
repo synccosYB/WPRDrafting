@@ -1054,6 +1054,12 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
     from shapely.geometry import Polygon
     from shapely.ops import polylabel
     rules = [
+        ("P", "SS", r"^(?:P )?(?:SANITARY|SOIL|WASTE) STACK$"),
+        ("P", "VS", r"^(?:P )?VENT STACK$"),
+        ("P", "ST", r"^(?:P )?(?:STORM|RAIN WATER|ROOF) (?:LEADER|STACK)$"),
+        ("P", "RD", r"\bROOF DRAIN\b"),
+        ("E", "SW", r"^(?:E )?(?:LIGHT|LIGHTING) SWITCH$"),
+        ("FP", "FS", r"^(?:FP )?FIRE (?:SPRINKLER )?(?:SERVICE ENTRY|SUPPLY INLET)$"),
         ("P", "WS", r"^\s*(?:P )?(?:DOMESTIC (?:COLD )?WATER (?:SERVICE (?:ENTRY|INLET)|SUPPLY INLET)|DCW (?:SERVICE ENTRY|SUPPLY INLET))\s*$"),
         ("P", "DW", r"\bDISH ?WASHER\b"),
         ("P", "WM", r"\bWASHING MACHINE\b"),
@@ -1108,7 +1114,9 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         if not point:
             continue
         name=re.sub("[^A-Z0-9]+"," ",e.dxf.name.upper())
-        if re.search(r"\b(?:HOLDER|ACCESSORY|CONTROLS?|CABINETS?|SCREEN|PAPER|TAG|CLEARANCE|SIGN|LEGEND|NOTE|COVER|DETAIL|FAUCET|VALVE|SWITCH|PIPING|PIPE)\b",name):
+        if re.search(r"\b(?:HOLDER|ACCESSORY|CONTROLS?|CABINETS?|SCREEN|PAPER|TAG|CLEARANCE|SIGN|LEGEND|NOTE|COVER|DETAIL|FAUCET|VALVE|PIPING|PIPE)\b",name):
+            continue
+        if re.search(r"\bSWITCH\b",name) and not re.fullmatch(r"(?:E )?(?:LIGHT|LIGHTING) SWITCH",name):
             continue
         for trade,code,pattern in rules:
             if layer.split("-")[0].split("_")[0] not in (trade,"A","I","F" if trade=="FP" else trade):

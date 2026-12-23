@@ -56,7 +56,7 @@ export function DraftSheets({remember,model,progress,failed:scanFailures,retrySc
   const {failed,unknown,checked}=level.review;
   const generated=set?.drawings.filter(Boolean).length??0;
   const paths=set?.drawings.reduce((n,d)=>n+(d?.plan.checks.length??0),0)??0;
-  const connectionHolds=set?.drawings.some(d=>d&&(!d.connections.roots.length||d.connections.outside.length||d.connections.terminals.some(t=>!t.linked)));
+  const connectionHolds=set?.drawings.some(d=>d&&(d.services.some(s=>s.sources!==1)||d.connections.outside.length||d.connections.terminals.some(t=>!t.linked)));
   const todo=[connectionHolds,held.length,symbols,failed.length,unknown.length,open.length,paths,set?disciplines.length-generated:0].filter(Boolean).length;
   const stem=set?set.source.replace(/[^A-Za-z0-9_-]+/g,'-')+'-R'+set.revision+'-PRELIMINARY':'';
   const opened=large===undefined?undefined:set?.drawings[large];
@@ -79,10 +79,15 @@ export function DraftSheets({remember,model,progress,failed:scanFailures,retrySc
       {set?<div className="draft-cards">{disciplines.map((name,i)=>{
         const item=set.drawings[i];
         return <article key={name} className="draft-card" aria-label={name+' sheet'}>
-          <header><h3>{name}</h3>{item?<span className={'chip '+(item.plan.checks.length?'warning':'success')}>{item.plan.checks.length?count(item.plan.checks.length,'path')+' to check':'No held paths'}</span>:<span className="chip">Not drawn</span>}</header>
+          <header><h3>{name}</h3>{item?<span className={'chip '+('warning')}>{item.plan.checks.length?count(item.plan.checks.length,'path')+' to check':'Review connections'}</span>:<span className="chip">Not drawn</span>}</header>
           {item?<>
             <button className="draft-image" aria-label={'Enlarge the '+name+' sheet'} onClick={()=>{enlarge(i);dialog.current?.showModal()}}><img alt={item.plan.routing.name+' automatic sheet'} src={svgUrl(item.plan.svg)}/></button>
             <p>{item.summary}. {item.assigned} of {item.physical} CAD blocks matched to a room.</p>
+            {item.services.map(s=>{
+              const {gaps,total}=s;
+              return <p key={s.id}><strong>{s.name}</strong> · {s.paths} paths · {total-gaps}/{total} CAD terminals traced
+                <br/>{!s.sources?'Locate the '+s.source:s.sources>1?'Confirm which '+s.source+' serves each terminal':gaps?'Review route gaps':'Verify assignments and sizing'}</p>;
+            })}
             <details><summary>What is on hold</summary><p>{item.plan.routing.holds.join(' ')||'Nothing on this sheet.'}</p></details>
             <footer><a download={stem+'-'+item.plan.trade+'.dxf'} href={'data:text/plain;charset=utf-8,'+encodeURIComponent(item.plan.dxf)}>DXF</a>
               <a download={stem+'-'+item.plan.trade+'.svg'} href={svgUrl(item.plan.svg)}>SVG</a></footer>

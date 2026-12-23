@@ -141,7 +141,8 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       ...assess(sheet,hits.filter(h=>h.viewport===g.viewport)),geometry:g,grids:[],prompts:questions(g)
     }));
     const prompts=geometry?questions(geometry):[];
-    const source=hashText(JSON.stringify([sheet.sha,sheet.layout,sheet.page,sheet.floor,prompts]));
+    // Preserve the original register identity. New services use distinct keys under the same DWG revision.
+    const source=hashText(JSON.stringify([sheet.sha,sheet.layout,sheet.page,sheet.floor,prompts.filter(q=>q.key.startsWith(q.trade+'/'))]));
     const scope=and(eq(clarifications.projectId,projectId),eq(clarifications.sheetId,sheetId),eq(clarifications.source,source));
     return {actor,canEdit,sheet,geometry,hits:primary,additional,source,scope,prompts,projectId,sheetId};
   }
@@ -185,7 +186,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     if(!prepared || !(prepared.maxError<=gridToleranceMm))
       throw new RequestError(422,'Check the grid, walls and three independent dimensions within 2 mm.');
     const {stage,...header}=prepared;
-    const fingerprint=hashText(JSON.stringify(['four-trades-v2',source,view,revision]));
+    const fingerprint=hashText(JSON.stringify(['four-trades-v3',source,view,revision]));
     const key={sheetId,viewport:input.viewport};
     const where=and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,input.viewport));
     let drawings:DraftStage[]=[];

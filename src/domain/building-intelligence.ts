@@ -12,8 +12,8 @@ type Mark=Geometry['marks'][number];
 
 // Follow only unambiguous physical endpoints. A provisional symbol, conflict
 // or missing source anywhere upstream leaves the entire downstream path held.
-export function connectionEvidence(g:Geometry,trade:Trade,answers:Answers,route:ReturnType<typeof proposeRoutes>){
-  const system=systems[trade]!;
+export function connectionEvidence(g:Geometry,trade:Trade,answers:Answers,route:ReturnType<typeof proposeRoutes>,service:string=trade){
+  const system=systems[service]!;
   const blocks=g.marks.filter(m=>m.trade===trade&&m.mode==='block');
   const ids=new Map<string,Mark>();
   const ambiguous=new Set<string>();
@@ -25,7 +25,7 @@ export function connectionEvidence(g:Geometry,trade:Trade,answers:Answers,route:
   function matches(handle:string,p:XY|undefined){
     const mark=ids.get(handle);
     if(!p||!mark||mark.mode!=='block'||ambiguous.has(handle))return false;
-    const input=answers[inletKey(trade,handle)];
+    const input=answers[inletKey(service,handle)];
     const end=input?atPoint(input,g):mark.point;
     return Math.hypot(p.x-end.x,p.y-end.y)*g.mmPerPoint<=gridToleranceMm;
   }

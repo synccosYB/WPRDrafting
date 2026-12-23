@@ -219,10 +219,10 @@ function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomL
       {simulate?'Return to saved routes':'Simulate alternative routes'}
     </button>}
     {simulate&&<p role="status"><strong>Simulation only · {plan.routing.suggested.length} DWG suggestions · {plan.checks.length} held paths.</strong> Entry points may shift to avoid walls. Heights and openings are unverified. No answers saved.</p>}
-    {plan.routing.branches.filter(b=>b.alternative).map(b=><p key={b.from+'-'+b.to}>
+    {plan.routing.branches.filter(b=>b.alternative).map(b=><p key={b.service+'-'+b.from+'-'+b.to}>
       {b.from} → {b.to} · {b.alternative}
       {b.approvedOpening&&<span> · Wall {b.approvedOpening.wall} · Opening only</span>}
-      {plan.checks.find(c=>c.from===b.from&&c.to===b.to)?.contacts.map((c,i)=><span key={i}> · Wall {c.wall} · X {c.xMm.toFixed(3)} Y {c.yMm.toFixed(3)} mm</span>)}
+      {plan.checks.find(c=>c.service===b.service&&c.from===b.from&&c.to===b.to)?.contacts.map((c,i)=><span key={i}> · Wall {c.wall} · X {c.xMm.toFixed(3)} Y {c.yMm.toFixed(3)} mm</span>)}
     </p>)}
     <strong>{blocks} CAD references · {plan.marks.length-blocks} proposed symbols</strong>
     <p>Blue shows block origins. Orange shows conceptual room placements. {geometry.skipped} regions withheld. Partial wall reference only. No sizing or coverage verification.</p>
@@ -231,7 +231,7 @@ function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomL
     <p>{plan.routing.holds.join(' ')} {plan.routing.skipped.length} symbols outside this routing scope. Independent 2 mm checks required.</p>
     {!!plan.checks.length&&<details><summary>Held paths · {plan.checks.length}</summary>
       <p>Source wall handles and local sheet millimetres. These are review points only.</p>
-      {plan.checks.map(c=><p key={c.from+'-'+c.to}>{c.from} → {c.to} · {c.need} {c.interiorHold?'Check intermediate bends. ':''}
+      {plan.checks.map(c=><p key={c.service+'-'+c.from+'-'+c.to}>{c.service} · {c.from} → {c.to} · {c.need} {c.interiorHold?'Check intermediate bends. ':''}
         {[...c.ends,...c.contacts].map((p,i)=><span key={i}> Wall {p.wall??'unidentified'} ({p.xMm.toFixed(2)}, {p.yMm.toFixed(2)}) </span>)}</p>)}
       <a download={file+'-holds.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({sheet,revision:register.version,trade:plan.trade,simulation:simulate,checks:plan.checks}))}>Download source checks</a>
     </details>}
@@ -320,7 +320,7 @@ function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomL
       <tbody>{plan.fabrication.pipes.map(p=><tr key={p.id}><td>{p.id}</td><td>{p.refs.join(', ')}</td><td>{p.spanMm.toFixed(2)}{p.shortReview?' · Check fitting':''}</td><td>{p.wallHold?'Conflict on path':'Check clearance'}</td></tr>)}</tbody></table>
     </details>}
     <details><summary>Route review</summary>
-      {plan.routing.branches.map((b,i)=><p key={i}>{b.from} → {b.to} · {b.nearWallMm!==undefined?'Hold · '+b.nearWallMm.toFixed(3)+' mm to wall'+(b.wallEnds?.length?' · End '+b.wallEnds.join(', '):'')+(b.interiorHold?' · Check bends':''):b.crossings.length+' wall contacts'}</p>)}
+      {plan.routing.branches.map((b,i)=><p key={i}>{b.service} · {b.from} → {b.to} · {b.nearWallMm!==undefined?'Hold · '+b.nearWallMm.toFixed(3)+' mm to wall'+(b.wallEnds?.length?' · End '+b.wallEnds.join(', '):'')+(b.interiorHold?' · Check bends':''):b.crossings.length+' wall contacts'}</p>)}
       <p>Unrouted handles {plan.routing.omitted.join(', ')||'—'}</p>
       <p>Outside scope {plan.routing.skipped.join(', ')||'—'}</p>
     </details>

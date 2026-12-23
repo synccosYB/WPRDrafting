@@ -1,3 +1,4 @@
+import {PdfSymbols} from './pdf-symbols.tsx';
 import {BuildingRun} from './building-run.tsx';
 import type {BuildingFloor} from '../../../src/domain/building-generation.ts';
 import {Requirements} from './building-requirements.tsx';
@@ -18,25 +19,27 @@ import { useLoad } from './api.ts';
 export function Architecture({projectId,guided=false,floors=[]}:{projectId:string;guided?:boolean;floors?:BuildingFloor[]}){
   const path='/projects/'+encodeURIComponent(projectId)+'/architecture';
   const list=useLoad<Sheet[]>(path);
-  const [id,select]=useState('');
-  const [focus,focusView]=useState('');
+  const params=new URLSearchParams(location.search);
+  const [id,select]=useState(guided?params.get('sheet')??'':'');
+  const [focus,focusView]=useState(guided?params.get('viewport')??'':'');
   const [visit,openView]=useState(0);
   const reviewStart=useRef<HTMLDivElement>(null);
   const selected=list.data?.find(s=>s.id===id);
   return <section aria-label="Architectural requirements">
     {!guided&&<h3>Architectural DWGs · Engineering review</h3>}
-    {list.error?<p role="alert">{list.error.message}</p>:!list.data?<p role="status">Reading sheet index…</p>:
-      !list.data.length?<div className="empty"><h2>Add the architect’s DWG first</h2><p>Auto drafting needs a DWG sheet that is marked as a floor plan.</p><a className="button-link primary" href={'/projects/'+encodeURIComponent(projectId)+'/plans'}>Open plans</a></div>:
+    {list.error?<p role="alert">{list.error.message} <button onClick={list.reload}>Retry loading plans</button></p>:!list.data?<p role="status">Reading sheet index…</p>:
+      !list.data.length&&!guided?<div className="empty"><h2>Add the architect’s DWG first</h2><p>Auto drafting needs a DWG sheet that is marked as a floor plan.</p><a className="button-link primary" href={'/projects/'+encodeURIComponent(projectId)+'/plans'}>Open plans</a></div>:
       <>
       {guided&&<BuildingRun path={path} sheets={list.data} floors={floors} review={(sheet,viewport)=>{
         select(sheet);focusView(viewport);openView(n=>n+1);reviewStart.current?.scrollIntoView({block:"start"});
       }}/>}
-      <div ref={reviewStart} style={{scrollMarginTop:80}}><label className="form-field source-floor">{guided?'Review a single DWG':'Source floor'}
+      {!!list.data.length&&<div ref={reviewStart} style={{scrollMarginTop:80}}><label className="form-field source-floor">{guided?'Review a single DWG':'Source floor'}
         <select value={id} onChange={e=>{focusView("");select(e.target.value)}}>
           <option value="">Choose a DWG to scan</option>
           {list.data.map(s=><option key={s.id} value={s.id}>{s.number} · {s.floor} · {s.sha.slice(0,8)}</option>)}
         </select>
-      </label></div></>}
+      </label></div>}</>}
+    {guided&&<PdfSymbols base={'/projects/'+encodeURIComponent(projectId)}/>}
     {selected&&<Review initialViewport={focus} guided={guided} sheets={list.data??[]} key={selected.id+":"+visit} path={path+'/'+selected.id}/>}
   </section>;
 }

@@ -14,7 +14,10 @@ export async function recognize(db:Database,g:Geometry & {viewport?:string;uncla
   delete g.unclassified;
   if(!data||!g.viewport||(!data.symbols.length&&!data.overflow))return;
   const {projectId,sheetId,actorId,advisor}=ctx,viewport=g.viewport;
-  const pin=digest([ctx.sha,g.layout,viewport,g.mmPerPoint,data.symbols,data.types.map(t=>[t.name,t.layer])]);
+  // Keep existing insert decisions stable when additional linework is discovered.
+  const inserts=data.symbols.filter(s=>!s.source);
+  const count=inserts.reduce((n,s)=>Math.max(n,s.kind+1),0);
+  const pin=digest([ctx.sha,g.layout,viewport,g.mmPerPoint,inserts,data.types.slice(0,count).map(t=>[t.name,t.layer])]);
   const decisions=await db.selectDistinctOn([reviews.handle],{handle:reviews.handle,version:reviews.version,code:reviews.code})
     .from(reviews).where(and(eq(reviews.sheetId,sheetId),eq(reviews.viewport,viewport),eq(reviews.source,pin)))
     .orderBy(reviews.handle,desc(reviews.version));
@@ -30,7 +33,7 @@ export async function recognize(db:Database,g:Geometry & {viewport?:string;uncla
   let row=await lookup();
   if(!row&&ctx.allow&&advisor?.classify&&data.types.length&&decisions.length<data.symbols.length){
     const [reserved]=await db.insert(runs).values({projectId,actorId,requestId:randomUUID(),fingerprint,
-      sourcePin:pin,candidatePin,baseVersion:0,model:advisor.model,prompt:'Recognize unmatched DWG symbols'}).onConflictDoNothing().returning();
+      sourcePin:pin,candidatePin,baseVersion:0,model:advisor.model,prompt:'Recognize unmatched drawing symbols'}).onConflictDoNothing().returning();
     if(reserved){
       let usage:AdvisoryUsage|undefined,advice:SymbolAdvice|null=null;
       try{

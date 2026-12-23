@@ -1,3 +1,6 @@
+import {floorBoundary,validFixtureArea} from '../../../src/domain/ai-drafting.ts';
+import {renderAiPages} from './ai-pdf-renderer.ts';
+import {lineSymbols,rasterSymbols,type Scan} from './line-symbols.ts';
 import {recognize} from './symbol-recognition.ts';
 import type {CoordinationAdvisor} from './coordination-advisor.ts';
 import {symbolCatalog,type Recognition} from '../../../src/domain/symbol-recognition.ts';
@@ -262,7 +265,8 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       if(!report)return;
       const t=symbolReviews;
       const [result]=await reader.select({n:sql<number>`count(*)::int`}).from(t)
-        .where(and(eq(t.sheetId,sheetId),eq(t.viewport,input.viewport),eq(t.source,report.pin)));
+        .where(and(eq(t.sheetId,sheetId),eq(t.viewport,input.viewport),eq(t.source,report.pin),
+          inArray(t.handle,report.rows.map(r=>r.handle))));
       if(result?.n!==reviewCount)throw new RequestError(409,'Symbol decisions changed. Refresh this view.');
     }
     let drawings:DraftStage[]=[];
@@ -300,15 +304,84 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     await checkReviews(db);
     return {...header,recognition:report,recognizedMarks:report?view.geometry!.marks:undefined,drawings,studies,schedule:sizingSchedule(level,drawings,studies)};
   }
-  app.post('/api/projects/:projectId/architecture/:sheetId/symbol-review',async request=>{
+  async function pdfFloors(projectId:string){
+    return db.select({floor:floors,sheet:planSheets,file:planFiles,version:planSets.indexVersion}).from(floors)
+      .innerJoin(planSheets,eq(planSheets.id,floors.sourcePageId))
+      .innerJoin(planSets,eq(planSets.id,planSheets.planSetId))
+      .innerJoin(planFiles,eq(planFiles.id,planSets.fileId))
+      .where(and(eq(floors.projectId,projectId),eq(planSets.projectId,projectId),eq(planFiles.projectId,projectId),
+        eq(planSheets.excludedFromDrafting,false),eq(planSheets.purpose,'floor_plan'),sql`${planFiles.dwgSha256} is null`))
+      .orderBy(asc(floors.name));
+  }
+  app.get('/api/projects/:projectId/pdf-symbols',async request=>{
+    const {projectId}=readInput(projectParams,request.params);
+    await requireProject(request,projectId);
+    return (await pdfFloors(projectId)).map(({floor,sheet})=>({id:floor.id,name:floor.name,sheet:sheet.sheetNumber,page:sheet.page}));
+  });
+  async function scanPdf(request:FastifyRequest,allow:boolean,writing=false){
+    const {projectId,floorId}=readInput(projectParams.extend({floorId:uuid}),request.params);
+    const actor=await requireProject(request,projectId);
+    const canEdit=actor.role==='admin'||actor.canReviewDrawings;
+    if((allow||writing)&&!canEdit)throw new RequestError(403,'Ask a drawing reviewer to classify symbols.');
+    const mapped=await pdfFloors(projectId);
+    const target=mapped.find(r=>r.floor.id===floorId);
+    if(!target)throw new RequestError(409,'Refresh the linked floor plans.');
+    const {floor,sheet,file}=target,sheetId=sheet.id;
+    if(floor.sourceChecksum!==file.sha256||floor.sourceVersion!==target.version)
+      throw new RequestError(409,'The PDF source changed. Relink this floor before scanning.');
+    const [cal]=await db.select().from(floorCalibrations).where(and(eq(floorCalibrations.floorId,floorId),
+      eq(floorCalibrations.mappingVersion,floor.mappingVersion),eq(floorCalibrations.sourcePageId,sheetId)))
+      .orderBy(desc(floorCalibrations.id)).limit(1);
+    if(!cal||cal.transform.status!=='confirmed'||cal.transform.sourcePageId!==sheetId||
+      cal.transform.sourceVersion!==floor.sourceVersion||!cal.verification.passed||
+      !(cal.verification.errorMm<=gridToleranceMm)||!(cal.transform.scale>0&&Number.isFinite(cal.transform.scale)))
+      throw new RequestError(422,'Confirm the floor calibration within 2 mm before recognition.');
+    const boundary=floorBoundary(floor);
+    const area=boundary.area;
+    for(const other of mapped.filter(r=>r.sheet.id===sheetId&&r.floor.id!==floorId)){
+      const b=floorBoundary(other.floor).area;
+      if(!area||!b||!validFixtureArea(b)||area.left<b.right&&area.right>b.left&&area.top<b.bottom&&area.bottom>b.top)
+        throw new RequestError(422,'Mark separate, non-overlapping areas for each floor on this shared sheet.');
+    }
+    if(area&&!validFixtureArea(area))throw new RequestError(422,'Review the floor boundary.');
+    const bytes=await requireStorage().read(file.storageKey);
+    if(!bytes||digest(bytes)!==file.sha256)throw new RequestError(409,'PDF changed. Reload the floor.');
+    const width=3072,ratio=width/Math.max(sheet.widthPoints,sheet.heightPoints);
+    const [page]=await renderAiPages({bytes,pages:[sheet.page],width,vectors:true});
+    if(!page?.image||page.number!==sheet.page)throw new RequestError(422,'Unable to render this page.');
+    const left=(area?.left??0)*sheet.widthPoints,right=(area?.right??1)*sheet.widthPoints;
+    const top=(area?.top??0)*sheet.heightPoints,bottom=(area?.bottom??1)*sheet.heightPoints;
+    const inside=(x:number,y:number)=>x>=left&&x<=right&&y>=top&&y<=bottom;
+    const lines=(page.lines??[]).filter(([x,y,u,v])=>inside(x,y)&&inside(u,v));
+    const viewport='pdf-'+floorId;
+    const g:Scan & {viewport:string}={layout:'PDF '+sheet.page,viewport,mmPerPoint:cal.transform.scale,
+      marks:[],skipped:0,walls:[],unclassified:{symbols:[],types:[],overflow:0}};
+    lineSymbols(g,lines.map(l=>['PDF vector',...l]));
+    await rasterSymbols(g,page.image,ratio,[left,top,right,bottom].map(n=>n*ratio));
+    // Include calibration residual in the same physical error budget.
+    for(const s of g.unclassified.symbols)if(s.error!=null)s.error+=cal.verification.errorMm;
+    const sha=hashText(JSON.stringify([file.sha256,sheet.page,floor.mappingVersion,cal.id,boundary]));
+    const report=await recognize(db,g,{actorId:actor.id,projectId,sheetId,sha,allow,advisor});
+    return {actor,sheetId,canEdit,viewport,report,g,width:Math.ceil(sheet.widthPoints*ratio)/ratio,height:Math.ceil(sheet.heightPoints*ratio)/ratio,preview:writing?undefined:page.image.toString('base64'),
+      world:report?.rows.map(r=>sheetToWorldRaw(r.point,cal.transform))};
+  }
+  app.post('/api/projects/:projectId/pdf-symbols/:floorId/scan',async request=>{
+    const input=writeInput(requestSchema.extend({recognize:z.boolean()}).strict(),request);
+    const {canEdit,viewport,report,g,preview,width,height,world}=await scanPdf(request,input.recognize);
+    return {canEdit,viewport,report,g,preview,width,height,world};
+  });
+  async function reviewSymbol(request:FastifyRequest,pdf:boolean){
     const input=writeInput(requestSchema.extend({pin:z.string().length(64),viewport:z.string().min(1).max(256),
       handle:z.string().min(1).max(128),code:z.string().max(16),version:z.number().int().nonnegative()}).strict(),request);
-    const {reports,actor,sheetId,geometry,additional}=await loadArchitecture(request,true);
-    const report=reports.get(input.viewport);
+    const target=pdf?await scanPdf(request,false,true):await loadArchitecture(request,true);
+    const {actor,sheetId}=target;
+    const report='reports' in target?target.reports.get(input.viewport):target.report;
+    const unique='reports' in target?
+      [target.geometry,...target.additional.map(v=>v.geometry)].filter(v=>v?.viewport===input.viewport).length===1:
+      target.viewport===input.viewport;
     const row=report?.rows.find(r=>r.handle===input.handle);
-    if(!report||report.pin!==input.pin||!row||row.status==='Invalid anchor'||
-      [geometry,...additional.map(v=>v.geometry)].filter(v=>v?.viewport===input.viewport).length!==1)
-      throw new RequestError(409,'DWG anchor changed. Refresh the floor.');
+    if(!unique||!report||report.pin!==input.pin||!row||row.status==='Invalid anchor')
+      throw new RequestError(409,'Source anchor changed. Refresh the floor.');
     if(input.code!=='IGNORE'&&!Object.hasOwn(symbolCatalog,input.code))throw new RequestError(422,'Choose a supported symbol.');
     const {handle,viewport,code,pin}=input;
     return db.transaction(async tx=>{
@@ -321,7 +394,9 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       await tx.insert(t).values({sheetId,source:pin,viewport,handle,code,version:input.version+1,actorId:actor.id});
       return {version:input.version+1};
     });
-  });
+  }
+  app.post('/api/projects/:projectId/architecture/:sheetId/symbol-review',request=>reviewSymbol(request,false));
+  app.post('/api/projects/:projectId/pdf-symbols/:floorId/symbol-review',request=>reviewSymbol(request,true));
   app.post('/api/projects/:projectId/architecture/:sheetId/engineering',async request=>{
     const input=writeInput(requestSchema.extend({
       source:z.string().length(64),version:z.number().int().min(0).max(2147483646),

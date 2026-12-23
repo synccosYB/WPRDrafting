@@ -7,7 +7,7 @@ for(const [id,service] of Object.entries(systems)){
   for(const code of [...service.codes,service.root])if(code)tradesByCode.set(code,id.split('-')[0]!);
 }
 export const symbolCatalog=Object.fromEntries([...tradesByCode].map(([code,trade])=>[code,trade+' · '+names[code]]));
-export type SymbolInput={symbols:{handle:string;point:XY;kind:number;room?:string}[];types:{name:string;layer:string;image:string}[];overflow:number};
+export type SymbolInput={symbols:{handle:string;point:XY;kind:number;room?:string;source?:"vector"|"raster";error?:number|null}[];types:{name:string;layer:string;image:string}[];overflow:number};
 export type Classification={id:string;code:string;certainty:'clear'|'uncertain'|'unknown'};
 export type Review={handle:string;code:string;version:number};
 export function reconcileSymbols(g:Geometry,data:SymbolInput,items:Classification[],reviews:Review[],pin:string,state:string){
@@ -27,14 +27,16 @@ export function reconcileSymbols(g:Geometry,data:SymbolInput,items:Classificatio
     const type=data.types[s.kind]!;
     const hint=byKind.get(String(s.kind)),review=decisions.get(s.handle);
     const code=review?.code??hint?.code??'UNKNOWN',trade=tradesByCode.get(code);
-    const base={kind:s.kind,handle:s.handle,point:s.point,name:type.name,layer:type.layer,code,trade,
+    const held=!!s.source&&(s.error==null||!Number.isFinite(s.error)||s.error>gridToleranceMm);
+    const base={held,source:s.source,error:s.error,kind:s.kind,handle:s.handle,point:s.point,name:type.name,layer:type.layer,code,trade,
       version:review?.version??0,certainty:hint?.certainty??'unknown'};
     if(repeated.has(s.handle)||!Number.isFinite(g.mmPerPoint)||g.mmPerPoint<=0||
       !Number.isFinite(s.point.x)||!Number.isFinite(s.point.y))return {...base,status:'Invalid anchor'};
     if(code==='IGNORE')return {...base,status:'Excluded'};
+    if(held)return {...base,status:review?'Type saved · position held':'Check position'};
     if(!trade)return {...base,status:'Unknown'};
     const layer=type.layer.split(/[-_]/)[0]!;
-    if(!review&&(type.name.startsWith('Circle R ')||['P','M','E','FP','F'].includes(layer)&&(layer==='F'?'FP':layer)!==trade||hint?.certainty!=='clear'))
+    if(!review&&(s.source||type.name.startsWith('Circle R ')||['P','M','E','FP','F'].includes(layer)&&(layer==='F'?'FP':layer)!==trade||hint?.certainty!=='clear'))
       return {...base,status:'Check type'};
     const near=(p:XY)=>Math.hypot(p.x-s.point.x,p.y-s.point.y)*g.mmPerPoint<=gridToleranceMm;
     const existing=[...physical,...accepted].find(m=>m.trade===trade&&near(m.point));

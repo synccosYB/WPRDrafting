@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {clarificationQueue,type Register} from '../../../src/domain/clarifications.ts';
-import {api} from './api.ts';
+import {api,useLoad} from './api.ts';
 import {generateView} from './generate-view.ts';
 import {buildingSources,describeDraft,floorLabel,sourceKey,type BuildingFloor,type ViewInfo} from '../../../src/domain/building-generation.ts';
 import {disciplines,type Sheet} from '../../../src/domain/architecture.ts';
@@ -14,6 +14,17 @@ const message=(e:unknown)=>e instanceof Error?e.message:'Could not read the DWG.
 export function TradeProgress({stages}:{stages:boolean[]}){
   return <div className="trade-progress">{disciplines.map((name,i)=><span key={name}
     className={stages[i]===false?'held':stages[i]?'drawn':''}>{name} · {stages[i]===false?'Blocked':stages[i]?'Drawn':i===stages.length?'Generating':'Queued'}</span>)}</div>;
+}
+
+export function BuildingLauncher({projectId,floors}:{projectId:string;floors:BuildingFloor[]}){
+  const base='/projects/'+encodeURIComponent(projectId);
+  const path=base+'/architecture';
+  const list=useLoad<Sheet[]>(path);
+  if(list.error)return <p role="alert">{list.error.message} <button onClick={list.reload}>Retry loading plans</button></p>;
+  if(!list.data)return <button disabled>Generate Complete Building · Loading plans…</button>;
+  return <BuildingRun path={path} sheets={list.data} floors={floors} review={(sheet,viewport)=>{
+    location.assign(base+'?'+new URLSearchParams({tab:'drafting',sheet,viewport}));
+  }}/>;
 }
 
 export function BuildingRun({path,sheets,floors,review}:Props){
@@ -40,6 +51,10 @@ export function BuildingRun({path,sheets,floors,review}:Props){
     if(!dialog.current?.open)dialog.current?.showModal();
     advance(0);update(undefined);show([]);file('');stamp(new Date().toLocaleString());
     try{
+      if(!sources.length){
+        add({label:'No eligible architectural DWG',reason:'Open Plans, include an architectural DWG, mark it as a floor plan and confirm its A-series sheet number and floor title.'});
+        return;
+      }
       for(const [i,{sheet,ambiguous}] of sources.entries()){
         if(signal.aborted)return;
         const prefix='DWG '+(i+1)+' of '+sources.length+' · '+sheet.number;
@@ -52,6 +67,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           if(scan.sheet.id!==sheet.id||sourceKey(scan.sheet)!==sourceKey(sheet))throw Error('Source changed. Reload plans.');
         }catch(e){if(signal.aborted)return;add({label:sheet.number,reason:message(e)});continue}
         const linked=floors.filter(f=>f.linkedSheet===sheet.id);
+        if(!scan.views.length)add({label:sheet.number,reason:'No floor views found. Check the layout and floor assignment in Plans.'});
         for(const [j,view] of scan.views.entries()){
           if(signal.aborted)return;
           const {viewport,title}=view;
@@ -112,12 +128,12 @@ export function BuildingRun({path,sheets,floors,review}:Props){
   const label=progress?'Building progress':count?'Generated drawings':'Generation blocked';
   return <section className="drafts panel" aria-label="Building generation" style={{overflowWrap:'anywhere',marginBottom:12}}>
     <div className="drafts-head"><h2>All floors · four disciplines</h2>
-      <button type="button" onClick={()=>progress?dialog.current?.showModal():void run()}>{progress?'View progress':rows.length?'Resume Drafting':'Generate Complete Building'}</button>
+      <button type="button" onClick={()=>progress?dialog.current?.showModal():void run()}>{progress?'View progress':rows.length&&sources.length?'Resume Drafting':'Generate Complete Building'}</button>
       {!progress&&!!rows.length&&<button type="button" className="secondary" onClick={()=>dialog.current?.showModal()}>View results</button>}
     </div>
     <small>DWG first. For drawing reviewers, new unmatched symbols use billable AI recognition. Saved matches are reused.</small>
     <p>{sources.length} DWG layouts · {disciplines.join(' · ')}{duplicates?' · '+duplicates+' duplicate uploads grouped':''}</p>
-    <p role="status">{progress||(!rows.length?'Keep this page open during generation.':'Last run · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
+    <p role="status">{progress||(!sources.length?'No qualifying DWG yet. Open generation to see setup steps.':!rows.length?'Keep this page open during generation.':'Last run · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
     <dialog className="building-results" ref={dialog} aria-label="Building progress and drawings">
       <div className="drafts-head"><h2>{label}</h2>
         {download&&<a className="button-link" download="WPR-building-preliminary.html" href={download}>Download {count} sheets</a>}
@@ -135,6 +151,8 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           <p>{symbols} symbols to check · {questions} questions · {waiting} awaiting review · {result.incomplete?'Check coordination · ':''}{result.conflicts} conflicts · {result.paths} path holds · {result.engineering} sizing holds</p></>}
         {sheet&&viewport&&result&&<button type="button" className="secondary" disabled={!!progress} onClick={()=>{dialog.current?.close();review(sheet,viewport)}}>{questions?'Answer questions':'Review floor'}</button>}
       </div>)}
+      {!!holds&&<a className="button-link" href={path.replace(/\/architecture$/,'?tab=drafting#pdf-symbols')}>Review PDF symbols</a>}
+      {!!holds&&<a className="button-link primary" href={path.replace(/architecture$/,'plans')}>Open plans and fix setup</a>}
       {!!holds&&<p>Check <a href={path.replace(/\/architecture$/,'/plans')}>Plans</a> for missing floor assignments or source geometry.</p>}
       {!progress&&<button type="button" onClick={()=>void run()}>Resume Drafting</button>}
     </dialog>

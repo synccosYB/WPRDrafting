@@ -82,9 +82,9 @@ const rules: [string,RegExp,Tasks][] = [
 ];
 export type Sheet = {id:string;number:string;floor:string;layout:string;sha:string;page:number};
 export function architectural(number:string|null,name:string,sha:string|null,purpose:string){
-  return !!sha && /^[a-f0-9]{64}$/i.test(sha) && /^A-?\d{2,4}(?:\.\d+)?$/i.test(number?.trim()??'')
+  return !!sha && /^[a-f0-9]{64}$/i.test(sha) && /^A-?\d{2,4}(?:[.-]\d+)?$/i.test(number?.trim()??'')
     && purpose==='floor_plan' && /\.dwg$/i.test(name)
-    && /(?:\bARCH(?:ITECTURAL)?\b|\bA-?\d{2,4}\b)/i.test(name)
+    && /(?:\bARCH(?:ITECTURAL)?\b|(?:^|[^A-Z0-9])A-?\d{2,4}(?![A-Z0-9]))/i.test(name)
     && !/\b(?:PLUMBING|MECHANICAL|ELECTRICAL|SPRINKLER|MEP|[MPES]-?\d{2,4})\b/i.test(name);
 }
 export type Region={supplemental?:boolean;layers?:string[];printed:{handle:string;sqft:number}[];rings:Point[][];area:number;curved:boolean;curveError?:number;doors:{handle:string;width:number;error?:number}[];walls:string[]};

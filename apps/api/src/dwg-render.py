@@ -1123,6 +1123,27 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
     ]
     walls, marks, groups = [], [], {}
     unknown, pictures, overflow = [], {}, 0
+    strokes=[]
+    def collect(part,layer):
+        nonlocal overflow
+        if not re.match(r"^(P|M|E|FP|F|A|I)[-_]",layer) or re.search(r"TEXT|ANNO|HATCH|DIM|GRID|DOOR|FURN|WIND",layer):
+            return
+        if part.dxftype()=="LINE":
+            pts=[part.dxf.start,part.dxf.end]
+        elif part.dxftype()=="ARC":
+            from itertools import islice
+            pts=list(islice(part.flattening(0.01),130))
+            if len(pts)>129:
+                return
+        else:
+            return
+        for start,end in zip(pts,pts[1:]):
+            a,b=project(Vec2(start)),project(Vec2(end))
+            if a and b and math.hypot(a["x"]-b["x"],a["y"]-b["y"])*mm_per_point<=2200:
+                if len(strokes)>=30000:
+                    overflow+=1
+                    return
+                strokes.append([layer[:100],a["x"],a["y"],b["x"],b["y"]])
     wall_handles=[]
     def mark(trade, code, point, handle, source, mode):
         marks.append(dict(trade=trade, code=code, point=point, handle=handle,
@@ -1139,11 +1160,17 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
             pictures[key]=dict(name=label[:140],layer=entity.dxf.layer.upper()[:100],image=symbol_picture(entity,visible))
         unknown.append(dict(handle=entity.dxf.handle,point=point,kind=list(pictures).index(key)))
 
-    for e in drawing.modelspace().query("LINE INSERT CIRCLE LWPOLYLINE"):
+    for e in drawing.modelspace().query("LINE INSERT CIRCLE LWPOLYLINE ARC"):
         if not visible(e):
             continue
         layer = e.dxf.layer.upper()
         wall=bool(re.fullmatch(r"(?:I|A|S)[-_](?:WALLS?|COLS|GLAZ|SHAFT)(?:[-_](?:FULL|EXST|NEW))?",layer))
+        if not wall and e.dxftype() in ("LINE","ARC","LWPOLYLINE"):
+            for part in e.virtual_entities() if e.dxftype()=="LWPOLYLINE" else [e]:
+                collect(part,layer)
+            continue
+        if e.dxftype()=="ARC":
+            continue
         if e.dxftype()=="LWPOLYLINE":
             if wall:
                 for part in e.virtual_entities():
@@ -1270,7 +1297,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         if len(m.pop("_touch",()))!=1:
             m.pop("face",None)
             m.pop("flush",None)
-    return dict(layout=layout.name,mmPerPoint=mm_per_point,walls=walls,wallHandles=wall_handles,marks=marks,skipped=skipped,unclassified=dict(symbols=unknown,types=list(pictures.values()),overflow=overflow))
+    return dict(layout=layout.name,mmPerPoint=mm_per_point,walls=walls,wallHandles=wall_handles,marks=marks,skipped=skipped,strokes=strokes,unclassified=dict(symbols=unknown,types=list(pictures.values()),overflow=overflow))
 
 def layer_visible(drawing, entity, frozen):
     layer = entity.dxf.layer

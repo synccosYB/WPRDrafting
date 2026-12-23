@@ -1,3 +1,4 @@
+import {lineSymbols} from './line-symbols.ts';
 import { acceptanceToleranceMm } from '../../../src/domain/plan-acceptance.ts';
 import { MM_PER_PDF_POINT } from '../../../src/domain/calibration.ts';
 import { execFile } from 'node:child_process';
@@ -43,6 +44,7 @@ export function verifyCadPreview(cad:CadSheet[],pages:readonly {widthPoints:numb
 }
 
 const drawing = z.object({
+  strokes:z.array(z.tuple([z.string(),z.number(),z.number(),z.number(),z.number()])).max(30000).optional(),
   unclassified:z.object({
     symbols:z.array(z.object({handle:z.string().min(1).max(128),point,room:z.string().optional(),kind:z.number().int().nonnegative()})).max(2000),
     types:z.array(z.object({name:z.string().max(140),layer:z.string().max(100),image:z.string().max(32000)})).max(96),
@@ -99,7 +101,12 @@ async function processCad(bytes: Buffer, sha256: string, scan:boolean|'architect
     });
     if(scan){
       if((await stat(info)).size>10*1024*1024)throw new RequestError(422,'Too many fixture symbols.');
-      return hits.parse(JSON.parse(await readFile(info,'utf8')));
+      const result=hits.parse(JSON.parse(await readFile(info,'utf8')));
+      for(const g of result.drawings??[]){
+        if(g.strokes&&g.unclassified)lineSymbols({...g,unclassified:g.unclassified},g.strokes);
+        delete g.strokes;
+      }
+      return result;
     }
     if ((await stat(pdf)).size > 100 * 1024 * 1024 || (await stat(info)).size > 10 * 1024 * 1024) {
       throw new RequestError(422, 'The plotted drawing is too large. Export fewer layouts and try again.');

@@ -73,7 +73,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
       registerDrawingReview(api, accounts.db);
       registerWprRules(api, accounts.db, runtime);
       registerRuleValidation(api, accounts.db, runtime);
-      await registerPlans(api, accounts.db, planStorage);
+      await registerPlans(api, accounts.db, planStorage,coordinationAdvisor);
     });
   }
   app.get('/health', async () => ({ status: 'ok' }));

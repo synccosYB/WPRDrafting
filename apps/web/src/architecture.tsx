@@ -1,3 +1,5 @@
+import {SourceRecognition} from './source-recognition.tsx';
+import {PdfSymbols} from './pdf-symbols.tsx';
 import {BuildingRun} from './building-run.tsx';
 import type {BuildingFloor} from '../../../src/domain/building-generation.ts';
 import {Requirements} from './building-requirements.tsx';
@@ -38,6 +40,7 @@ export function Architecture({projectId,guided=false,floors=[]}:{projectId:strin
           {list.data.map(s=><option key={s.id} value={s.id}>{s.number} · {s.floor} · {s.sha.slice(0,8)}</option>)}
         </select>
       </label></div>}</>}
+    {guided&&<PdfSymbols base={'/projects/'+encodeURIComponent(projectId)}/>}
     {selected&&<Review initialViewport={focus} guided={guided} sheets={list.data??[]} key={selected.id+":"+visit} path={path+'/'+selected.id}/>}
   </section>;
 }
@@ -90,6 +93,8 @@ function Review({path,sheets,guided,initialViewport}:{path:string;sheets:Sheet[]
   const traced=spaces(data);
   const {sheet,areas,common,disciplines,unmatched}=data;
   return <>
+    {data.geometry?.viewport&&data.geometry.title&&<SourceRecognition key={data.geometry.viewport} path={path} viewport={data.geometry.viewport}
+      title={data.geometry.title} marks={data.geometry.marks} canEdit={state.data.register.canEdit} source={state.data.register.source} version={register.version}/>}
     <Requirements updated={updated} source={state.data} sheets={sheets} path={path.slice(0,path.lastIndexOf("/"))}/>
     {views.length>1&&<>
       <label className="form-field">Drawing view
@@ -330,6 +335,7 @@ function TradeDraft({geometry,sheet,index,register,prompts,labels}:{labels:RoomL
     </details>}
     <details><summary>Route review</summary>
       {plan.routing.branches.map((b,i)=><p key={i}>{b.service} · {b.from} → {b.to} · {b.nearWallMm!==undefined?'Hold · '+b.nearWallMm.toFixed(3)+' mm to wall'+(b.wallEnds?.length?' · End '+b.wallEnds.join(', '):'')+(b.interiorHold?' · Check bends':''):b.crossings.length+' wall contacts'}</p>)}
+      <p>Missing service connections {plan.routing.missingServices.join(', ')||'—'}</p>
       <p>Unrouted handles {plan.routing.omitted.join(', ')||'—'}</p>
       <p>Outside scope {plan.routing.skipped.join(', ')||'—'}</p>
     </details>

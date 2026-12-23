@@ -7,7 +7,7 @@ import {disciplines,type Sheet} from '../../../src/domain/architecture.ts';
 import {buildingIndex,preliminaryDocument,preliminaryPages} from '../../../src/domain/trade-drawing.ts';
 
 type Manifest={register:Register;sheet:Sheet;source:string;version:number;views:ViewInfo[]};
-type Row={label:string;sheet?:string;viewport?:string;reason?:string;questions?:number;waiting?:number;result?:ReturnType<typeof describeDraft>};
+type Row={label:string;sheet?:string;viewport?:string;reason?:string;questions?:number;waiting?:number;symbols?:number;result?:ReturnType<typeof describeDraft>};
 type Props={path:string;sheets:Sheet[];floors:BuildingFloor[];review:(id:string,viewport:string)=>void};
 const message=(e:unknown)=>e instanceof Error?e.message:'Could not read the DWG. Retry this run.';
 
@@ -105,13 +105,13 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           const notify=(m:string)=>{if(!signal.aborted)report(prefix+' · '+title+' · '+viewport+' · '+m)};
           update(undefined);notify('Reading '+view.dimensions+' dimensions');
           try{
-            const set=await generateView(url,scan.source,primary?scan.version:0,viewport,signal,update,notify);
+            const set=await generateView(url,scan.source,primary?scan.version:0,viewport,signal,update,notify,scan.register.canEdit);
             if(signal.aborted)return;
             if(set.sha!==sheet.sha)throw Error('Source changed. Refresh plans.');
             const result=describeDraft(set);
             if(result.count)pages.push(new Blob([preliminaryPages(set)]));
             const q=clarificationQueue(primary?set.activeQuestions:[],scan.register);
-            add({...row,result,questions:q.ready.length,waiting:q.waiting.length});
+            add({...row,result,symbols:set.recognition?.pending??0,questions:q.ready.length,waiting:q.waiting.length});
           }catch(e){if(signal.aborted)return;add({...row,reason:message(e)})}
         }
       }
@@ -144,6 +144,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
       <button type="button" onClick={()=>progress?dialog.current?.showModal():void run()}>{progress?'View progress':'Generate Complete Building'}</button>
       {!progress&&!!rows.length&&<button type="button" className="secondary" onClick={()=>dialog.current?.showModal()}>View results</button>}
     </div>
+    <small>DWG first. For drawing reviewers, new unmatched symbols use billable AI recognition. Saved matches are reused.</small>
     <p>{sources.length} DWG layouts · {disciplines.join(' · ')}{duplicates?' · '+duplicates+' duplicate uploads grouped':''}</p>
     <p role="status">{status||(!sources.length?'No qualifying DWG yet. Open generation to see setup steps.':!rows.length?'Keep this page open during generation.':'Last run · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
     <dialog className="building-results" ref={dialog} aria-label="Building progress and drawings">
@@ -156,13 +157,14 @@ export function BuildingRun({path,sheets,floors,review}:Props){
       {stages&&<TradeProgress stages={stages}/>}
       {download&&<iframe title="Generated building drawings" sandbox="" src={download}/>}
       <p>Run started {started}. {progress?'Saved stages are reusable.':'Review the details below. After correcting a source, generate again to reuse valid saved stages.'}</p>
-      {rows.map(({label,sheet,viewport,result,reason,questions,waiting},i)=><div key={i} style={{borderTop:'1px solid #cad8e1',paddingBlock:8,overflowWrap:'anywhere'}}>
+      {rows.map(({label,sheet,viewport,result,reason,questions,waiting,symbols},i)=><div key={i} style={{borderTop:'1px solid #cad8e1',paddingBlock:8,overflowWrap:'anywhere'}}>
         <strong>{label}</strong> {result&&<>· {result.count}/{disciplines.length} sheets · R{result.revision}</>}
         {reason&&<p>{reason}</p>}
         {result&&<><TradeProgress stages={disciplines.map(d=>!result.missing.includes(d))}/>
-          <p>{questions} questions · {waiting} awaiting review · {result.incomplete?'Check coordination · ':''}{result.conflicts} conflicts · {result.paths} path holds · {result.engineering} sizing holds</p></>}
+          <p>{symbols} symbols to check · {questions} questions · {waiting} awaiting review · {result.incomplete?'Check coordination · ':''}{result.conflicts} conflicts · {result.paths} path holds · {result.engineering} sizing holds</p></>}
         {sheet&&viewport&&<button type="button" className="secondary" disabled={!!progress} onClick={()=>{dialog.current?.close();review(sheet,viewport)}}>{reason?'Inspect view':questions?'Answer questions':'Review floor'}</button>}
       </div>)}
+      {!!holds&&<a className="button-link" href={path.replace(/\/architecture$/,'?tab=drafting#pdf-symbols')}>Review PDF symbols</a>}
       {!!holds&&<a className="button-link primary" href={path.replace(/architecture$/,'plans')}>Open plans and fix setup</a>}
       {!!holds&&<p>Check <a href={path.replace(/\/architecture$/,'/plans')}>Plans</a> for missing floor assignments or source geometry.</p>}
 

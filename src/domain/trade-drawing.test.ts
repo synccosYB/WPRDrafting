@@ -60,3 +60,13 @@ test('wall-band plumbing stays held without becoming a transit hub',()=>{
   assert.ok(plan.checks.some(c=>c.ends.some(e=>e.handle==='1')));
   assert.deepEqual(plan.routing.omitted,[]);
 });
+
+test('wall-band first handle remains a leaf, service holds do not double-count physical omissions',()=>{
+  const g:Geometry={...data,mmPerPoint:1,walls:[[{x:10,y:2},{x:10,y:50}]],
+    marks:[10,0,20].map((x,i)=>({handle:String(i),point:{x,y:0},code:'SK',mode:'block',trade:'P',source:'sink'}))};
+  const plan=drawTrade(g,0,sheet)!;
+  assert.equal(plan.routing.branches.some(b=>b.from==='0'),false);
+  assert.deepEqual(plan.routing.omitted,[]);
+  assert.ok(plan.routing.missingServices.includes('P-HW 0'));
+  assert.ok(plan.routing.holds.some(h=>h.includes('water heater')));
+});

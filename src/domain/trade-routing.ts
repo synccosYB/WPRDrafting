@@ -283,9 +283,9 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
   // Avoid making a refuse room a transit hub just because its tag sorts first.
   // Still account for the head and its unresolved service entry.
   // A wall-band insertion remains a terminal, never a shortcut through a wall.
-  // Retain the original topology for saved or previewed plumbing entries.
-  const pinned=[...Object.keys(answers),...Object.keys(preview)].some(k=>k.startsWith('P/entry/'));
-  const wallDevices=new Set(trade==='P'&&targets.length<=150&&!pinned?
+  // A saved entry cannot authorize a wall-band terminal as a junction.
+
+  const wallDevices=new Set(trade==='P'&&targets.length<=250&&targets.length*g.walls.length<=3000000?
     targets.filter(m=>proximity([m.point,m.point],g)!==undefined):[]);
   const leaf=(m:Terminal)=>wallDevices.has(m)||trade==='FP'&&m.mode==='concept'&&/^REFUSE$/i.test(m.source.trim());
   if(trade==='FP')targets.sort((a,b)=>Number(leaf(a))-Number(leaf(b)));
@@ -311,8 +311,9 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
       if(assigned.size<targets.length)holds.push('Assign remaining terminals to the correct '+system.supply+'.');
     }
     if(!tree.length&&targets.length&&!direct){
-      tree.push(targets[0]!);
-      remaining.delete(targets[0]!);
+      const seed=targets.length===2?targets[0]:targets.find(m=>!leaf(m));
+      if(seed){tree.push(seed);remaining.delete(seed)}
+      else holds.push('No safe transit terminal. Confirm the supply location.');
     }
     while(remaining.size&&tree.length){
       let edge:{a:Terminal;b:Terminal;length:number}|undefined;
@@ -399,7 +400,7 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
   const near=branches.filter(b=>b.nearWallMm!==undefined).length;
   if(near)holds.push(near+' paths within the wall uncertainty band.');
   if(conflicts)holds.push(conflicts+' wall contacts require review.');
-  if(omitted.length)holds.push(omitted.length+' unrouted terminals.');
+
   if(suggested.size)holds.push('SIMULATION ONLY - unconfirmed points and entries.');
   if(applied.size)holds.push("Reviewer inputs applied. Check elevations and independent 2 mm controls before sign-off.");
   const assignments=roots.length>1&&!oversized?
@@ -425,6 +426,7 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
   });
   const drawn=new Set(result.branches.flatMap(b=>[b.from,b.to]));
   result.omitted=targets.filter(m=>!drawn.has(m.handle)).map(m=>m.handle);
+  if(result.omitted.length)holds.push(result.omitted.length+' unrouted terminals.');
   result.conflicts=result.branches.reduce((n,b)=>n+b.crossings.length,0);
   return result;
 }

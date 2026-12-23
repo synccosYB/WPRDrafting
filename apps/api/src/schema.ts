@@ -468,7 +468,7 @@ export const coordinationAiRuns=pgTable('coordination_ai_runs',{
 export const coordinationAiResults=pgTable('coordination_ai_results',{
   runId:uuid('run_id').primaryKey().references(()=>coordinationAiRuns.id),
   status:text({enum:['succeeded','failed']}).notNull(),
-  advice:jsonb().$type<import('./coordination-advisor.ts').CoordinationAdvice>(),
+  advice:jsonb().$type<import('./coordination-advisor.ts').CoordinationAdvice | import('./coordination-advisor.ts').SymbolAdvice>(),
   providerRequestId:text('provider_request_id'),
   inputTokens:integer('input_tokens'),
   outputTokens:integer('output_tokens'),
@@ -506,3 +506,10 @@ export const draftRuns=pgTable('draft_runs',{
   fingerprint:text().notNull(),
   stages:jsonb().notNull().$type<import('../../../src/domain/trade-drawing.ts').DraftStage[]>(),
 },t=>[primaryKey({columns:[t.sheetId,t.viewport]})]);
+
+export const symbolReviews=pgTable('symbol_reviews',{
+  sheetId:uuid('sheet_id').notNull().references(()=>planSheets.id,{onDelete:'cascade'}),
+  source:text().notNull(),viewport:text().notNull(),handle:text().notNull(),
+  version:integer().notNull(),code:text().notNull(),
+  actorId:uuid('actor_id').notNull().references(()=>users.id),createdAt:createdAt()
+},t=>[primaryKey({columns:[t.sheetId,t.source,t.viewport,t.handle,t.version]})]);

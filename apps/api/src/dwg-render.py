@@ -1055,6 +1055,40 @@ def ownership_paths(group, marks, scale):
 
 # Visible block references and traced rooms are separate evidence classes.
 # Only drawing proposals use these records. They never enter approved placements.
+def symbol_picture(insert,visible):
+    # Isolated block thumbnail only. No sheet title, coordinates or surrounding plan.
+    from PIL import Image,ImageDraw
+    from io import BytesIO
+    import base64
+    from itertools import islice
+    from ezdxf.path import make_path
+    try:
+        paths=[]
+        parts=insert.virtual_entities() if insert.dxftype()=="INSERT" else [insert]
+        for part in islice(parts,96):
+            if part.dxftype() not in ("LINE","ARC","CIRCLE","LWPOLYLINE","POLYLINE") or not visible(part):
+                continue
+            pts=[(v.x,v.y) for v in islice(make_path(part).flattening(0.05,segments=8),129)]
+            if len(pts)>128:
+                return ""
+            if len(pts)>1:
+                paths.append(pts)
+        if not paths:
+            return ""
+        xs,ys=zip(*(p for row in paths for p in row))
+        x,y=min(xs),max(ys)
+        factor=116/max(max(xs)-x,y-min(ys))
+        image=Image.new("L",(128,128),255)
+        pen=ImageDraw.Draw(image)
+        for row in paths:
+            pen.line([((u-x)*factor+6,(y-v)*factor+6) for u,v in row],fill=0,width=2)
+        buf=BytesIO()
+        image.save(buf,format="PNG")
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        return ""
+
+
 def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
     from shapely.geometry import Polygon
     from shapely.ops import polylabel
@@ -1093,6 +1127,28 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         ("FP", "SP", r"\bSPRINKLER(?: HEAD)?\b"),
     ]
     walls, marks, groups = [], [], {}
+    unknown, pictures, overflow = [], {}, 0
+    strokes=[]
+    def collect(part,layer):
+        nonlocal overflow
+        if not re.match(r"^(P|M|E|FP|F|A|I)[-_]",layer) or re.search(r"TEXT|ANNO|HATCH|DIM|GRID|DOOR|FURN|WIND",layer):
+            return
+        if part.dxftype()=="LINE":
+            pts=[part.dxf.start,part.dxf.end]
+        elif part.dxftype()=="ARC":
+            from itertools import islice
+            pts=list(islice(part.flattening(0.01),130))
+            if len(pts)>129:
+                return
+        else:
+            return
+        for start,end in zip(pts,pts[1:]):
+            a,b=project(Vec2(start)),project(Vec2(end))
+            if a and b and math.hypot(a["x"]-b["x"],a["y"]-b["y"])*mm_per_point<=2200:
+                if len(strokes)>=30000:
+                    overflow+=1
+                    return
+                strokes.append([layer[:100],a["x"],a["y"],b["x"],b["y"]])
     wall_handles=[]
     def mark(trade, code, point, handle, source, mode):
         marks.append(dict(trade=trade, code=code, point=point, handle=handle,
@@ -1100,12 +1156,52 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         if len(marks)>5000:
             raise ValueError("Too many trade symbols in this layout.")
 
-    for e in drawing.modelspace().query("LINE INSERT"):
+    def unresolved(entity,point,key,label):
+        nonlocal overflow
+        if len(unknown)>=2000 or (key not in pictures and len(pictures)>=96):
+            overflow+=1
+            return
+        if key not in pictures:
+            pictures[key]=dict(name=label[:140],layer=entity.dxf.layer.upper()[:100],image=symbol_picture(entity,visible))
+        unknown.append(dict(handle=entity.dxf.handle,point=point,kind=list(pictures).index(key)))
+
+    for e in drawing.modelspace().query("LINE INSERT CIRCLE LWPOLYLINE ARC"):
         if not visible(e):
             continue
         layer = e.dxf.layer.upper()
+        wall=bool(re.fullmatch(r"(?:I|A|S)[-_](?:WALLS?|COLS|GLAZ|SHAFT)(?:[-_](?:FULL|EXST|NEW))?",layer))
+        if not wall and e.dxftype() in ("LINE","ARC","LWPOLYLINE"):
+            for part in e.virtual_entities() if e.dxftype()=="LWPOLYLINE" else [e]:
+                collect(part,layer)
+            continue
+        if e.dxftype()=="ARC":
+            continue
+        if e.dxftype()=="LWPOLYLINE":
+            if wall:
+                for part in e.virtual_entities():
+                    if part.dxftype()!="LINE":
+                        continue
+                    a,b=project(Vec2(part.dxf.start)),project(Vec2(part.dxf.end))
+                    if a and b and a!=b:
+                        walls.append([a,b])
+                        wall_handles.append(e.dxf.handle)
+                        if len(walls)>30000:
+                            raise ValueError("Too many wall segments in this layout.")
+            continue
+        if e.dxftype()=="CIRCLE":
+            # Preserve the exact center for exploded circular symbols. Do not
+            # invent an insertion from an arbitrary set of unrelated lines.
+            if e.dxf.handle and re.match(r"^(?:P|M|E|F|FP)[-_]",layer):
+                origin=Vec2(e.ocs().to_wcs(e.dxf.center))
+                center=project(origin)
+                edge=project(origin+Vec2(e.dxf.radius,0))
+                if center and edge:
+                    radius=math.hypot(edge["x"]-center["x"],edge["y"]-center["y"])*mm_per_point
+                    if 5<=radius<=600:
+                        unresolved(e,center,("circle",layer,radius),"Circle R %.3f mm"%radius)
+            continue
         if e.dxftype()=="LINE":
-            if layer in ("I-WALL","A-WALL","S-COLS","A-COLS","S-WALL","A-GLAZ"):
+            if wall:
                 a,b = project(Vec2(e.dxf.start)),project(Vec2(e.dxf.end))
                 if a and b:
                     walls.append([a,b])
@@ -1113,15 +1209,17 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
                     if len(walls)>30000:
                         raise ValueError("Too many wall segments in this layout.")
             continue
-        if not re.match(r"^(P|M|E|FP|F|A|I)[-_]",layer) or e.mcount>1:
+        if e.mcount>1:
             continue
-        point=project(Vec2(e.dxf.insert))
+        point=project(Vec2(e.ocs().to_wcs(e.dxf.insert)))
         if not point:
             continue
         name=re.sub("[^A-Z0-9]+"," ",e.dxf.name.upper())
         if re.search(r"\b(?:HOLDER|ACCESSORY|CONTROLS?|CABINETS?|SCREEN|PAPER|TAG|CLEARANCE|SIGN|LEGEND|NOTE|COVER|DETAIL|FAUCET|VALVE|PIPING|PIPE)\b",name):
             continue
         if re.search(r"\bSWITCH\b",name) and not re.fullmatch(r"(?:E )?(?:LIGHT|LIGHTING) SWITCH",name):
+            if e.dxf.handle:
+                unresolved(e,point,(e.dxf.name,layer),e.dxf.name)
             continue
         for trade,code,pattern in rules:
             if layer.split("-")[0].split("_")[0] not in (trade,"A","I","F" if trade=="FP" else trade):
@@ -1140,24 +1238,31 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
                             lines.append((a,b))
                     marks[-1]["_lines"]=lines
                 if trade=="P" and code in ("SH","WC"):
-                    strokes=[]
+                    insert_strokes=[]
                     for part in e.virtual_entities():
                         if part.dxftype()=="LINE" and visible(part):
-                            strokes.extend((Vec2(part.dxf.start),Vec2(part.dxf.end)))
-                        if len(strokes)>512:
+                            insert_strokes.extend((Vec2(part.dxf.start),Vec2(part.dxf.end)))
+                        if len(insert_strokes)>512:
                             break
-                    if 4<=len(strokes)<=512:
-                        xs,ys=zip(*strokes)
+                    if 4<=len(insert_strokes)<=512:
+                        xs,ys=zip(*insert_strokes)
                         center=project(Vec2((min(xs)+max(xs))/2,(min(ys)+max(ys))/2))
                         if center:
                             marks[-1]["strokeCenter"]=center
                 break
+
+        else:
+            if not e.dxf.handle or re.search(r"\b(?:TITLE|BORDER|LOGO|FURNITURE|CHAIR|TABLE|WINDOW|DOOR|STAIR|DIMENSION|GRID|TEXT|ANNOTATION)\b",name):
+                continue
+            unresolved(e,point,(e.dxf.name,layer),e.dxf.name)
 
     for hit in labels:
         r=hit.get("region")
         if hit.get("annotation") or not r or r["supplemental"]:
             continue
         groups.setdefault(id(r),[]).append(hit)
+    from shapely import STRtree, points
+    anchors=STRtree(points([[s["point"]["x"],s["point"]["y"]] for s in unknown])) if unknown else None
     skipped=0
     for group in groups.values():
         ownership_paths(group,marks,mm_per_point)
@@ -1175,6 +1280,10 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         if not poly.is_valid or poly.is_empty or len(rings[0])>4096:
             skipped+=1
             continue
+        if anchors is not None:
+            for index in anchors.query(poly,predicate="contains"):
+                item=unknown[index]
+                item["room"]=h["handle"] if "room" not in item else ""
         center=polylabel(poly,tolerance=max(0.1,50/mm_per_point))
         if center.distance(poly.boundary)*mm_per_point<300:
             skipped+=1
@@ -1193,7 +1302,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         if len(m.pop("_touch",()))!=1:
             m.pop("face",None)
             m.pop("flush",None)
-    return dict(layout=layout.name,mmPerPoint=mm_per_point,walls=walls,wallHandles=wall_handles,marks=marks,skipped=skipped)
+    return dict(layout=layout.name,mmPerPoint=mm_per_point,walls=walls,wallHandles=wall_handles,marks=marks,skipped=skipped,strokes=strokes,unclassified=dict(symbols=unknown,types=list(pictures.values()),overflow=overflow))
 
 def layer_visible(drawing, entity, frozen):
     layer = entity.dxf.layer

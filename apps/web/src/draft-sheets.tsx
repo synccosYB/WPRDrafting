@@ -1,3 +1,4 @@
+import {SymbolReview} from './symbol-review.tsx';
 import {TradeProgress} from './building-run.tsx';
 import {generateView} from './generate-view.ts';
 import {Engineering} from './engineering.tsx';
@@ -5,7 +6,7 @@ import type {Study} from '../../../src/domain/engineering.ts';
 import {BuildingIntelligence} from './building-intelligence.tsx';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
-import type {assemble} from '../../../src/domain/dwg-building.ts';
+import {assemble} from '../../../src/domain/dwg-building.ts';
 import {disciplines,trades} from '../../../src/domain/architecture.ts';
 import type {Register} from '../../../src/domain/clarifications.ts';
 import {Clarifications} from './clarifications.tsx';
@@ -20,11 +21,12 @@ const svgUrl=(svg:string)=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponen
 const count=(n:number,one:string)=>n+' '+one+(n===1?'':'s');
 
 /** The four first-draft sheets of one floor, next to the things a person still has to check. */
-export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures,retryScan,enableScan,level,register,primary,path,prompts,resume,project,picker}:{
+export function DraftSheets({onStudy,remember,model:initialModel,progress,failed:scanFailures,retryScan,enableScan,level:initialLevel,register,primary,path,prompts,resume,project,picker}:{
   onStudy:(s:Study)=>void;remember:(register:Register)=>void;model:ReturnType<typeof assemble>;progress:string;failed:string[];retryScan:()=>void;enableScan:(value:boolean)=>void;
   level:Level;register:Register;primary:boolean;path:string;prompts:Question[];resume:boolean;project:string;picker:ReactNode
 }){
   const [answers,save]=useState(register);
+  const recognize=useRef(false);
   const [stages,updateStages]=useState<boolean[]>([]);
   const cards=useRef<HTMLDivElement>(null);
   const jump=useRef(false);
@@ -35,9 +37,16 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
   const [phase,notify]=useState('');
   const [blocked,block]=useState(false);
   const [error,fail]=useState('');
-  const viewport=level.source.geometry?.viewport;
+  const viewport=initialLevel.source.geometry?.viewport;
   const version=primary?answers.version:0;
   const set=result?.revision===version?result:undefined;
+  const model=useMemo(()=>{
+    const marks=set?.recognizedMarks;
+    if(!marks)return initialModel;
+    return assemble(initialModel.levels.map(l=>l.id===initialLevel.id&&l.source.geometry?
+      {...l.source,geometry:{...l.source.geometry,marks}}:l.source));
+  },[initialModel,initialLevel.id,set]);
+  const level=model.levels.find(l=>l.id===initialLevel.id)??initialLevel;
   const geometry=level.source.geometry;
   const queue=clarificationQueue(primary?set?.activeQuestions??prompts:[],answers);
   const open=queue.ready;
@@ -85,8 +94,8 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
     const controller=new AbortController();
     fail('');
     updateStages([]);block(false);
-    void generateView(path,answers.source,version,viewport,controller.signal,updateStages,notify).then(data=>{
-      if(!controller.signal.aborted){finish(data);remember(answers)}
+    void generateView(path,answers.source,version,viewport,controller.signal,updateStages,notify,recognize.current).then(data=>{
+      if(!controller.signal.aborted){recognize.current=false;finish(data);remember(answers)}
     }).catch(e=>{
       if(controller.signal.aborted)return;
       block(e instanceof ApiError&&e.status<500&&![408,429].includes(e.status));
@@ -117,7 +126,7 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
   const room=selected?level.spaces.find(r=>r.handles[0]===selected):undefined;
   const pending=set?.schedule?.filter(row=>row.checks.length).length??0;
   const coordination=set?.coordination;
-  const todo=[queue.blocked.length,queue.waiting.length,coordination?.incomplete||coordination?.contacts.length,pending,connectionHolds,held.length,symbols,failed.length,unknown.length,open.length,paths,set?disciplines.length-generated:0].filter(Boolean).length;
+  const todo=[set?.recognition?.pending,queue.blocked.length,queue.waiting.length,coordination?.incomplete||coordination?.contacts.length,pending,connectionHolds,held.length,symbols,failed.length,unknown.length,open.length,paths,set?disciplines.length-generated:0].filter(Boolean).length;
   const stem=set?set.source.replace(/[^A-Za-z0-9_-]+/g,'-')+'-R'+set.revision+'-PRELIMINARY':'';
   const opened=large===undefined?undefined:set?.drawings[large];
   const conflict=coordination?.contacts.find(c=>c.key===focus);
@@ -125,11 +134,11 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
     'viewBox="'+[conflict.point.x-80,conflict.point.y-80,160,160].join(' ')+'"');
   return <section aria-label="First drafts"  className="drafts">
     <div className="drafts-head"><h2>{level.title}</h2>{picker}
-      {!running&&<button type="button" disabled={!viewport} onClick={()=>{jump.current=true;start(true)}}>Generate all 4 disciplines</button>}
+      {!running&&<button type="button" disabled={!viewport} onClick={()=>{recognize.current=answers.canEdit;jump.current=true;start(true)}}>Generate all 4 disciplines</button>}
       {!!generated&&<a className="button-link" download={stem+'.html'} href={file}><Icon k="download"/>Download preliminary set</a>}</div>
     <div className="panel" aria-live="polite" style={{overflowWrap:'anywhere'}}>
       {!viewport?'No usable DWG viewport. Check the source sheet.':error?<><span role="alert">{error}</span> {!blocked&&<button onClick={()=>{fail('');retry(n=>n+1)}}>Retry connection</button>} <a href={project}>Floor setup</a> <a href={project+'/plans'}>Review plans</a></>:
-        !running?'Generate plumbing, mechanical, electrical and sprinkler sheets together. Saved drawing revisions stay unchanged.':
+        !running?'Generate plumbing, mechanical, electrical and sprinkler sheets together. Saved drawing revisions stay unchanged. New unmatched symbols use billable AI for drawing reviewers.':
         !set?(phase||'Reading drawing…'):
         <strong>{generated} of {disciplines.length} preliminary sheets · {paths} paths to check · {open.length} open questions · R{version}</strong>}
     </div>
@@ -137,6 +146,13 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
     {error&&blocked&&!!(failed.length+unknown.length)&&<details><summary>Review dimension holds</summary>
       {[...failed,...unknown].map((c,i)=><p key={i}>CAD {c.handle} · {c.label} · {c.delta===null?'Unreadable':c.delta.toFixed(3)+' mm difference'}</p>)}
     </details>}
+    {set?.recognition&&viewport&&drawable(geometry)&&<>
+      <SymbolReview path={path} viewport={viewport} data={set.recognition} g={geometry} canEdit={answers.canEdit}
+        refresh={()=>{finish(undefined);retry(n=>n+1)}}/>
+      {set.recognition.state==='available'&&answers.canEdit&&<button type="button" onClick={()=>{
+        recognize.current=true;finish(undefined);retry(n=>n+1);
+      }}>Recognize unmatched symbols · billable AI</button>}
+    </>}
     {running&&primary&&<div aria-live="polite">
       {syncError&&<p>{syncError}</p>}
       {changed&&<p>Another reviewer saved changes. Your unsaved input is still here. <button type="button"
@@ -229,6 +245,7 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
         <div className="panel todo"><h3>{todo?count(todo,'thing')+(todo===1?' needs':' need')+' a person':'Review the building checks above'}</h3>
           <p>Clear these before you rely on the sheets.</p>
           {(coordination?.incomplete||!!coordination?.contacts.length)&&<p>Open Plan coordination to compare affected sheets.</p>}
+          {!!set?.recognition?.pending&&<p>Open Symbol recognition to review unmatched DWG blocks.</p>}
           {!!pending&&<p>Open Engineering above to resolve {pending} held room and discipline checks.</p>}
           {!!paths&&<p>{paths} paths need review. Open the holds on each sheet.</p>}
           {set&&generated<disciplines.length&&<p>Missing sheets · {disciplines.filter((_,i)=>!set.drawings[i]).join(', ')}</p>}

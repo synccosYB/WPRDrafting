@@ -1211,7 +1211,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         ("E", "RE", r"\b(?:RECEPTACLE|OUTLET)\b"),
         ("E", "LT", r"\b(?:LIGHT FIXTURE|LUMINAIRE)\b"),
         ("FP", "FR", r"^(?:FP )?(?:FIRE|FIRE SPRINKLER|SPRINKLER) RISER(?: ASSEMBLY)?$"),
-        ("FP", "SP", r"\bSPRINKLER(?: HEAD)?\b"),
+        ("FP", "SP", r"^(?:(?:F|FP|FIRE|UPRIGHT|PENDENT|PENDANT|CONCEALED|SIDEWALL) )*SPRINKLER(?: ?HEAD)?(?: (?:UPRIGHT|PENDENT|PENDANT|CONCEALED|SIDEWALL|[0-9]+))*$"),
     ]
     walls, marks, groups = [], [], {}
     unknown, pictures, overflow = [], {}, 0
@@ -1320,7 +1320,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         point=project(Vec2(e.ocs().to_wcs(e.dxf.insert)))
         if not point:
             continue
-        name=re.sub("[^A-Z0-9]+"," ",e.dxf.name.upper())
+        name=re.sub("[^A-Z0-9]+"," ",e.dxf.name.upper()).strip()
         if fire_reference(name):
             fire_refs.add("Block "+e.dxf.handle+" "+e.dxf.name[:100])
         # Architectural provisions are evidence of coordination demand, not
@@ -1330,6 +1330,16 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
                        if re.search(pattern,name)),None)
             if code:
                 mark("M" if code=="PTAC" else "E",code,point,e.dxf.handle,e.dxf.name,"concept")
+                continue
+        if layer.split("-")[0].split("_")[0] in ("FP","F","A","I"):
+            accessory=next((c for c,pattern in [
+                ("FDC","FIRE DEPARTMENT CONNECTION|FDC"),("FCV","(?:FLOOR |ZONE )?CONTROL VALVE(?: ASSEMBLY)?"),
+                ("FWS","(?:WATER )?FLOW SWITCH"),("FTS","TAMPER SWITCH"),
+                ("FTD","TEST AND DRAIN(?: ASSEMBLY)?"),("FPU","FIRE PUMP"),
+                ("FSP","STANDPIPE(?: RISER)?"),("FBF","BACKFLOW PREVENTER")
+            ] if re.fullmatch(r"(?:(?:FP|SPRINKLER) )?(?:"+pattern+r")",name)),None)
+            if accessory and e.dxf.handle and (layer.startswith("F") or name.startswith(("FP ","SPRINKLER ","FIRE ","FDC","STANDPIPE"))):
+                mark("FP",accessory,point,e.dxf.handle,e.dxf.name,"block")
                 continue
         if re.search(r"\b(?:HOLDER|ACCESSORY|CONTROLS?|CABINETS?|SCREEN|PAPER|TAG|CLEARANCE|SIGN|LEGEND|NOTE|COVER|DETAIL|FAUCET|VALVE|PIPING|PIPE)\b",name):
             continue

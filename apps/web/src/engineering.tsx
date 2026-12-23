@@ -10,7 +10,7 @@ const notes=[
   'Use confirmed fixture groups and an exact WPR demand row. Velocity alone does not establish residual pressure.',
   'Sensible load estimate only. Confirm envelope, latent loads, occupancy and ventilation independently.',
   'Enter watts per device to group circuits. A saved room total takes precedence. Verify balanced three-phase loads, conductor sizes and protection.',
-  'Uniform discharge estimate only. Verify obstructions, actual spacing, remote area, hose demand and network losses.'
+  'Enter a referenced operating group and water supply at the same flow and pressure condition. Use zero hose allowance only with a documented basis. Verify ceiling obstructions and hydraulic losses.'
 ];
 export function Engineering({initialTrade=0,level,room,path,source,canEdit,saved,onSave,resolve}:Worksheet){
   const [draft,edit]=useState<Basis>(()=>saved?.basis??{reference:'',values:{}});

@@ -34,6 +34,8 @@ export const inputs={
   sanitarySlope:'Sanitary grade · %',stormSlope:'Storm grade · %',
   returnAir:'Room return · L/s',exhaustAir:'Room exhaust · L/s',
   dropRate:'Cable drop including phase and power factor · mV/A/m',dropLimit:'Voltage drop limit · %',
+  hoseFlow:'Hose allowance · L/min',availableFlow:'Available flow at stated pressure · L/min',
+  minSpacing:'Minimum head separation · mm',
   fireSpeed:'Fire pipe velocity limit · m/s',
   spacing:'Maximum sprinkler spacing · mm',wallDistance:'Maximum head to wall · mm'
 };
@@ -46,13 +48,13 @@ const core:Field[][]=[
   ['watts','factor','pf','volts','phases','rating'],
   ['coverage','density','remote','coefficient','loss','lift','supply']
 ];
-const decisions:Field[][]=[[],['ductSpeed'],['circuits'],['spacing','wallDistance']];
+const decisions:Field[][]=[[],['ductSpeed'],['circuits'],['spacing','wallDistance','minSpacing','fireSpeed','hoseFlow','availableFlow']];
 export const plumbingFields:{name:string;keys:Field[]}[]=[
   {name:'Water supply',keys:[...core[0]!,'hotFlow','returnFlow']},
   {name:'Sanitary and vent',keys:['sanitarySlope','sanitaryInvert','drainageUnits','wasteBore','wasteCapacity','ventBore','ventCapacity','ventLimit']},
   {name:'Storm drainage',keys:['stormSlope','stormInvert','catchment','rain','stormBore','stormCapacity']}
 ];
-export const routeFields:Field[][]=[plumbingFields.flatMap(g=>g.keys).filter(k=>!core[0]!.includes(k)),['returnAir','exhaustAir','heatingDelta','diffuserLimit','frictionRate'],['targetLux','usefulLumens','lightWatts','outletWatts','equipmentWatts','dropRate','dropLimit'],['fireSpeed']];
+export const routeFields:Field[][]=[plumbingFields.flatMap(g=>g.keys).filter(k=>!core[0]!.includes(k)),['returnAir','exhaustAir','heatingDelta','diffuserLimit','frictionRate'],['targetLux','usefulLumens','lightWatts','outletWatts','equipmentWatts','dropRate','dropLimit'],[]];
 export const fields=core.map((keys,i):Field[]=>[...keys,...decisions[i]!,...routeFields[i]!]);
 fields[1]!.push('outsideRate');
 fields[2]!.push('powerDensity');
@@ -62,6 +64,8 @@ export const electricLoads:Record<string,{field:Field;service:string}>={
 };
 export function planDrop(rate:number,amps:number,mm:number){return rate*amps*mm/1e6}
 export const supplyLabel='Minimum supply with outdoor air floor · L/s';
+export const headFlowLabel='Flow per head at area limit · L/min';
+export const sourceFlowLabel='Operating group plus hose · L/min';
 export const operatingFlowLabel="Operating flow · L/min";
 export function boreMm(lps:number,speed:number){
   return 1000*Math.sqrt(4*lps/1000/(Math.PI*speed));
@@ -75,14 +79,14 @@ export function acceptable(k:Field,n:number){
   if(k==='phases')return n===1||n===3;
   if(k==='factor'||k==='pf')return n>0&&n<=1;
   if(k==='baths'||k==='kitchens'||k==='remote')return Number.isSafeInteger(n)&&(k!=='remote'||n>0);
-  return n>0||['other','outside','loss','lift'].includes(k);
+  return n>0||['other','outside','loss','lift','hoseFlow'].includes(k);
 }
 
 // Only opt-in design criteria can follow a room use. Never transfer
 // equipment, reservations, measured supply, route losses or room totals.
 const reusable:Field[]=['rain','velocity','sanitarySlope','stormSlope','heat','cool','capacity','delta','ductSpeed',
   'heatingDelta','diffuserLimit','frictionRate','outsideRate','targetLux','usefulLumens','lightWatts','outletWatts','powerDensity','factor','pf','volts','phases','rating','dropLimit',
-  'coverage','density','coefficient','fireSpeed','spacing','wallDistance'];
+  'coverage','density','coefficient','fireSpeed','minSpacing','spacing','wallDistance'];
 export function resolveStudies(level:Level,studies:Study[]){
   const viewport=level.source.geometry?.viewport;
   const latest=new Map<string,Study>();
@@ -207,6 +211,7 @@ export function engineering(level:Level,room:Room,basis:Basis){
     const requirement=room.requirements[i]!;
     if(room.recovered)reasons.push('Confirm use of reconstructed enclosure');
     if(requirement.candidates.length)reasons.push('Confirm candidate symbols for this room');
+    const layoutBlocked=!!reasons.length;
     const points:{x:number;y:number}[]=[];
     if(!geometry.length&&area){
       if(i===0&&automatic.includes('baths'))
@@ -300,9 +305,17 @@ export function engineering(level:Level,room:Room,basis:Basis){
       }
       if(i===3&&has('density','coverage')){
         const flow=x.density*x.coverage;
-        output['Flow per head at area limit · L/min']=flow;
+        output[headFlowLabel]=flow;
         if(has('remote')){
           output[operatingFlowLabel]=flow*x.remote;
+          if(has('hoseFlow')){
+            const required=flow*x.remote+x.hoseFlow;
+            output[sourceFlowLabel]=required;
+            if(has('availableFlow')){
+              output['Flow reserve · L/min']=x.availableFlow-required;
+              if(required>x.availableFlow)reasons.push('Available flow below operating group plus hose allowance');
+            }
+          }
           if(has('fireSpeed'))output['Operating group minimum bore by velocity · mm']=Math.ceil(boreMm(flow*x.remote/60,x.fireSpeed));
         }
         if(has('coefficient')){
@@ -326,7 +339,9 @@ export function engineering(level:Level,room:Room,basis:Basis){
         reasons.push('Review nonrectangular sprinkler coverage');
       else {
         const nx=Math.ceil(Math.max(width,length(c,d))/limit),ny=Math.ceil(Math.max(depth,length(b,c))/limit);
-        if(nx*ny>2000)reasons.push('Review sprinkler layout density');
+        if(has('minSpacing')&&((nx>1&&Math.min(width,length(c,d))/nx<x.minSpacing)||
+          (ny>1&&Math.min(depth,length(b,c))/ny<x.minSpacing)))reasons.push('Grid conflicts with minimum head separation');
+        else if(nx*ny>2000)reasons.push('Review sprinkler layout density');
         else {
           output['Proposed head count']=nx*ny;
           output['Grid columns']=nx;
@@ -347,7 +362,7 @@ export function engineering(level:Level,room:Room,basis:Basis){
     const hold=!!(missing.length||reasons.length||!Object.keys(output).length);
     const calculated=geometry.length===0&&Object.keys(output).some(key=>
       !key.startsWith('WPR ')&&key!=='Connected load · W'&&key!=='Outdoor air · L/s');
-    return {discipline,missing,reasons,output,hold,calculated,automatic:automatic.filter(k=>fields[i]!.includes(k)),geometryHeld:geometry.length>0,layoutPoints:reasons.length?[]:points,points:hold?[]:points,marks:requirement.marks};
+    return {discipline,missing,reasons,output,hold,calculated,automatic:automatic.filter(k=>fields[i]!.includes(k)),geometryHeld:geometry.length>0,layoutPoints:layoutBlocked?[]:points,points:hold?[]:points,marks:requirement.marks};
 
   });
   return {area,automatic,values:v,reviews,hold:reviews.some(r=>r.hold),geometry};

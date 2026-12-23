@@ -1,3 +1,4 @@
+import {matchFireGrid} from './fire-grid.ts';
 import {inside,type assemble} from './dwg-building.ts';
 import {engineering,lightingCountLabel,resolveStudies,type Study} from './engineering.ts';
 import {trades} from './architecture.ts';
@@ -127,10 +128,12 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
     const study=z.room?resolve(z.room).study:undefined;
     const reviews=study&&z.room?engineering(level,z.room,study.basis).reviews:undefined;
     const heads=reviews?.[3]?.layoutPoints;
-    if(!local.some(m=>m.trade==='FP'&&m.code==='SP')){
-      if(heads?.length)for(const p of heads)place('FP','SP',z,clear(p)?[p]:[]);
-      else need('FP','SP',center);
-    }
+    const existingHeads=local.filter(m=>m.trade==='FP'&&m.code==='SP');
+    if(heads?.length){
+      const grid=matchFireGrid(heads,existingHeads,s);
+      if(grid.checks.size)held++;
+      else for(const p of grid.missing)place('FP','SP',z,clear(p)?[p]:[]);
+    }else if(!existingHeads.length)need('FP','SP',center);
     if(study?.basis.values.returnFlow&&(wet||kitchen||local.some(m=>m.code==='WH')))
       need('P','HR');
     if(wet)need('P','WC');

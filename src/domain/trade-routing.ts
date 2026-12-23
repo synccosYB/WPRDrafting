@@ -28,7 +28,7 @@ export const systems:Record<string,{name:string;codes:string[];supply:string;roo
   P:{name:'Cold water',root:'WS',codes:['SK','WC','TB','SH'],supply:'water service'},
   M:{upstream:['M-OA'],name:'Supply air',codes:['SA'],root:'AH',supply:'air handler',review:'Verify supply airflow and duct sizes'},
   E:{upstream:['E-FEED'],name:'Lighting',codes:['LT'],root:'PN',supply:'panel',review:'Confirm lighting circuits and loads'},
-  FP:{name:'Sprinkler branch',root:'FR',codes:['SP'],supply:'fire riser',review:'Check head coverage and hydraulic demand'},
+  FP:{upstream:['FP-MAIN'],name:'Sprinkler branch',root:'FR',codes:['SP'],supply:'fire riser',review:'Check head coverage and hydraulic demand'},
   'P-HW':{upstream:['P-FEED'],name:'Hot water',root:'WH',codes:['SK','TB','SH','WM','DW','HS'],supply:'water heater',review:'Confirm hot water demand and pipe sizes'},
   'P-HWR':{upstream:['P-FEED'],name:'Hot water return',reverse:true,root:'WH',codes:['HR'],supply:'water heater',review:'Verify circulation pump, balancing and temperature control'},
   'P-FEED':{name:'Cold equipment feed',root:'WS',codes:['WH','WM','HY','SG','HS'],supply:'water service',review:'Verify isolation, backflow protection and appliance requirements'},

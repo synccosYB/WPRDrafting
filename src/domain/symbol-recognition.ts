@@ -1,8 +1,10 @@
+import {fireAccessories} from './fire-design.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
 import {systems} from './trade-routing.ts';
 import {names,type Geometry,type XY} from './trade-drawing.ts';
 
 const tradesByCode=new Map<string,string>([['HY','P'],['HS','P'],['SG','P'],['DB','M'],['FC','M'],['IT','E']]);
+for(const code of Object.keys(fireAccessories))tradesByCode.set(code,'FP');
 for(const [id,service] of Object.entries(systems)){
   for(const code of [...service.codes,service.root])if(code)tradesByCode.set(code,id.split('-')[0]!);
 }

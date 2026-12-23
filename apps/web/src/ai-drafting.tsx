@@ -1,3 +1,4 @@
+import { overlapsFixture, withinFixtureTolerance } from '../../../src/domain/auto-fixtures.ts';
 import { AlignmentEditor,AlignmentReport } from './sheet-alignment.tsx';
 import type { Registration } from '../../../src/domain/ai-drafting.ts';
 import { useEffect, useState } from 'react';
@@ -12,10 +13,10 @@ import { formatAiCharge } from './ai-usage.tsx';
 import { api, useWrite } from './api.ts';
 
 type FixtureEdit = Extract<Edit, { type: 'add' | 'replace' }>;
-type Jobs = { enabled: boolean; ready: boolean; jobs: AiJobView[]; references: AiReferenceOptions };
+type Jobs = { dwg:boolean; enabled: boolean; ready: boolean; jobs: AiJobView[]; references: AiReferenceOptions };
 
-export function AiDrafting({ path, session, busy, staged, onStage, setPreview }: {
-  path: string; session: DraftSession; busy: boolean; staged: string | null;
+export function AiDrafting({ existing, path, session, busy, staged, onStage, setPreview }: {
+  existing:readonly DrawingObject[]; path: string; session: DraftSession; busy: boolean; staged: string | null;
   onStage: (review: StagedFixtures) => boolean; setPreview: (objects: DrawingObject[]) => void;
 }) {
   const url = path + '/ai/jobs';
@@ -50,9 +51,9 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
   const referenceCount = referenceMode === 'source' ? 0 : referenceMode === 'recommended' ? recommended.length : data?.references.selected ?? 0;
   const reload = () => setRefresh((value) => value + 1);
 
-  function run(text: string, mode: ReferenceMode,selectedAgent:DraftingAgentChoice=agent,pair=alignment) {
+  function run(text: string, mode: ReferenceMode,selectedAgent:DraftingAgentChoice=agent,pair=alignment,auto=false) {
     void write.run<{ id: string }>(url, {
-      prompt: text, baseRevision: session.revision?.number ?? 0, mappingVersion: session.mapping.version, calibrationId: session.calibrationId,
+      auto:auto||undefined, prompt: text, baseRevision: session.revision?.number ?? 0, mappingVersion: session.mapping.version, calibrationId: session.calibrationId,
       referenceMode: mode,agent:selectedAgent,alignment:mode==='source'?undefined:pair??undefined,
     }, ({ id }) => { setSelected(id); reload(); });
   }
@@ -61,6 +62,12 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
     {(!data && !error) && <p role="status">Loading analysis…</p>}
     {data && !data.enabled && <p>The SyncCOS Agents are not available yet.</p>}
     {data?.enabled && !data.ready && <p>Link a plan and confirm calibration before running fixture detection.</p>}
+    {data?.enabled && data.ready && <div className="form-stack">
+      <button type="button" disabled={write.busy||busy||active||Boolean(staged)}
+        onClick={()=>run('Auto-Detect Fixtures · Find every visible plumbing fixture, including dishwashers and washing machines. Report unresolved symbols and location conflicts.', 'source','drafting',undefined,true)}>
+        Auto-Detect Fixtures</button>
+      <small>{data.dwg?'DWG symbols first, then AI for missed fixtures.':'No DWG linked. AI will scan the calibrated plan.'} Current floor only. AI usage is billable. Review before applying.</small>
+    </div>}
     {data?.enabled && data.ready && <form className="form-stack" onSubmit={(event) => { event.preventDefault(); run(prompt, referenceMode); }}>
       <label className="form-field">Choose SyncCOS Agent<select value={agent} onChange={e=>setAgent(e.target.value as DraftingAgentChoice)}>
         <option value="automatic">Automatic — {agentNames.drafting}</option>
@@ -109,13 +116,13 @@ export function AiDrafting({ path, session, busy, staged, onStage, setPreview }:
         <AlignmentReport registration={current.registration}/></details>}
       {!current.decision && (current.status === 'succeeded' || current.status === 'failed') && <>
         {current.stale && <p>This analysis is outdated. Answers stay with this analysis. Run a fresh analysis to apply suggestions.</p>}
-        {current.result && <FixtureChoices key={current.id} job={current} url={url} session={session}
+        {current.result && <FixtureChoices existing={existing} key={current.id} job={current} url={url} session={session}
           answerBusy={busy || Boolean(staged)} blocked={current.registration?.result.passed===false || current.stale || busy || Boolean(staged)} setPreview={setPreview} onStage={onStage} />}
         {current.id === staged && <p>Fixtures are staged as pending edits. Save the revision when you’re ready.</p>}
         <div className="actions">
           <button type="button" className="secondary" disabled={write.busy || busy || Boolean(staged)}
             onClick={() => void write.run(`${url}/${current.id}/discard`, {}, reload)}>Discard analysis</button>
-          {current.status === 'failed' && <button type="button" className="secondary" onClick={() => run(current.prompt, current.referenceMode ?? 'all',current.agent,current.registration?.input??null)}
+          {current.status === 'failed' && <button type="button" className="secondary" onClick={() => run(current.prompt, current.referenceMode ?? 'all',current.agent,current.registration?.input??null,current.auto)}
             disabled={!data?.ready || write.busy || active || busy || Boolean(staged)}>Retry analysis</button>}
         </div>
       </>}
@@ -130,16 +137,19 @@ function ReferenceLinks({ title, sheets }: { title: string; sheets: AiReferenceO
   </div>;
 }
 
-function FixtureChoices({ job, url, session, blocked, answerBusy, setPreview, onStage }: {
-  job: AiJobView; url: string; session: DraftSession; blocked: boolean; answerBusy:boolean;
+function FixtureChoices({ existing, job, url, session, blocked, answerBusy, setPreview, onStage }: {
+  existing:readonly DrawingObject[]; job: AiJobView; url: string; session: DraftSession; blocked: boolean; answerBusy:boolean;
   setPreview: (objects: DrawingObject[]) => void; onStage: (review: StagedFixtures) => boolean;
 }) {
   const [confirmed,confirm]=useState<Record<number,boolean>>({});
   const [saved,setSaved] = useState(job.reviewDraft);
-  const [choices, setChoices] = useState<Record<number, string>>(saved?.choices ?? {});
+  const [checks,setChecks]=useState<Record<number,{x:string;y:string}>>(saved?.checks??{});
+  const [choices, setChoices] = useState<Record<number, string>>(()=>({
+    ...Object.fromEntries(job.result!.fixtures.flatMap((f,i)=>f.verified?[[i,f.type]]:[])), ...saved?.choices,
+  }));
   const [resolutions, setResolutions] = useState<Record<number, string>>(saved?.resolutions ?? {});
   const [note, setNote] = useState(saved?.note ?? '');
-  const clean = saved && saved.note === note &&
+  const clean = saved && JSON.stringify(saved.checks??{})===JSON.stringify(checks) && saved.note === note &&
     Object.keys({...choices,...saved.choices}).every(k=>choices[+k]===saved.choices[+k]) &&
     Object.keys({...resolutions,...saved.resolutions}).every(k=>resolutions[+k]===saved.resolutions[+k]);
   const [shown, setShown] = useState<number>();
@@ -147,6 +157,17 @@ function FixtureChoices({ job, url, session, blocked, answerBusy, setPreview, on
   const { fixtures, questions, references } = job.result!;
   const calibration = session.calibration;
   const source = session.source;
+  const summary=job.result!.auto;
+  const positions=fixtures.map(f=>calibration&&source?sheetToWorld({x:f.point.x*source.widthPoints,y:f.point.y*source.heightPoints},calibration):null);
+  const duplicate=(i:number)=>Boolean(summary && positions[i] && overlapsFixture(existing,positions[i]));
+  const measured=(i:number)=>{
+    const c=checks[i];
+    return c?.x.trim() && c.y.trim()?{x:Number(c.x),y:Number(c.y)}:undefined;
+  };
+  const passed=(i:number)=>{
+    const p=positions[i],m=measured(i);
+    return !!p && Math.hypot(p.x,p.y)<=200000 && (fixtures[i]?.verified || (!!m && withinFixtureTolerance(p,m)));
+  };
   useEffect(() => {
     if (blocked || job.agent==='plan-analyst' || !calibration || !source) {
       setPreview([]);
@@ -156,20 +177,28 @@ function FixtureChoices({ job, url, session, blocked, answerBusy, setPreview, on
     for (const [index, fixture] of fixtures.entries()) {
       if (choices[index] === 'exclude') continue;
       const point = sheetToWorld({ x: fixture.point.x * source.widthPoints, y: fixture.point.y * source.heightPoints }, calibration);
-      if (Math.hypot(point.x, point.y) > 200_000) continue;
+      if (Math.hypot(point.x, point.y) > 200_000 || (summary && overlapsFixture(existing,point))) continue;
       objects.push({ id: `${job.id}-${index}`, kind: 'fixture', discipline: 'Plumbing', points: [point],
         label: choices[index] || fixture.type });
     }
     setPreview(objects);
     return () => setPreview([]);
-  }, [blocked, calibration, choices, fixtures, job.id, job.agent, setPreview, source]);
+  }, [blocked, calibration, choices, fixtures, job.id, job.agent, setPreview, source, summary, existing]);
   const answersSaved=!!saved && questions.every((_,i)=>!!resolutions[i]?.trim() && resolutions[i]===saved.resolutions[i]);
   const advisory=job.agent==='plan-analyst';
   const canApply = !advisory && fixtures.length > 0 && fixtures.every((f, i) => Boolean(choices[i]) &&
+      (!summary || choices[i]==='exclude' || (!duplicate(i)&&passed(i))) &&
       (f.plumbingSymbol===undefined || choices[i]==='exclude' || confirmed[i])) &&
     Object.values(choices).some((value) => value !== 'exclude') &&
     questions.every((_, i) => Boolean(resolutions[i]?.trim())) && Boolean(note.trim());
   return <div className="form-stack">
+    {summary && <section className="form-stack" aria-label="Detection results">
+      <strong>{fixtures.filter(f=>f.origin==='DWG').length} DWG · {fixtures.filter(f=>f.origin==='AI').length} AI · {summary.skipped} duplicates skipped</strong>
+      <small>Verified symbols are preselected. Check the remaining locations against independent plan coordinates within 2 mm, or exclude them. Symbol centers do not confirm outlet positions.</small>
+      {summary.partial && <p role="alert">AI coverage is incomplete. Review the floor for missing fixtures.</p>}
+      {fixtures.some((_,i)=>duplicate(i)||!passed(i)) && <button type="button" disabled={blocked}
+        onClick={()=>setChoices({...choices,...Object.fromEntries(fixtures.flatMap((_,i)=>duplicate(i)||!passed(i)?[[i,'exclude']]:[]))})}>Exclude unchecked locations and duplicates</button>}
+    </section>}
     {references && <details>
       <summary>Reference sheets reviewed ({references.sheets.filter(({ reviewed, sent }) => reviewed ?? sent).length} of {references.selected})</summary>
       {references.sheets.length > 0 && <ul>
@@ -200,9 +229,20 @@ function FixtureChoices({ job, url, session, blocked, answerBusy, setPreview, on
         answersSaved?<p role="status">Answers saved to this analysis. No drawing edits applied.</p>:
         <small>Saves your answers with this review. No AI rerun or drawing changes.</small>}
     </fieldset>}
-    {fixtures.length === 0 && <p>No fixtures were detected. Check the plan before relying on this result.</p>}
-    {fixtures.map((fixture, i) => <fieldset key={i}>
+    {fixtures.length === 0 && <p>{summary?.skipped?'No new fixtures to add.':'No fixtures were detected. Check the plan before relying on this result.'}</p>}
+    {fixtures.map((fixture, i) => {
+      const panel=<fieldset key={i}>
       <legend>{i + 1}. {fixture.type}{fixture.room ? ` · ${fixture.room}` : ''}</legend>
+      {summary && <>
+        <strong>{fixture.origin} · {duplicate(i)?'Already in drawing':fixture.verified?'Geometry checked within 2 mm':passed(i)?'Independent check passed':'Location check required'}</strong>
+        {!fixture.verified && !duplicate(i) && choices[i]!=='exclude' && <div className="form-stack">
+          <small>Enter independently measured world coordinates in mm.</small>
+          {(['x','y'] as const).map(axis=><label key={axis}>Check {axis.toUpperCase()} (mm)
+            <input type="number" step="0.01" disabled={blocked} value={checks[i]?.[axis]??''}
+              onChange={e=>setChecks({...checks,[i]:{x:checks[i]?.x??'',y:checks[i]?.y??'',[axis]:e.target.value}})}/></label>)}
+          {measured(i)&&!passed(i)&&<p role="alert">Outside tolerance. Exclude this location or verify the source.</p>}
+        </div>}
+      </>}
       {fixture.plumbingSymbol!==undefined && <strong>Plumbing placement · manual review required</strong>}
       <p>{fixture.confidence} confidence · {fixture.evidence}</p>
       {!!fixture.referenceEvidence?.length && <ul aria-label="Reference evidence">
@@ -226,19 +266,21 @@ function FixtureChoices({ job, url, session, blocked, answerBusy, setPreview, on
         {fixtureTypes.filter((type) => type !== fixture.type).map((type) => <option key={type} value={type}>Change to {type}</option>)}
         <option value="exclude">Exclude fixture</option>
       </select></label>}
-    </fieldset>)}
+    </fieldset>;
+      return fixture.verified && !duplicate(i)?<details key={i}><summary>{i+1}. {fixture.type} · {fixture.origin} · {choices[i]==='exclude'?'Excluded':'Verified'}</summary>{panel}</details>:panel;
+    })}
     {advisory&&<p>Evidence review only. Run the Drafting Specialist to prepare proposed edits.</p>}
     {!advisory&&fixtures.length > 0 && <>
       <label className="form-field">Review note<textarea maxLength={500} rows={2} value={note} disabled={blocked}
         onChange={(event) => setNote(event.target.value)} /></label>
       <button type="button" disabled={blocked || write.busy || !!clean}
         onClick={()=>void write.run<NonNullable<AiJobView['reviewDraft']>>(
-          `${url}/${job.id}/review-draft`, {version:saved?.version ?? 0,choices,resolutions,note},
+          `${url}/${job.id}/review-draft`, {version:saved?.version ?? 0,choices,resolutions,note,checks:summary?checks:undefined},
           draft=>setSaved(draft))}>Save review draft</button>
       {clean && <p role="status">Review draft saved. No drawing edits applied. Confirm placements before applying.</p>}
       <button type="button" disabled={blocked || write.busy || !canApply} onClick={() => {
         const review: FixtureReview = {
-          fixtures: fixtures.map((f, index) => ({ index, ...(f.plumbingSymbol!==undefined?{plumbingConfirmed:!!confirmed[index]}:{}), type: choices[index] === 'exclude' ? null : choices[index] as FixtureType })),
+          fixtures: fixtures.map((f, index) => ({ index, ...(summary&&!f.verified&&choices[index]!=='exclude'?{measured:measured(index)}:{}), ...(f.plumbingSymbol!==undefined?{plumbingConfirmed:!!confirmed[index]}:{}), type: choices[index] === 'exclude' ? null : choices[index] as FixtureType })),
           questions: questions.map((_, index) => ({ index, resolution: resolutions[index]! })), note,
         };
         void write.run<{ edits: FixtureEdit[] }>(`${url}/${job.id}/stage`, { review },

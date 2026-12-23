@@ -58,3 +58,49 @@ test('saved coverage layout replaces the old room-centre seed without duplicatin
   geometry.marks.push({handle:'D',code:'SP',trade:'FP',source:'Reviewed',mode:'block',point:{x:50,y:50}});
   assert.deepEqual(heads(),[geometry.marks[1]]);
 });
+
+test('a named room and adjacent recovered enclosure feed ownership, proposals and review once',()=>{
+  const cell={...tag,handle:'CELL_1',reason:'Unclassified enclosure',point:{x:750,y:200},
+    region:{...tag.region!,rings:[ring.map(p=>({...p,x:p.x+500}))],area:20}};
+  const {view,geometry}=sample([tag,cell,cell]);
+  geometry.marks.push({handle:'K',trade:'P',code:'SK',mode:'block',point:{x:680,y:200},source:'sink'});
+  const level=assemble([view]).levels[0]!;
+  assert.equal(level.coverage.recovered,1);
+  assert.equal(level.coverage.enclosed,2);
+  assert.equal(level.assignments[0]?.owner,cell.handle);
+  assert.equal(level.coverage.owned,1);
+  const {marks,design}=designFloor(level,geometry,[]);
+  assert.equal(design.rooms,2);
+  assert.equal(marks.filter(m=>m.code==='SP').length,2);
+  const after=assemble([{...view,geometry:{...geometry,marks}}]).levels[0]!;
+  assert.equal(after.spaces.find(s=>s.recovered)?.requirements[3]?.concepts.length,1);
+  assert.deepEqual(after.coverage,level.coverage);
+});
+test('wall band, voids and room-scale drift never promote a fixture to verified ownership',()=>{
+  const {view,geometry}=sample();
+  geometry.marks.push(...[0.2,0.201,250].map((x,i)=>({trade:'P',code:'SK',mode:'block' as const,
+    handle:String(i),point:{x,y:200},source:'sink',strokeCenter:{x:20,y:200}})));
+  const level=assemble([view]).levels[0]!;
+  assert.equal(level.coverage.owned,1);
+  assert.equal(level.coverage.review,1);
+  assert.deepEqual(level.unassigned,['2']);
+  const drift=assemble([{...view,grids:view.grids.map(g=>({...g,transform:{...g.transform,scale:10.01}}))}]).levels[0]!;
+  assert.equal(drift.coverage.owned,0);
+});
+
+test('whole-floor placement visits all 120 enclosed bays among 1,500 wall segments',()=>{
+  const tags=Array.from({length:120},(_,i)=>{
+    const shift=(p:{x:number;y:number})=>({x:p.x+(i%12)*500,y:p.y+Math.floor(i/12)*400});
+    return {...tag,reason:'Unclassified enclosure',handle:'CELL_'+i,point:shift(tag.point),
+      region:{...tag.region!,area:20,rings:[ring.map(shift)]}};
+  });
+  const {geometry,view}=sample(tags);
+  geometry.walls=tags.flatMap(t=>t.region.rings[0]!.map((p,i)=>[p,t.region.rings[0]![(i+1)%4]!] as [typeof p,typeof p]));
+  while(geometry.walls.length<1500)geometry.walls.push(geometry.walls[geometry.walls.length%480]!);
+  const level=assemble([view]).levels[0]!;
+  const result=designFloor(level,geometry,[]);
+  assert.equal(result.design.rooms,120);
+  assert.equal(result.marks.filter(m=>m.code==='LT').length,120);
+  assert.equal(result.marks.filter(m=>m.code==='SP').length,120);
+  assert.equal(new Set(result.marks.map(m=>m.handle)).size,result.marks.length);
+});

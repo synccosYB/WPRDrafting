@@ -96,6 +96,15 @@ export function assess(sheet:Sheet,labels:Label[]){
     return {name,tasks,evidence};
   }).filter(a=>a.evidence.length);
   const matched=new Set(areas.flatMap(a=>a.evidence));
+  // Preserve room geometry even when the usage text has no discipline rule.
+  // A second label on an already classified face remains ambiguity evidence.
+  const classified=new Set([...matched].map(t=>JSON.stringify(t.region?.rings)));
+  const enclosures=labels.filter(t=>t.layout===sheet.layout&&t.region&&!matched.has(t)&&
+    !classified.has(JSON.stringify(t.region.rings)));
+  if(enclosures.length){
+    areas.push({name:'Enclosed space',tasks:common,evidence:enclosures});
+    for(const t of enclosures)matched.add(t);
+  }
   return {sheet,areas,common,disciplines,hold:true as const,
     unmatched:labels.filter(l=>l.layout===sheet.layout&&!matched.has(l)).length,
     unknownLabels:labels.filter(l=>l.layout===sheet.layout&&!matched.has(l)).map(({handle,reason,region})=>({handle,reason,...(region?{region}:{})}))};

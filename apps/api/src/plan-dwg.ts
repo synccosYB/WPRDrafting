@@ -44,6 +44,7 @@ export function verifyCadPreview(cad:CadSheet[],pages:readonly {widthPoints:numb
 }
 
 const drawing = z.object({
+  skippedCells:z.number().int().nonnegative().optional(),
   fireReferences:z.array(z.string()).max(128).optional(),
   strokes:z.array(z.tuple([z.string(),z.number(),z.number(),z.number(),z.number()])).max(30000).optional(),
   unclassified:z.object({

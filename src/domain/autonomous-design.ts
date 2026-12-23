@@ -43,7 +43,7 @@ function bays(g:Geometry):Zone[]{
 export function designFloor(level:Level,g:Geometry,studies:Study[]){
   const s=g.mmPerPoint;
   const zones:Zone[]=[],seen=new Set<string>();
-  let held=0;
+  let held=level.coverage.skipped;
   const valid=level.checksOk&&level.floorTransform&&Number.isFinite(s)&&s>0;
   const add=(z:Zone)=>{
     const ring=z.rings[0];
@@ -56,8 +56,8 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
     zones.push(z);
   };
   for(const room of level.spaces)add({room,name:room.name,rings:room.region?.rings??[room.outline]});
-  for(const tag of level.source.unknownLabels??[])if(tag.region)add({name:tag.reason,rings:tag.region.rings});
-  if(valid&&!seen.size)for(const bay of bays(g)){
+
+  if(valid&&!seen.size&&level.source.geometry?.skippedCells===undefined)for(const bay of bays(g)){
 
     const tags=level.spaces.filter(r=>inside(r.labelPoint,bay.rings[0]!,s));
     if(tags.length>1||level.source.areas.flatMap(a=>a.evidence).some(t=>excluded.test(t.reason)&&inside(t.point,bay.rings[0]!,s)))continue;
@@ -69,6 +69,7 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
   const marks=g.marks.filter(m=>!m.design&&!(m.mode==='concept'&&
     seeds.get(m.handle)===m.source&&['LT','SA','EX','SP'].includes(m.code)));
   const obstacles=[...g.walls,...(level.source.geometry?.building?.restrictions??[]).map(r=>[r.start,r.end] as [XY,XY])];
+  const owned=new Map(level.assignments.map(a=>[a.handle,a.owner]));
   const counts=trades.map(()=>0);
   const anchors:{zone:Zone;points:XY[]}[]=[];
   let budget=15000000;
@@ -90,11 +91,17 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
     const xs=ring.map(p=>p.x),ys=ring.map(p=>p.y);
     const x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y;
     const mid={x:x+w/2,y:y+h/2};
-    if((budget-=100*(obstacles.length+z.rings.reduce((n,r)=>n+r.length,0))+marks.length*ring.length)<0){held++;continue}
-    const clear=(p:XY)=>contains(p)&&!obstacles.some(([a,b])=>gap(p,a,b)*s<=gridToleranceMm);
+    const band=gridToleranceMm/s;
+    const nearby=obstacles.filter(([a,b])=>Math.max(a.x,b.x)>=x-band&&Math.min(a.x,b.x)<=x+w+band&&
+      Math.max(a.y,b.y)>=y-band&&Math.min(a.y,b.y)<=y+h+band);
+    if((budget-=obstacles.length+100*(nearby.length+z.rings.reduce((n,r)=>n+r.length,0))+marks.length*ring.length)<0){held++;continue}
+    const clear=(p:XY)=>contains(p)&&!nearby.some(([a,b])=>gap(p,a,b)*s<=gridToleranceMm);
     const points=Array.from({length:81},(_,i)=>({x:x+w*(i%9+.5)/9,y:y+h*(Math.floor(i/9)+.5)/9})).filter(clear);
+    if(!points.length&&z.room&&clear(z.room.labelPoint))points.push(z.room.labelPoint);
     if(!points.length){held++;continue}
-    const local=marks.filter(m=>contains(m.point,true));
+    const owner=z.room?.handles[0];
+    const local=marks.filter(m=>owner&&owned.get(m.handle)===owner||
+      m.point.x>=x-band&&m.point.x<=x+w+band&&m.point.y>=y-band&&m.point.y<=y+h+band&&contains(m.point,true));
     if(local.some(m=>m.design)) {held++;continue}
     const center=points.slice().sort((a,b)=>distance(a,mid)-distance(b,mid));
     const edge=points.filter(p=>Math.min(p.x-x,x+w-p.x,p.y-y,y+h-p.y)<=Math.min(w,h)/16);
@@ -141,7 +148,9 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
     else held++;
   }
   const rooms=anchors.length;
-  const message=rooms+' spaces · Proposed '+trades.map((t,i)=>t+' '+counts[i]).join(' · ')+
+  const c=level.coverage;
+  const message=rooms+' spaces processed · '+c.recovered+' reconstructed · '+c.open+' open outlines · '+
+    c.owned+' CAD objects assigned · '+(c.review+c.unassigned)+' need ownership review · Proposed '+trades.map((t,i)=>t+' '+counts[i]).join(' · ')+
     ' · '+held+' skipped areas or placements. Verify room use, equipment, connections and coverage. Without a checked study, a head is a placeholder only.';
   return {marks,design:{counts,rooms,held,message}};
 }

@@ -486,6 +486,11 @@ def room_finder(drawing, visible, project):
     return search
 
 
+def wall_layer(layer):
+    # Room topology and drawing/routing linework share layer recognition.
+    return bool(re.fullmatch(r"(?:I|A|S)[-_](?:WALLS?|COLS|GLAZ|SHAFT)(?:[-_](?:FULL|EXST|NEW|INTR|EXTR))?",layer))
+
+
 def floor_regions(drawing, visible, project, exterior=False):
     """Trace native faces and exact opening spans in model millimetres."""
     from shapely import LineString, Point, STRtree, get_parts, polygonize, union_all
@@ -563,7 +568,7 @@ def floor_regions(drawing, visible, project, exterior=False):
                     for part in frame:
                         edges.append(LineString([xy(part.dxf.start),xy(part.dxf.end)]))
                         handles.append(handle)
-            elif layer in ("A-WALL","I-WALL","A-GLAZ","A-GLAZ-CURT","A-GLAZ-CWMG","S-COLS","A-COLS","A-FLOR-HRAL","C-PROP-LINE"):
+            elif wall_layer(layer) or layer in ("A-GLAZ-CURT","A-GLAZ-CWMG","A-FLOR-HRAL","C-PROP-LINE"):
                 for child in e.virtual_entities():
                     if child.dxf.layer!="0" and not visible(child):
                         continue
@@ -576,7 +581,7 @@ def floor_regions(drawing, visible, project, exterior=False):
                     if len(coords)>2 and math.dist(coords[0],coords[-1])<.01:
                         edges.append(LineString(coords))
                         handles.append(handle)
-        elif re.fullmatch(r"A-FLOR|A-FLOR-OTLN|A-AREA|[AS]-COLS|(?:A|I)-WALL(?:-FULL|-EXTR|-INTR)?",layer):
+        elif wall_layer(layer) or layer in ("A-FLOR","A-FLOR-OTLN","A-AREA"):
             for part in e.virtual_entities() if e.dxftype()=="LWPOLYLINE" else [e]:
                 add(part,handle)
         if len(edges)>30000:
@@ -682,6 +687,84 @@ def floor_regions(drawing, visible, project, exterior=False):
             result["curveError"]=max(errors[i] for i in used if i in arcs)
         cache[key]=result
         return result
+    def recover(labels, view):
+        """Expose the remaining faces of the same noded wall network."""
+        from hashlib import sha256
+        from shapely import Polygon
+        from shapely.ops import polylabel
+        scale=view["mmPerPoint"]
+        def xy_sheet(p):
+            return p["x"]*scale,p["y"]*scale
+        def shape(rings):
+            coords=[[xy_sheet(p) for p in ring] for ring in rings]
+            return Polygon(coords[0],coords[1:])
+        occupied=[]
+        loose=[]
+        for tag in labels:
+            if tag.get("annotation"):
+                continue
+            region=tag.get("region")
+            room=tag.get("room")
+            if region or room:
+                poly=shape(region["rings"] if region else [room["points"]])
+                if poly.is_valid:
+                    occupied.append(poly)
+            else:
+                loose.append(tag)
+        known=STRtree(occupied)
+        tags=STRtree([Point(xy_sheet(t["point"])) for t in loose])
+        recovered=[]
+        skipped=0
+        # A labelled void stays excluded even when it forms its own face.
+        holes=STRtree([Polygon(h) for p in occupied for h in p.interiors])
+        budget=65000
+        # Work on full faces only. Sliver cells in wall cavities, clipped
+        # outlines and standalone columns are not floor area.
+        for poly in polygons:
+            if poly.area<500000 or 2*poly.area/poly.length<180:
+                continue
+            if len(recovered)>=512 or len(recovered)+len(labels)>=10000 or budget<=0:
+                skipped+=1
+                continue
+            p=poly.representative_point()
+            region=locate(Vec2(p.x/mm,p.y/mm))
+            if not region or not any("WALL" in layer for layer in region["layers"]):
+                continue
+            face=shape(region["rings"])
+            if not face.is_valid:
+                skipped+=1
+                continue
+            if len(holes.query(face,predicate="within")):
+                continue
+            if any(face.intersection(occupied[int(i)]).area>0 for i in known.query(face)):
+                continue
+            if face.buffer(-250).is_empty:
+                continue
+            if region.get("curveError",0)>2 or any(d.get("error",math.inf)>2 for d in region["doors"]):
+                skipped+=1
+                continue
+            matches=[loose[int(i)] for i in tags.query(face,predicate="contains")]
+            budget-=sum(len(r) for r in region["rings"])*max(1,len(matches))
+            if budget<0:
+                skipped+=1
+                continue
+            if matches:
+                for tag in matches:
+                    tag["region"]=region
+                continue
+            point=polylabel(poly,tolerance=25)
+            anchor=project(Vec2(point.x/mm,point.y/mm))
+            if anchor is None:
+                continue
+            # Native coordinates and viewport identity survive label order,
+            # reversed edges and identical repeated linework.
+            key=sha256(poly.normalize().wkb).hexdigest()[:24]
+            recovered.append(dict(viewport=view["viewport"],layout=view["layout"],
+                handle="CELL_"+key,kind="label",reason="Unclassified enclosure",
+                point=anchor,region=region,check=None,method="Native wall enclosure"))
+        view["skippedCells"]=skipped
+        return sorted(recovered,key=lambda t:t["handle"])
+    locate.recover=recover
     locate.traces=lambda labels: apartment_traces(labels,polygons,cache,project,mm)
     return locate
 
@@ -1188,7 +1271,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
                 pos=e.ocs().to_wcs(e.dxf.center)
             if pos is not None and project(Vec2(pos)):
                 fire_refs.add("Layer "+layer[:100])
-        wall=bool(re.fullmatch(r"(?:I|A|S)[-_](?:WALLS?|COLS|GLAZ|SHAFT)(?:[-_](?:FULL|EXST|NEW))?",layer))
+        wall=wall_layer(layer)
         if not wall and e.dxftype() in ("LINE","ARC","LWPOLYLINE"):
             for part in e.virtual_entities() if e.dxftype()=="LWPOLYLINE" else [e]:
                 collect(part,layer)
@@ -1682,6 +1765,13 @@ def architecture_scan(drawing,saved=None):
                 drawings[-1]["traces"]=trace.traces(hits[first:]) if hasattr(trace,"traces") else []
                 drawings[-1]["units"]=unit_boundaries(drawing,visible,project,mm/(ratio*unit),hits[first:])
                 drawings[-1].update(viewport=v.handle,title=titles.get(v.handle,""))
+                if trace is None:
+                    trace=floor_regions(drawing,visible,project)
+                if hasattr(trace,"recover"):
+                    added=trace.recover(hits[first:],drawings[-1])
+                    room_limit=10000-len(hits)
+                    hits.extend(added[:room_limit])
+                    drawings[-1]["skippedCells"]+=max(0,len(added)-room_limit)
                 if len(drawings)>64:
                     raise ValueError("Split drawings with more than 64 top views.")
     compare_views(drawings,hits)

@@ -29,7 +29,14 @@ export function verifyAutoEdits(objects:readonly DrawingObject[],seed:readonly D
 
 // One CAD insert can contain several different bathroom fixtures. Repeated
 // curves of the same kind in that insert are evidence for one symbol.
+export function insideFloor(pin:DraftingPin,p:Point){
+  const a=pin.area;
+  if(!a)return !pin.sharedSheet;
+  return p.x>=a.left && p.x<=a.right && p.y>=a.top && p.y<=a.bottom;
+}
+
 export function scanFloor(pin:DraftingPin,hits:readonly Hit[],saved:readonly DrawingObject[]) {
+  if(pin.sharedSheet&&!pin.area)throw new RangeError("Select this floor on the shared sheet.");
   const fixtures:FixtureSuggestion[]=[];
   const points:Point[]=[];
   const known=saved.filter(o=>o.kind==='fixture').flatMap(o=>o.points.slice(0,1));
@@ -37,6 +44,7 @@ export function scanFloor(pin:DraftingPin,hits:readonly Hit[],saved:readonly Dra
   let skipped=0, overflow=false;
   const {widthPoints:w,heightPoints:h,calibration:cal}=pin;
   for(const hit of hits) {
+    if(!insideFloor(pin,{x:hit.point.x/w,y:hit.point.y/h}))continue;
     if(!pin.cad || hit.layout!==pin.cad.layout || !types.has(hit.kind)) continue;
     const key=hit.handle+'/'+hit.kind;
     const group=groups.get(key)??[];
@@ -60,6 +68,7 @@ export function scanFloor(pin:DraftingPin,hits:readonly Hit[],saved:readonly Dra
     add(f);
   }
   function add(f:FixtureSuggestion) {
+    if(!insideFloor(pin,f.point))return;
     const p=fixturePosition(pin,f);
     const match=(other:Point)=>{
       if(withinFixtureTolerance(p,other))return true;
@@ -74,11 +83,12 @@ export function scanFloor(pin:DraftingPin,hits:readonly Hit[],saved:readonly Dra
     points.push(p);
   }
   const covered=fixtures.map(({type,point})=>({type,point}));
-  const existing=known.slice(0,maxAutoFixtures).map(p=>worldToSheet(p,cal)).map(p=>({x:p.x/w,y:p.y/h}));
+  const existing=known.map(p=>worldToSheet(p,cal)).map(p=>({x:p.x/w,y:p.y/h})).filter(p=>insideFloor(pin,p)).slice(0,maxAutoFixtures);
   return { covered, existing, merge(ai:Detection, partial=false, geometry?:Detection):Detection {
     for(const [i,f] of ai.fixtures.entries()){
       const g=geometry?.fixtures[i];
-      const verified=!!g && !g.uncertainty && !f.uncertainty && g.type===f.type &&
+      if(!insideFloor(pin,f.point))continue;
+      const verified=!!g && insideFloor(pin,g.point) && !g.uncertainty && !f.uncertainty && g.type===f.type &&
         (f.type==='Toilet'||f.type==='Floor drain') && withinFixtureTolerance(fixturePosition(pin,f),fixturePosition(pin,g)) &&
         Math.hypot(fixturePosition(pin,g).x,fixturePosition(pin,g).y)<=200000;
       add({...f,origin:'AI',point:verified?g.point:f.point,verified});

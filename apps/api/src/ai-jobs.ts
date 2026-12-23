@@ -1,5 +1,6 @@
+import {createCanvas,loadImage} from '@napi-rs/canvas';
 import { scanFixtures } from './plan-dwg.ts';
-import { scanFloor, fixturePosition, maxAutoFixtures, withinFixtureTolerance, overlapsFixture } from '../../../src/domain/auto-fixtures.ts';
+import { insideFloor, scanFloor, fixturePosition, maxAutoFixtures, withinFixtureTolerance, overlapsFixture } from '../../../src/domain/auto-fixtures.ts';
 import { proposePlumbing,verifyPlacement } from '../../../src/domain/plumbing-placement.ts';
 import { mapSymbols } from '../../../src/domain/sheet-alignment.ts';
 import { measuredPrompt, refineCenters, refineDrainLocations } from './fixture-centers.ts';
@@ -62,14 +63,16 @@ export async function currentAiPin(db: Connection, floor: typeof floors.$inferSe
   const calibration = verified?.transform ?? (revision?.mappingVersion === floor.mappingVersion ? revision.transform : null);
   if (!plan || calibration?.status !== 'confirmed' || calibration.sourcePageId !== source.sourcePageId ||
     calibration.sourceVersion !== source.sourceVersion) return null;
-  const [scope, rules] = await Promise.all([
+  const [scope, rules, linked] = await Promise.all([
     getAiReferenceScope(db, floor.projectId, source.sourcePageId, plan.floorRange ?? plan.title ?? floor.name),
     activeFixtureRules(db, runtime.provider.model),
+    db.select({id:floors.id}).from(floors).where(and(eq(floors.projectId,floor.projectId),eq(floors.sourcePageId,source.sourcePageId))).limit(2),
   ]);
   const ruleVersions = rules.map(({ id, validationId, instruction }) => ({ id, validationId, instruction }));
   const fingerprint = rules.length ? createHash('sha256').update(scope.fingerprint)
     .update(JSON.stringify(ruleVersions)).digest('hex') : scope.fingerprint;
   return {
+    sharedSheet:linked.length>1,
     ...(plan.dwg ? {cad:{sha:plan.dwg,layout:plan.sheets?.[plan.page-1]?.layout??''}} : {}),
     ...source, mappingVersion: floor.mappingVersion, baseRevision: revision?.number ?? 0, calibrationId: verified?.id ?? null,
     calibration, widthPoints: plan.widthPoints, heightPoints: plan.heightPoints, model: runtime.provider.model, release: runtime.release,
@@ -78,7 +81,7 @@ export async function currentAiPin(db: Connection, floor: typeof floors.$inferSe
 }
 
 export function sameAiPin(a: DraftingPin, b: DraftingPin | null) {
-  return b !== null && (!a.auto || (a.cad?.sha===b.cad?.sha && a.cad?.layout===b.cad?.layout)) && a.baseRevision === b.baseRevision && a.mappingVersion === b.mappingVersion &&
+  return b !== null && (!a.auto || (Boolean(a.sharedSheet)===Boolean(b.sharedSheet) && (!b.sharedSheet || !!a.area) && a.cad?.sha===b.cad?.sha && a.cad?.layout===b.cad?.layout)) && a.baseRevision === b.baseRevision && a.mappingVersion === b.mappingVersion &&
     a.calibrationId === b.calibrationId && a.sourcePageId === b.sourcePageId && a.sourceVersion === b.sourceVersion &&
     a.checksum === b.checksum && a.widthPoints === b.widthPoints && a.heightPoints === b.heightPoints &&
     a.model === b.model && a.release === b.release &&
@@ -127,6 +130,7 @@ export async function reviewedFixtures(tx: Transaction, floor: typeof floors.$in
     verifyPlacement(job.pin,job.result,suggestion,input.review.fixtures.find(c=>c.index===i)?.plumbingConfirmed===true);
     const point = fixturePosition(job.pin,suggestion);
     if(job.pin.auto){
+      if(!insideFloor(job.pin,suggestion.point))throw new RangeError('Fixture is outside the selected floor.');
       const measured=input.review.fixtures.find(c=>c.index===i)?.measured;
       if(!suggestion.verified && (!measured || !withinFixtureTolerance(point,measured)))
         throw new RangeError('Check the fixture against an independent point within 2 mm or exclude it.');
@@ -231,7 +235,24 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
         scan=scanFloor(job.pin,native.hits,saved?.objects??[]);
       } else scan=scanFloor(job.pin,[],saved?.objects??[]);
     }
-    const { image, lines } = await primaryAiImage(storage, plan, job.pin.checksum, Boolean(job.pin.auto || job.pin.ruleVersions?.length || job.pin.referenceScope?.total));
+    const primary = await primaryAiImage(storage, plan, job.pin.checksum, Boolean(job.pin.auto || job.pin.ruleVersions?.length || job.pin.referenceScope?.total));
+    let {image,lines}=primary;
+    const area=job.pin.area;
+    if(area){
+      const original=await loadImage(image);
+      const {width:w,height:h}=original;
+      const masked=createCanvas(w,h);
+      const ctx=masked.getContext('2d');
+      ctx.fillStyle='white';
+      ctx.fillRect(0,0,w,h);
+      ctx.beginPath();
+      ctx.rect(area.left*w,area.top*h,(area.right-area.left)*w,(area.bottom-area.top)*h);
+      ctx.clip();
+      ctx.drawImage(original,0,0);
+      image=masked.toBuffer('image/png');
+      const belongs=(x:number,y:number)=>insideFloor(job.pin,{x:x/plan.widthPoints,y:y/plan.heightPoints});
+      lines=lines.filter(([x,y,u,v])=>belongs(x,y)&&belongs(u,v));
+    }
     const inputs = await loadAiReferences(storage, sheets, references, image.length);
     if (sheets.length && !inputs.size && earlier) {
       throw new AiProviderError('None of the reference sheets in this batch could be rendered.');

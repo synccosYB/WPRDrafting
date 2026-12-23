@@ -1,3 +1,5 @@
+import {BuildingRun} from './building-run.tsx';
+import type {BuildingFloor} from '../../../src/domain/building-generation.ts';
 import {Requirements} from './building-requirements.tsx';
 import {gridToleranceMm} from '../../../src/domain/grid-alignment.ts';
 import {domesticRules,type RoomLabel} from '../../../src/domain/domestic.ts';
@@ -9,27 +11,33 @@ import {trades} from '../../../src/domain/trade-drawing.ts';
 import { drawTrade } from '../../../src/domain/trade-drawing.ts';
 import type { Geometry,XY } from '../../../src/domain/trade-drawing.ts';
 import { buildingReview,type BuildingEvidence,rooms,compareRooms,spaces,areaReview } from '../../../src/domain/architecture.ts';
-import { useState } from 'react';
+import { useRef,useState } from 'react';
 import type { Assessment, Sheet } from '../../../src/domain/architecture.ts';
 import { useLoad } from './api.ts';
 
-export function Architecture({projectId,guided=false}:{projectId:string;guided?:boolean}){
+export function Architecture({projectId,guided=false,floors=[]}:{projectId:string;guided?:boolean;floors?:BuildingFloor[]}){
   const path='/projects/'+encodeURIComponent(projectId)+'/architecture';
   const list=useLoad<Sheet[]>(path);
   const [id,select]=useState('');
-  const active=guided&&list.data?.length===1?list.data[0]!.id:id;
-  const selected=list.data?.find(s=>s.id===active);
+  const [focus,focusView]=useState('');
+  const [visit,openView]=useState(0);
+  const reviewStart=useRef<HTMLDivElement>(null);
+  const selected=list.data?.find(s=>s.id===id);
   return <section aria-label="Architectural requirements">
     {!guided&&<h3>Architectural DWGs · Engineering review</h3>}
     {list.error?<p role="alert">{list.error.message}</p>:!list.data?<p role="status">Reading sheet index…</p>:
       !list.data.length?<div className="empty"><h2>Add the architect’s DWG first</h2><p>Auto drafting needs a DWG sheet that is marked as a floor plan.</p><a className="button-link primary" href={'/projects/'+encodeURIComponent(projectId)+'/plans'}>Open plans</a></div>:
-      guided&&list.data.length===1?null:<label className="form-field source-floor">Source floor
-        <select value={id} onChange={e=>select(e.target.value)}>
+      <>
+      {guided&&<BuildingRun path={path} sheets={list.data} floors={floors} review={(sheet,viewport)=>{
+        select(sheet);focusView(viewport);openView(n=>n+1);reviewStart.current?.scrollIntoView({block:"start"});
+      }}/>}
+      <div ref={reviewStart} style={{scrollMarginTop:80}}><label className="form-field source-floor">{guided?'Review a single DWG':'Source floor'}
+        <select value={id} onChange={e=>{focusView("");select(e.target.value)}}>
           <option value="">Choose a DWG to scan</option>
           {list.data.map(s=><option key={s.id} value={s.id}>{s.number} · {s.floor} · {s.sha.slice(0,8)}</option>)}
         </select>
-      </label>}
-    {selected&&<Review guided={guided} sheets={list.data??[]} key={selected.id} path={path+'/'+selected.id}/>}
+      </label></div></>}
+    {selected&&<Review initialViewport={focus} guided={guided} sheets={list.data??[]} key={selected.id+":"+visit} path={path+'/'+selected.id}/>}
   </section>;
 }
 
@@ -60,7 +68,7 @@ function Coordination({g}:{g:ViewGeometry}){
   </details>;
 }
 
-function Review({path,sheets,guided}:{path:string;sheets:Sheet[];guided:boolean}){
+function Review({path,sheets,guided,initialViewport}:{path:string;sheets:Sheet[];guided:boolean;initialViewport:string}){
   const state=useLoad<ModelView & {additional?:ModelView[];register:Register;runs:{viewport:string}[]}>(path);
   const [other,setOther]=useState('');
   const [view,setView]=useState(0);
@@ -68,7 +76,7 @@ function Review({path,sheets,guided}:{path:string;sheets:Sheet[];guided:boolean}
   const [trade,choose]=useState(0);
   if(state.error)return <div role="alert">{state.error.message} <button onClick={state.reload}>Retry</button></div>;
   if(!state.data)return <p role="status">{guided?'Reading walls, symbols and dimensions…':'Scanning original DWG labels…'}</p>;
-  if(guided)return <Requirements guided source={state.data} sheets={sheets} path={path.slice(0,path.lastIndexOf("/"))}/>;
+  if(guided)return <Requirements guided initialViewport={initialViewport} source={state.data} sheets={sheets} path={path.slice(0,path.lastIndexOf("/"))}/>;
   const views=[state.data,...(state.data.additional??[])];
   const data=views[view]??state.data;
   const primary=data===state.data;
@@ -90,7 +98,7 @@ function Review({path,sheets,guided}:{path:string;sheets:Sheet[];guided:boolean}
       </label>
       <p>Sheet total · {checks.length} annotations · {checks.filter(c=>c.delta!==null&&c.delta>gridToleranceMm).length} over 2 mm · {checks.filter(c=>c.delta===null).length} unreadable. Confirm floor titles against the source.</p>
     </>}
-    {!primary&&<p>Separate viewport preview. Saved clarifications and floor grids apply only to the primary view.</p>}
+    {!primary&&<p>Separate viewport preview. Saved routing answers apply only to the primary view. Shared views use uniquely matched floor grids.</p>}
     {data.geometry&&<Coordination key={view} g={data.geometry}/>}
     {primary&&data.geometry&&<Clarifications path={path} g={data.geometry} register={register} prompts={data.prompts}
       onSave={(r,t)=>{save(r);choose(Math.max(0,trades.findIndex(v=>v===t)));}}/>}

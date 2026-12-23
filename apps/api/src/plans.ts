@@ -1,3 +1,5 @@
+import {PassThrough} from 'node:stream';
+import {viewGrids} from '../../../src/domain/building-generation.ts';
 import {sizingSchedule} from '../../../src/domain/route-engineering.ts';
 import { draftRuns } from './schema.ts';
 import { assemble } from '../../../src/domain/dwg-building.ts';
@@ -138,7 +140,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     }
     const geometry=views[0];
     const primary=hits.filter(h=>h.viewport===geometry?.viewport);
-    const additional=writing?[]:views.slice(1).map(g=>({
+    const additional=views.slice(1).map(g=>({
       ...assess(sheet,hits.filter(h=>h.viewport===g.viewport)),geometry:g,grids:[],prompts:questions(g)
     }));
     const prompts=geometry?questions(geometry):[];
@@ -166,10 +168,18 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
   app.get('/api/projects/:projectId/architecture/:sheetId',async request=>{
     const {actor,sheet,hits,geometry,additional,prompts,scope,source,canEdit,projectId,sheetId}=await loadArchitecture(request);
     const rows=await db.select().from(clarifications).where(scope).orderBy(asc(clarifications.version));
+    const {manifest}=readInput(z.object({manifest:z.literal('1').optional()}),request.query);
+    if(manifest){
+      const current=register(rows,canEdit,source,actor.id);
+      return {sheet,source,version:current.version,register:current,views:[geometry,...additional.map(v=>v.geometry)]
+        .map(g=>({viewport:g?.viewport,title:g?.title}))};
+    }
     const studies=await savedStudies(projectId,sheetId,source);
+    const grids=await db.transaction(tx=>roomGrids(tx,projectId,sheetId));
+    const titles=[geometry,...additional.map(v=>v.geometry)].map(g=>g?.title??'');
     const runs=await db.select({viewport:draftRuns.viewport}).from(draftRuns).where(eq(draftRuns.sheetId,sheetId));
-    return {runs,...assess(sheet,hits),geometry,additional,prompts,studies,register:register(rows,canEdit,source,actor.id),
-      grids:await db.transaction(tx=>roomGrids(tx,projectId,sheetId))};
+    return {runs,...assess(sheet,hits),geometry,additional:additional.map((v,i)=>({...v,grids:viewGrids(grids,titles,i+1)})),prompts,studies,register:register(rows,canEdit,source,actor.id),
+      grids:viewGrids(grids,titles,0)};
   });
   // Poll only the scoped revision. A new revision triggers a fresh DWG read
   // before returning decisions or generating any geometry.
@@ -184,17 +194,26 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
   });
   // Each trade commits independently. Retry after interruption reuses the
   // completed prefix, including a deliberately withheld (null) sheet.
-  app.post('/api/projects/:projectId/architecture/:sheetId/generate',async request=>{
+  app.post('/api/projects/:projectId/architecture/:sheetId/generate',async (request,reply)=>{
     const input=writeInput(requestSchema.extend({source:z.string().length(64),viewport:z.string().min(1).max(256),
       version:z.number().int().nonnegative()}).strict(),request);
-    return generate(await loadArchitecture(request),input);
+    const context=await loadArchitecture(request);
+    if(request.headers.accept!=='application/x-ndjson')return generate(context,input);
+    const stream=new PassThrough();
+    const send=(value:unknown)=>{if(!stream.destroyed)stream.write(JSON.stringify(value)+'\n')};
+    void generate(context,input,stages=>send({stages})).then(result=>send({result})).catch(error=>{
+      send(error instanceof RequestError?{error:error.message,status:error.statusCode}:
+        {error:'Generation interrupted. Resume from the last saved discipline.',status:500});
+    }).finally(()=>stream.end());
+    return reply.header('Cache-Control','no-store').type('application/x-ndjson').send(stream);
   });
-  async function generate(context:Awaited<ReturnType<typeof loadArchitecture>>,input:{source:string;viewport:string;version:number}){
+  async function generate(context:Awaited<ReturnType<typeof loadArchitecture>>,input:{source:string;viewport:string;version:number},progress?:(stages:boolean[])=>void){
     const {actor,sheet,hits,geometry,additional,scope,source,canEdit,projectId,sheetId}=context;
     if(source!==input.source)throw new RequestError(409,'DWG changed. Reload the source floor.');
     const grids=await db.transaction(tx=>roomGrids(tx,projectId,sheetId));
-    const primary={...assess(sheet,hits),geometry,grids};
-    const views=[primary,...additional].filter(v=>v.geometry?.viewport===input.viewport);
+    const titles=[geometry,...additional.map(v=>v.geometry)].map(g=>g?.title??'');
+    const primary={...assess(sheet,hits),geometry,grids:viewGrids(grids,titles,0)};
+    const views=[primary,...additional.map((v,i)=>({...v,grids:viewGrids(grids,titles,i+1)}))].filter(v=>v.geometry?.viewport===input.viewport);
     if(views.length!==1)throw new RequestError(409,'Choose a unique floor view.');
     const view=views[0]!;
     const level=assemble([view]).levels[0]!;
@@ -214,8 +233,8 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       drawings=await db.transaction(async tx=>{
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify(key)},0))`);
         const [last]=await tx.select({version:clarifications.version}).from(clarifications).where(scope).orderBy(desc(clarifications.version)).limit(1);
-        if(view===primary && ((last?.version??0)!==revision ||
-           !isDeepStrictEqual(grids,await roomGrids(tx,projectId,sheetId))))
+        if((view===primary && (last?.version??0)!==revision) ||
+           !isDeepStrictEqual(grids,await roomGrids(tx,projectId,sheetId)))
           throw new RequestError(409,'Alignment or answers changed. Reload to resume.');
         const [run]=await tx.select().from(draftRuns).where(where);
         const stages=run?.fingerprint===fingerprint?run.stages:[];
@@ -230,6 +249,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
           target:[draftRuns.sheetId,draftRuns.viewport],set:{fingerprint,stages}});
         return stages;
       });
+      progress?.(drawings.map(Boolean));
       if(drawings.length===trades.length)break;
     }
     const [latest]=await db.select({version:clarifications.version}).from(clarifications).where(scope)

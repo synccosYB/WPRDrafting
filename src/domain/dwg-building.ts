@@ -5,7 +5,7 @@ import {domesticRules} from './domestic.ts';
 
 type Unit={handle:string;label:string;rooms:string[];rings:Point[][]};
 export type DrawingView=Assessment & {geometry?:{
-  viewport?:string;title?:string;mmPerPoint:number;building?:BuildingEvidence;
+  viewport?:string;title?:string;skippedCells?:number;mmPerPoint:number;building?:BuildingEvidence;
   traces?:{name:string;cells:number;rooms:string[];parts:Point[][][]}[];
   units?:Unit[];coordination?:string[];walls:[Point,Point][];wallHandles?:string[];
   marks?:{trade:string;design?:true;mode:string;code:string;point:Point;strokeCenter?:Point;face?:Point;flush?:string;openFaceOwner?:string;wallOwner?:string;directTag?:string;partitions?:string[];zoneOwner?:string;pathOwner?:string;handle:string}[];
@@ -186,7 +186,13 @@ function level(v:DrawingView){
     }));
     const water=flags.length?undefined:categories.some(a=>a.name==='Kitchen')?domesticRules.kitchen:
       /\bBATH(?:ROOM)?\b/i.test(name)?domesticRules.bathroom:undefined;
-    return {boundary,handles,number:tag.number,apartment:conflict?undefined:tag.apartment,bubble:tag.bubble,thresholds:closed?thresholds:[],compartment:tag.compartment,textPoint:tag.textPoint,parts:tag.parts,anchor:tag.anchor,tagHandle:tag.tagHandle,name,unit,kind,flags,outline,requirements,water,region,labelPoint:tag.point};
+    if(outline.length&&floorTransform){
+      const xs=outline.map(p=>p.x),ys=outline.map(p=>p.y);
+      const span=Math.hypot(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));
+      if(!valid(span*Math.abs(scale-floorTransform.scale)))flags.push('Room scale outside tolerance');
+    }
+    const recovered=tag.handle.startsWith('CELL_')&&name==='Unclassified enclosure';
+    return {recovered,boundary,handles,number:tag.number,apartment:conflict?undefined:tag.apartment,bubble:tag.bubble,thresholds:closed?thresholds:[],compartment:tag.compartment,textPoint:tag.textPoint,parts:tag.parts,anchor:tag.anchor,tagHandle:tag.tagHandle,name,unit,kind,flags,outline,requirements,water,region,labelPoint:tag.point};
   }));
   const apartments=unique(spaces.flatMap(s=>s.apartment?[s.apartment]:[])).sort().map(name=>{
     const rooms=spaces.filter(s=>s.apartment===name);
@@ -216,7 +222,7 @@ function level(v:DrawingView){
 
     const index=tradeCodes.findIndex(code=>code===mark.trade);
     if(mark.mode==='concept'){
-      const owners=spaces.filter(s=>s.handles.includes(mark.handle));
+      const owners=spaces.filter(s=>mark.design?contains(s,mark.point):s.handles.includes(mark.handle));
       if(owners.length===1)owners[0]!.requirements[index]?.concepts.push(mark.code+' · '+mark.handle);
       continue;
     }
@@ -227,6 +233,14 @@ function level(v:DrawingView){
     const matches=spaces.filter(s=>contains(s,mark.point));
     let room=matches.length===1?matches[0]:undefined;
     let method='Insertion';
+    // The insert can be on the wall. A visible symbol centre alone can
+    // suggest an owner, never promote that candidate to measured evidence.
+    if(!matches.length&&mark.strokeCenter&&!mark.face&&!mark.flush&&!mark.wallOwner&&!mark.openFaceOwner){
+      const center=mark.strokeCenter;
+      const options=spaces.filter(s=>contains(s,center)&&inside(mark.point,s.outline,scale,true)&&
+        !s.region?.rings.slice(1).some(r=>inside(mark.point,r,scale,true)));
+      if(options.length===1){room=options[0];method='Wall band · check symbol centre'}
+    }
     let openContact=false;
     const owner=mark.pathOwner??mark.zoneOwner;
     if(matches.length>1&&owner&&(!mark.zoneOwner||matches.every(s=>s.compartment)&&(!mark.pathOwner||mark.pathOwner===mark.zoneOwner))&&matches.every(s=>s.boundary===matches[0]!.boundary&&
@@ -285,6 +299,15 @@ function level(v:DrawingView){
     (held?row.candidates:row.marks).push(mark.code+' · '+mark.handle);
   }
   const candidates=assignments.filter(a=>a.held);
+  const coverage={
+    enclosed:new Set(spaces.filter(r=>r.outline.length&&!r.kind).map(r=>r.boundary)).size,
+    recovered:spaces.filter(r=>r.recovered).length,
+    open:spaces.filter(r=>!r.outline.length).length,
+    skipped:g?.skippedCells??0,
+    owned:assignments.length-candidates.length,review:candidates.length,unassigned:unassigned.length
+  };
+  if(coverage.recovered)holds.push(coverage.recovered+' reconstructed spaces need use confirmation');
+  if(coverage.skipped)holds.push(coverage.skipped+' wall enclosures need boundary review');
   if(candidates.length)holds.push(candidates.length+' CAD candidates need boundary review');
   if(unassigned.length)holds.push(unassigned.length+' CAD symbols need room assignment');
   const title=g?.title||(g?.viewport?'Untitled '+g.viewport:v.sheet.floor||v.sheet.number);
@@ -306,7 +329,7 @@ function level(v:DrawingView){
     outlines:boundaries.map((group,i)=>({handles:group.map(t=>t.handle),
       points:spaces.find(s=>s.boundary===i)!.outline.map(projectPoint),
       voids:group[0]?.region?.rings.slice(1).map(r=>r.map(projectPoint))??[]}))};
-  return {id,title,geometry,apartments,unassigned,assignments,grid,registration,floorTransform,mm,columns,spaces,units,structural,holds:unique(holds),checksOk,review,elevations,z,source:v};
+  return {id,title,coverage,geometry,apartments,unassigned,assignments,grid,registration,floorTransform,mm,columns,spaces,units,structural,holds:unique(holds),checksOk,review,elevations,z,source:v};
 }
 
 type Level=ReturnType<typeof level>;

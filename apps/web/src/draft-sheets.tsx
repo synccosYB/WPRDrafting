@@ -17,6 +17,49 @@ import {preliminaryHtml,drawable,type DraftPackage} from '../../../src/domain/tr
 import {Icon} from './shell.tsx';
 
 type Level=ReturnType<typeof assemble>['levels'][number];
+function FloorCoverage({level}:{level:Level}){
+  const [selected,select]=useState('');
+  const {coverage:c,spaces,assignments}=level;
+  const g=level.source.geometry;
+  if(!g?.walls.length)return null;
+  const rooms=spaces.filter(r=>r.outline.length&&!r.kind);
+  const active=rooms.find(r=>r.handles[0]===selected);
+  const points=active?.outline??g.walls.flat();
+  const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
+  const x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y;
+  const pad=Math.max(w,h,1)*.04;
+  const byHandle=new Map(assignments.map(a=>[a.handle,a]));
+  const objects=g.marks?.filter(m=>m.mode==='block')??[];
+  const assigned=assignments.filter(a=>a.owner===selected);
+  return <details className="panel" style={{overflowWrap:'anywhere'}}>
+    <summary>Room coverage · {c.enclosed} enclosed · {c.owned} assigned · {c.unassigned+c.review} objects to check</summary>
+    <p>{c.recovered} reconstructed · {c.open} open outlines · {c.skipped} skipped enclosures. Check shaded rooms against the DWG. Blank areas have no accepted room outline.</p>
+    <label>Inspect room <select style={{maxWidth:'100%'}} value={selected} onChange={e=>select(e.target.value)}>
+      <option value="">Whole floor</option>
+      {rooms.map((r,i)=><option key={i} value={r.handles[0]}>{r.name} · {r.handles[0]}</option>)}
+    </select></label>
+    <svg role="img" aria-label="Room boundaries and CAD object ownership" viewBox={[x-pad,y-pad,w+2*pad,h+2*pad].join(' ')}
+      style={{display:'block',width:'100%',height:'clamp(220px,40vh,460px)',background:'#f8fafc'}}>
+      {rooms.map((r,i)=><path key={i} fillRule="evenodd" opacity={active&&active!==r ? .15 : .75}
+        d={(r.region?.rings??[r.outline]).map(ring=>'M'+ring.map(p=>p.x+','+p.y).join('L')+'Z').join(' ')}
+        fill={r.flags.length?'#fed7aa':r.recovered?'#99f6e4':'#bfdbfe'} stroke="#64748b" strokeWidth={pad/30}>
+        <title>{r.name} · {r.handles[0]}</title></path>)}
+      <path d={g.walls.map(([a,b])=>'M'+a.x+','+a.y+'L'+b.x+','+b.y).join(' ')} stroke="#475569" strokeWidth={pad/40}/>
+      {objects.map((m,i)=>{
+        const a=byHandle.get(m.handle);
+        const ok=a&&!a.held;
+        return <g key={i} transform={'translate('+m.point.x+' '+m.point.y+')'}>
+          <title>{m.code} · {m.handle} · {a?.owner??'No room'}</title>
+          {ok?<circle r={pad/7} fill="#164e63"/>:<path d={'M-'+pad/5+',0h'+2*pad/5+'M0,-'+pad/5+'v'+2*pad/5} stroke="#be123c" strokeWidth={pad/9}/>}
+        </g>;
+      })}
+    </svg>
+    <small>Blue rooms · Teal reconstructed · Orange boundary review · Dots assigned · Red crosses need review</small>
+    {active&&<p>{active.recovered?'Confirm room use. ':''}{active.flags.join(' · ')} {assigned.map(a=>a.code+' '+a.handle+(a.held?' (check)':'')).join(' · ')||'No CAD objects assigned.'}</p>}
+    {!!(c.unassigned+c.review)&&<p>Check symbol centers and wall faces in the source drawing before accepting room assignments.</p>}
+  </details>;
+}
+
 const svgUrl=(svg:string)=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
 const count=(n:number,one:string)=>n+' '+one+(n===1?'':'s');
 
@@ -146,6 +189,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
     {error&&blocked&&!!(failed.length+unknown.length)&&<details><summary>Review dimension holds</summary>
       {[...failed,...unknown].map((c,i)=><p key={i}>CAD {c.handle} · {c.label} · {c.delta===null?'Unreadable':c.delta.toFixed(3)+' mm difference'}</p>)}
     </details>}
+    {set&&<FloorCoverage key={level.id} level={level}/>}
     {set?.recognition&&viewport&&drawable(geometry)&&<>
       <SymbolReview path={path} viewport={viewport} data={set.recognition} g={geometry} canEdit={answers.canEdit}
         refresh={()=>{finish(undefined);retry(n=>n+1)}}/>

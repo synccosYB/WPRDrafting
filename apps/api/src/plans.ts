@@ -143,7 +143,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     }));
     const prompts=geometry?questions(geometry):[];
     // Preserve the original register identity. New services use distinct keys under the same DWG revision.
-    const source=hashText(JSON.stringify([sheet.sha,sheet.layout,sheet.page,sheet.floor,prompts.filter(q=>q.key.startsWith(q.trade+'/'))]));
+    const source=hashText(JSON.stringify([sheet.sha,sheet.layout,sheet.page,sheet.floor,prompts.filter(q=>!q.sources&&q.key.startsWith(q.trade+'/'))]));
     const scope=and(eq(clarifications.projectId,projectId),eq(clarifications.sheetId,sheetId),eq(clarifications.source,source));
     return {actor,canEdit,sheet,geometry,hits:primary,additional,source,scope,prompts,projectId,sheetId};
   }
@@ -153,7 +153,9 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       if(row.decision)answers[row.question]=row.decision;
       else delete answers[row.question];
     }
-    return {version:rows.at(-1)?.version??0,answers,canEdit,source,actorId};
+    const history=rows.map(row=>({version:row.version,key:row.question,at:new Date(row.createdAt).toISOString(),
+      action:row.decision?.opening?.state??(row.decision?'answered':'reopened')}));
+    return {version:rows.at(-1)?.version??0,answers,canEdit,source,actorId,history};
   }
   function savedStudies(projectId:string,sheetId:string,source:string){
     const t=roomEngineering;
@@ -169,12 +171,26 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     return {runs,...assess(sheet,hits),geometry,additional,prompts,studies,register:register(rows,canEdit,source,actor.id),
       grids:await db.transaction(tx=>roomGrids(tx,projectId,sheetId))};
   });
+  // Poll only the scoped revision. A new revision triggers a fresh DWG read
+  // before returning decisions or generating any geometry.
+  app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=>{
+    const {projectId,sheetId}=readInput(projectParams.extend({sheetId:uuid}),request.params);
+    await requireProject(request,projectId);
+    const {source}=readInput(z.object({source:z.string().length(64)}),request.query);
+    const [last]=await db.select({version:clarifications.version}).from(clarifications)
+      .where(and(eq(clarifications.projectId,projectId),eq(clarifications.sheetId,sheetId),eq(clarifications.source,source)))
+      .orderBy(desc(clarifications.version)).limit(1);
+    return {version:last?.version??0};
+  });
   // Each trade commits independently. Retry after interruption reuses the
   // completed prefix, including a deliberately withheld (null) sheet.
   app.post('/api/projects/:projectId/architecture/:sheetId/generate',async request=>{
     const input=writeInput(requestSchema.extend({source:z.string().length(64),viewport:z.string().min(1).max(256),
       version:z.number().int().nonnegative()}).strict(),request);
-    const {actor,sheet,hits,geometry,additional,scope,source,canEdit,projectId,sheetId}=await loadArchitecture(request);
+    return generate(await loadArchitecture(request),input);
+  });
+  async function generate(context:Awaited<ReturnType<typeof loadArchitecture>>,input:{source:string;viewport:string;version:number}){
+    const {actor,sheet,hits,geometry,additional,scope,source,canEdit,projectId,sheetId}=context;
     if(source!==input.source)throw new RequestError(409,'DWG changed. Reload the source floor.');
     const grids=await db.transaction(tx=>roomGrids(tx,projectId,sheetId));
     const primary={...assess(sheet,hits),geometry,grids};
@@ -224,7 +240,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     // worksheet revision even if all four routing stages were reused.
     const studies=(await savedStudies(projectId,sheetId,source)).filter(s=>s.viewport===input.viewport);
     return {...header,drawings,studies,schedule:sizingSchedule(level,drawings,studies)};
-  });
+  }
   app.post('/api/projects/:projectId/architecture/:sheetId/engineering',async request=>{
     const input=writeInput(requestSchema.extend({
       source:z.string().length(64),version:z.number().int().min(0).max(2147483646),
@@ -258,19 +274,17 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
   app.post('/api/projects/:projectId/architecture/:sheetId/clarifications',async request=>{
     const mm=z.number().finite().min(-100000000).max(100000000);
     const input=writeInput(requestSchema.extend({source:z.string().length(64),version:z.number().int().nonnegative(),
-      question:z.string().min(1).max(256),
+      question:z.string().min(1).max(256),includeDraft:z.boolean().optional(),
       review:z.union([
         z.object({action:z.literal('submit'),wall:z.string().min(1).max(128),xMm:mm,yMm:mm,zMm:mm,reference:z.string().trim().min(1).max(500)}).strict(),
         z.object({action:z.enum(['approve','reject']),engineer:z.string().trim().min(1).max(160),reason:z.string().trim().min(1).max(500)}).strict(),
       ]).optional(),
       decision:z.object({xMm:mm,yMm:mm,zMm:mm,reference:z.string().trim().min(1).max(500)}).strict().nullable()}),request);
-    const {actor,canEdit,geometry,scope,source,prompts,projectId,sheetId}=await loadArchitecture(request,true);
-    const prompt=prompts.find(p=>p.key===input.question);
-    if(!geometry||source!==input.source||!prompt)throw new RequestError(409,'Source changed. Rescan the DWG.');
+    const context=await loadArchitecture(request,true);
+    const {actor,canEdit,geometry,scope,source,projectId,sheetId}=context;
+    if(!geometry||source!==input.source)throw new RequestError(409,'Source changed. Rescan the DWG.');
     if(input.review&&input.decision)throw new RequestError(422,'Use one decision action at a time.');
-    const error=input.decision&&validateDecision(prompt,input.decision,geometry);
-    if(error)throw new RequestError(422,error);
-    return db.transaction(async tx=>{
+    const updated=await db.transaction(async tx=>{
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${sheetId+':clarification'},0))`);
       const rows=await tx.select().from(clarifications).where(scope).orderBy(asc(clarifications.version));
       const current=register(rows,canEdit,source,actor.id);
@@ -287,13 +301,36 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
         throw new RequestError(409,'Another reviewer saved changes. Rescan before editing.');
       }
       const existing=current.answers[input.question];
+      const prompt=questions(geometry,current.answers).find(q=>q.key===input.question);
+      const reopening=!input.review&&!input.decision&&existing;
+      if(!prompt&&!reopening)throw new RequestError(409,'This route no longer needs an answer. Reopen an existing decision before changing it.');
+      const error=input.decision&&validateDecision(prompt!,input.decision,geometry);
+      if(error)throw new RequestError(422,error);
       if(existing?.opening&&input.decision)throw new RequestError(409,'Reopen the crossing before changing it.');
-      const decision=input.review?openingDecision(prompt,geometry,existing,actor.id,input.review):input.decision;
+      const decision=input.review?openingDecision(prompt!,geometry,existing,actor.id,input.review):input.decision;
       if(typeof decision==='string')throw new RequestError(422,decision);
+      if(isDeepStrictEqual(existing??null,decision))return current;
       const [saved]=await tx.insert(clarifications).values({projectId,sheetId,source,question:input.question,
         decision,version:current.version+1,actorId:actor.id,requestId:input.requestId}).returning();
       return register([...rows,saved!],canEdit,source,actor.id);
     });
+    // Resume only an already started primary viewport after committing the
+    // answer. A generation failure cannot roll back or duplicate the decision.
+    const viewport=geometry.viewport;
+    if(viewport&&updated.version>input.version){
+      try{
+        const [started]=await db.select({id:draftRuns.sheetId}).from(draftRuns)
+          .where(and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,viewport)));
+        if(started){
+          const resumed=await generate(context,{source,viewport,version:updated.version});
+          if(input.includeDraft)return {...updated,resumed};
+        }
+      }catch{
+        request.log.warn({sheetId,version:updated.version},'Draft remains resumable after answer save');
+        return {...updated,resumePending:true};
+      }
+    }
+    return updated;
   });
 
   function setFile(projectId: string, setId: string) {

@@ -1,12 +1,12 @@
 import {useMemo,useState} from 'react';
-import type {Geometry,XY} from '../../../src/domain/trade-drawing.ts';
+import type {DraftPackage,Geometry,XY} from '../../../src/domain/trade-drawing.ts';
 import type {OpeningAction,Question,Register} from '../../../src/domain/clarifications.ts';
 import type {Decision} from '../../../src/domain/trade-routing.ts';
 import {validateDecision,suggestPoint} from '../../../src/domain/clarifications.ts';
 import {useWrite} from './api.ts';
-import {openingRoute,proposeRoutes} from '../../../src/domain/trade-routing.ts';
+import {openingRoute,proposeRoutes,selectedSource} from '../../../src/domain/trade-routing.ts';
 
-export function Clarifications({path,g,prompts,register,onSave}:{path:string;g:Geometry;prompts:Question[];register:Register;onSave:(r:Register,trade:string)=>void}){
+export function Clarifications({path,g,prompts,register,onSave,guided=false}:{guided?:boolean;path:string;g:Geometry;prompts:Question[];register:Register;onSave:(r:Register,trade:string,resumed?:DraftPackage)=>void}){
   const writer=useWrite();
   const [selected,setSelected]=useState('');
   const [message,notify]=useState('');
@@ -24,13 +24,14 @@ export function Clarifications({path,g,prompts,register,onSave}:{path:string;g:G
     notify('');fail('');
     const problem=decision&&validateDecision(question,decision,g);
     if(problem){fail(problem);return;}
-    void writer.run<Register>(path+'/clarifications',{source:register.source,version:register.version,question:question.key,decision,review},updated=>{
-      onSave(updated,question.trade);
-      notify('Revision '+updated.version+' saved. '+question.trade+' drawing regenerated for review.');
+    void writer.run<Register & {resumed?:DraftPackage;resumePending?:boolean}>(path+'/clarifications',{source:register.source,version:register.version,question:question.key,decision,review,includeDraft:guided},({resumed,resumePending,...updated})=>{
+      onSave(updated,question.trade,resumed);
+      if(guided)setSelected("");
+      notify('Revision '+updated.version+' saved. '+(resumePending?'Drafting needs to resume.':resumed?'Sheets updated for review.':'Review the updated routes.'));
     });
   }
-  return <details>
-    <summary>Engineering clarifications · {answered} of {prompts.length} answered{pending>0&&" · "+pending+" pending engineering review"}</summary>
+  return <details open={guided||undefined}>
+    <summary>Engineering clarifications · {guided?prompts.length+" to resolve":answered+" of "+prompts.length+" answered"}{pending>0&&" · "+pending+" pending engineering review"}</summary>
     <p>Answers update review drawings only. Independent 2 mm checks and engineering approval remain required.</p>
     <label className="form-field">Question
       <select style={{maxWidth:"100%"}} value={q.key} disabled={writer.busy} onChange={e=>{setSelected(e.target.value);fail('');notify('');writer.clearError();}}>
@@ -89,6 +90,17 @@ function PointPicker({g,q,answers,disabled}:{g:Geometry;q:Question;answers:Regis
     setY((-p.y*mm).toFixed(4));
   }
   return <>
+    {q.sources&&<label className="form-field">Serving source · choose to center the drawing
+      <select disabled={disabled} value={point?selectedSource(q.sources,point,mm)??'':''}
+        onChange={e=>{
+          const selected=q.sources?.find(s=>s.handle===e.target.value);
+          if(!selected){setX('');setY('');return;}
+          setX(String(selected.point.x*mm));setY(String(-selected.point.y*mm));move(selected.point);
+        }}>
+        <option value="">Choose a CAD source</option>
+        {q.sources.map(s=><option key={s.handle} value={s.handle}>{s.handle} · X {(s.point.x*mm).toFixed(2)} Y {(-s.point.y*mm).toFixed(2)} mm</option>)}
+      </select>
+    </label>}
     {suggestion&&!saved&&<div style={{background:'#ecf6ff',padding:10,borderRadius:6}}>
       <strong>DWG suggestion · Review only</strong> · X {suggestion.xMm} · Y {suggestion.yMm} mm
       <p>{suggestion.basis} Verify X, Y and height independently. The 2 mm check still applies.</p>
@@ -114,6 +126,8 @@ function PointPicker({g,q,answers,disabled}:{g:Geometry;q:Question;answers:Regis
         {g.walls.map(([a,b],i)=>q.walls.includes(g.wallHandles?.[i]??'')&&
           <path key={i} d={path([a,b])} stroke="#c45308" strokeWidth={radius/55}/>)}
         {g.marks.filter(m=>m.trade===q.trade).map((m,i)=><circle key={i} cx={m.point.x} cy={m.point.y} r={radius/55} stroke="#51648c" strokeWidth={radius/100}/>)}
+        {q.sources?.map(s=><g key={s.handle}><circle cx={s.point.x} cy={s.point.y} r={radius/22} stroke="#c45308" strokeWidth={radius/60}/>
+          <text x={s.point.x+radius/16} y={s.point.y} fill="#94341d" fontSize={radius/12}>{s.handle}</text></g>)}
         <circle cx={q.origin.x} cy={q.origin.y} r={radius/17} stroke="#1464d2" strokeWidth={radius/60}/>
         {suggestion&&!saved&&!point&&<circle cx={suggestion.xMm/mm} cy={-suggestion.yMm/mm} r={radius/28} stroke="#007354" strokeWidth={radius/64} strokeDasharray={radius/48}/>}
         {point&&<g transform={'translate('+point.x+' '+point.y+') scale('+radius/160+')'} stroke={issue?'#bd2525':'#007354'} strokeWidth="2">

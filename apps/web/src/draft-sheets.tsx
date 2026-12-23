@@ -1,3 +1,4 @@
+import {coordinationStatus} from '../../../src/domain/route-coordination.ts';
 import {SymbolReview} from './symbol-review.tsx';
 import {TradeProgress} from './building-run.tsx';
 import {generateView} from './generate-view.ts';
@@ -169,6 +170,10 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
   const room=selected?level.spaces.find(r=>r.handles[0]===selected):undefined;
   const pending=set?.schedule?.filter(row=>row.checks.length).length??0;
   const coordination=set?.coordination;
+  const [page,pageTo]=useState(0);
+  const total=coordination?.contacts.length??0;
+  const size=20;
+  const startRow=Math.min(page,Math.max(0,Math.ceil(total/size)-1))*size;
   const todo=[set?.recognition?.pending,queue.blocked.length,queue.waiting.length,coordination?.incomplete||coordination?.contacts.length,pending,connectionHolds,held.length,symbols,failed.length,unknown.length,open.length,paths,set?disciplines.length-generated:0].filter(Boolean).length;
   const stem=set?set.source.replace(/[^A-Za-z0-9_-]+/g,'-')+'-R'+set.revision+'-PRELIMINARY':'';
   const opened=large===undefined?undefined:set?.drawings[large];
@@ -226,11 +231,17 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
     </div>}
     {running&&<BuildingIntelligence model={model} level={level} progress={progress} failed={scanFailures} retry={retryScan} set={set}/>}
     {coordination&&<details className="panel" style={{overflowWrap:'anywhere'}}>
-      <summary>Plan coordination · {coordination.moved.length} rerouted · {coordination.contacts.length} conflicts{coordination.incomplete?' · Incomplete':''}</summary>
-      {coordination.incomplete&&<p role="alert">Coordination stopped. Resolve duplicate handles or split this view before relying on the paths.</p>}
+      <summary>Plan coordination · {coordinationStatus(coordination)}</summary>
+      {coordination.incomplete&&<p role="alert">Coordination stopped. {coordination.reason} Counts are partial. All paths remain held.</p>}
       <p>Orange diamonds mark centerlines crossing or within 2 mm. Check actual sizes, elevations and clearance before approval.</p>
-      {coordination.contacts.map(c=><div key={c.key} style={{marginBlock:10}}>
+      {total>size&&<div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
+        <button type="button" className="secondary" disabled={!startRow} onClick={()=>pageTo(startRow/size-1)}>Previous</button>
+        <span aria-live="polite">{startRow+1}–{Math.min(total,startRow+size)} of {total} conflicts</span>
+        <button type="button" className="secondary" disabled={startRow+size>=total} onClick={()=>pageTo(startRow/size+1)}>Next</button>
+      </div>}
+      {coordination.contacts.slice(startRow,startRow+size).map(c=><div key={c.key} style={{marginBlock:10}}>
         <strong>{c.key} · {c.gapMm.toFixed(3)} mm</strong> · {c.paths.join(' / ')}
+        <p>{c.review}</p>
         <div style={{display:'flex',flexWrap:'wrap',gap:6}}>
           {c.pair.map(t=>{
             const i=trades.indexOf(t);

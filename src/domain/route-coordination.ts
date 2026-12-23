@@ -1,13 +1,23 @@
 import {trades} from './architecture.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
-import {clearPath,entryKey,routeNetworks,type Answers,type PreviewPoints} from './trade-routing.ts';
+import {pathIsClear,clearPath,entryKey,routeNetworks,type Answers,type PreviewPoints} from './trade-routing.ts';
 import type {Geometry,XY} from './trade-drawing.ts';
 
 type Trade=typeof trades[number];
 type Segment=[XY,XY];
 type Network=ReturnType<typeof routeNetworks>[number];
 type Run={trade:Trade;id:string;b:Network['route']['branches'][number]};
-type Contact={key:string;pair:[Trade,Trade];paths:string[];point:XY;gapMm:number};
+type Contact={review?:string;key:string;pair:[Trade,Trade];paths:string[];point:XY;gapMm:number};
+type CoordinationSummary={contacts:Contact[];moved:string[];incomplete:boolean;reason?:string;before?:number;limited?:boolean};
+
+export function coordinationStatus(s:CoordinationSummary){
+  const final=s.contacts.length;
+  const resolved=s.before!==undefined&&!s.incomplete?s.before-final:undefined;
+  const change=resolved===undefined?'':resolved+' of '+s.before+' plan conflicts cleared · ';
+  return change+s.moved.length+' paths rerouted · '+final+
+    (s.incomplete?' conflicts recorded · Check incomplete':' conflicts remaining')+
+    (s.limited&&final?' · Search limit reached':'');
+}
 const segments=(r:Run):Segment[]=>r.b.points.slice(1).map((p,i)=>[r.b.points[i]!,p]);
 const label=(r:Run)=>r.id+' '+r.b.from+' → '+r.b.to;
 const gap=(a:XY,b:XY)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -30,7 +40,7 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
   const runs:Run[]=sheets.flatMap(({trade,networks})=>networks.flatMap(({id,route})=>
     route.branches.map(b=>({trade,id,b}))));
   const moved:string[]=[],contacts:Contact[]=[];
-  const summary={contacts,moved,incomplete:false};
+  const summary:CoordinationSummary={contacts,moved,incomplete:false};
   const scale=g.mmPerPoint;
   const spans=runs.flatMap(segments);
   if(new Set(runs.map(r=>r.trade)).size<2)return {sheets,summary};
@@ -39,87 +49,230 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
     return marks.length!==new Set(marks.map(m=>m.handle)).size;
   });
   // An incomplete check must never release a connection or silently drop a conflict.
-  function holdAll(){
+  function holdAll(reason:string){
+    summary.reason=reason;
     summary.incomplete=true;
     for(const r of runs)r.b.coordinationHold=true;
     for(const {networks} of sheets)for(const n of networks)
-      n.route.holds.push('Coordination incomplete. Check handles and split large views.');
+      n.route.holds.push('Coordination incomplete. '+reason);
     return {sheets,summary};
   }
-  if(ambiguous||!Number.isFinite(scale)||scale<=0||spans.length>3500||
-    spans.some(([a,b])=>a.x!==b.x&&a.y!==b.y))return holdAll();
+  if(ambiguous)return holdAll('Resolve duplicate CAD handles.');
+  if(!Number.isFinite(scale)||scale<=0||spans.some(([a,b])=>
+    ![a.x,a.y,b.x,b.y].every(Number.isFinite)||a.x!==b.x&&a.y!==b.y))
+    return holdAll('Check floor scale and route geometry.');
+  if(spans.length>3500)return holdAll('Split this view. More than 3,500 route segments need review.');
 
-  // Try electrical first, then sprinkler, air and water. Every accepted
-  // path becomes an obstacle for the next search. Gravity and signed entries stay fixed.
-  const priority=['E','FP','M','P'];
-  let budget=32;
-  // Keep the segment index current as each accepted detour replaces its run.
+  // Count with the same service identities and tolerance used for final
+  // markers. Do not leave holds from the original geometry on solved paths.
+  const initial=registerContacts(runs,scale,false);
+  if(!initial.incomplete)summary.before=initial.contacts.length;
+  const originals=new Map<Run,XY[]>();
   const index=new Map(runs.map(r=>[r,segments(r)] as const));
-  for(const run of [...runs].sort((a,b)=>priority.indexOf(a.trade)-priority.indexOf(b.trade))){
-    if(!budget)break;
+  const limits={steps:30000000,searches:32};
+  const priority=['E','FP','M','P'];
+  const fixedReasons=new Map<string,string>();
+  const eligible=runs.filter(run=>{
     const {id,b}=run;
     const key=entryKey(id,b.from,b.to);
-    if(answers[key]||preview[key]||b.approvedOpening||b.crossings.length||b.nearWallMm!==undefined||
-      b.interiorHold||b.wallEnds?.length||['P-SAN','P-STORM','P-VENT'].includes(id))continue;
-    const own=index.get(run)!;
-    if(!runs.some(r=>r.trade!==run.trade&&own.some(s=>index.get(r)!.some(t=>contact(s,t,scale)))))continue;
-    const others=runs.filter(r=>r.trade!==run.trade).flatMap(r=>index.get(r)!);
-    const p=b.points[0]!,q=b.points.at(-1)!;
-    // Existing shared nodes are allowed. Reject any new intersection away
-    // from those nodes, including a new overlap on a sibling branch.
-    const adjacent:Segment[]=[],obstacles:Segment[]=[...g.walls,...others];
-    for(const peer of runs)if(peer!==run&&peer.trade===run.trade){
-      for(const s of index.get(peer)!){
-        const shared=peer.id===id&&s.some(v=>!gap(v,p)||!gap(v,q));
-        (shared?adjacent:obstacles).push(s);
+    const reason=answers[key]||preview[key]||b.approvedOpening?'Keep the reviewed entry fixed.':
+      ['P-SAN','P-STORM','P-VENT'].includes(id)?'Check drainage or vent elevations before changing this path.':
+      b.crossings.length||b.nearWallMm!==undefined||b.interiorHold||b.wallEnds?.length?
+        'Review wall contacts and terminal locations.':'';
+    if(reason)fixedReasons.set(label(run),reason);
+    return !reason;
+  });
+  let count=spans.length;
+  const restricted:Segment[]=(g.building?.restrictions??[]).map(r=>[r.start,r.end]);
+  const fixed=[...g.walls,...restricted];
+  // A later move can free a corridor for an earlier branch. Revisit
+  // unresolved runs only while a pass makes progress.
+  for(let pass=0;pass<3;pass++){
+    let changed=false;
+    const queue=eligible.map(run=>{
+      const own=index.get(run)!;
+      const hits=own.filter(s=>runs.some(r=>r.trade!==run.trade&&index.get(r)!.some(t=>contact(s,t,scale))));
+      return {run,hits};
+    }).filter(item=>item.hits.length).sort((a,b)=>b.hits.length-a.hits.length||
+      priority.indexOf(a.run.trade)-priority.indexOf(b.run.trade));
+    for(const {run} of queue){
+      if(limits.steps<=0){summary.limited=true;break}
+      const {b,id}=run;
+      const own=index.get(run)!;
+      const peers:Segment[]=[],siblings:Segment[]=[],adjacent:Segment[]=[];
+      for(const other of runs)if(other!==run){
+        for(const s of index.get(other)!){
+          if(other.trade!==run.trade){peers.push(s);continue}
+          const shared=[b.from,b.to].some((handle,i)=>{
+            const node=i?b.points.at(-1)!:b.points[0]!;
+            return (other.b.from===handle||other.b.to===handle)&&s.some(v=>!gap(v,node));
+          });
+          (shared?adjacent:siblings).push(s);
+        }
       }
+      const blocked=own.map(s=>peers.filter(t=>contact(s,t,scale)));
+      if(!blocked.some(row=>row.length))continue;
+      const obstacles=[...fixed,...peers,...siblings];
+      const path=reroute(b.points,blocked,obstacles,adjacent,g,limits);
+      if(!path)continue;
+      const next=count-own.length+path.length-1;
+      if(next>4500){summary.limited=true;continue}
+      if(!originals.has(run))originals.set(run,b.points);
+      b.points=path;
+      count=next;
+      index.set(run,segments(run));
+      changed=true;
     }
-    budget--;
-    const path=clearPath(p,q,{...g,walls:obstacles});
-    if(!path||path[0]!==p||path.at(-1)!==q||!path.every(v=>Number.isFinite(v.x)&&Number.isFinite(v.y)))continue;
-    const legs:Segment[]=path.slice(1).map((v,i)=>[path[i]!,v]);
-    if(legs.some(s=>s[0].x!==s[1].x&&s[0].y!==s[1].y||adjacent.some(t=>{
-      const hit=contact(s,t,scale);
-      return hit&&gap(hit.point,p)>0&&gap(hit.point,q)>0;
-    })))continue;
-    index.set(run,legs);
-    b.points=path;
-    b.alternative='Automatic coordination detour';
-    moved.push(label(run));
+    if(!changed||limits.steps<=0)break;
   }
 
-  // Rebuild the register from final geometry only. Shared trunks may be
-  // visited by multiple terminal paths but receive one marker per location.
-  const final=runs.flatMap(r=>index.get(r)!.map(s=>({r,s})));
-  if(final.length>4500)return holdAll();
-  const groups=new Map<string,Contact[]>();
-  let hits=0;
-  for(let i=0;i<final.length;i++){
-    const a=final[i]!;
-    for(let j=i+1;j<final.length;j++){
-      const b=final[j]!;
-      if(a.r.trade===b.r.trade)continue;
-      const hit=contact(a.s,b.s,scale);
-      if(!hit)continue;
-      if(++hits>10000)return holdAll();
-      a.r.b.coordinationHold=b.r.b.coordinationHold=true;
-      const group=a.r.id+'/'+b.r.id;
-      const rows=groups.get(group)??[];
-      const existing=rows.find(row=>gap(row.point,hit.point)*scale<=gridToleranceMm);
-      if(existing){
-        existing.gapMm=Math.min(existing.gapMm,hit.gapMm);
-        for(const r of [a.r,b.r])if(!existing.paths.includes(label(r)))existing.paths.push(label(r));
-      }else{
-        if(contacts.length>=500)return holdAll();
-        const row:Contact={key:'C'+(contacts.length+1),pair:[a.r.trade,b.r.trade],
-          paths:[label(a.r),label(b.r)],...hit};
-        rows.push(row);groups.set(group,rows);contacts.push(row);
-      }
-    }
+  // A grouping change on a shared trunk must not increase the final
+  // register. Roll back speculative moves if verification cannot finish.
+  const after=originals.size?registerContacts(runs,scale,false):initial;
+  if(after.incomplete||(!initial.incomplete&&after.contacts.length>initial.contacts.length)){
+    for(const [run,points] of originals)run.b.points=points;
+    originals.clear();
   }
+  for(const run of originals.keys()){
+    run.b.alternative='Automatic coordination detour';
+    moved.push(label(run));
+  }
+  const result=registerContacts(runs,scale);
+  summary.limited=!!summary.limited||limits.steps<=0||limits.searches===0;
+  for(const c of result.contacts){
+    const reasons=new Set(c.paths.map(path=>fixedReasons.get(path)).filter(Boolean));
+    c.review=reasons.size?[...reasons].join(' '):'Compare both routes and verify elevations or select a different corridor.';
+    contacts.push(c);
+  }
+  if(result.incomplete)return holdAll('Split this view. More than 10,000 segment contacts need review.');
   for(const {trade,networks} of sheets){
     const count=contacts.filter(c=>c.pair.includes(trade)).length;
     if(count)networks[0]!.route.holds.push(count+' plan conflicts. Verify elevations and outside clearances.');
   }
   return {sheets,summary};
+}
+
+// Try the whole branch, then replace just one conflicting leg at a time.
+// The untouched prefix and suffix retain their original coordinates.
+// Candidate offsets are search distances only, never clearance approvals.
+function reroute(points:XY[],hits:Segment[][],obstacles:Segment[],adjacent:Segment[],
+  g:Geometry,limits:{steps:number;searches:number}):XY[]|undefined{
+  const scale=g.mmPerPoint;
+  const windows:[number,number][]=[[0,points.length-1]];
+  if(points.length>2)hits.forEach((row,i)=>{if(row.length)windows.push([i,i+1])});
+  const length=(path:XY[])=>path.slice(1).reduce((n,p,i)=>n+gap(path[i]!,p),0);
+  const originalLength=length(points);
+  for(const [start,end] of windows){
+    const a=points[start]!,b=points[end]!;
+    if(!gap(a,b))continue;
+    const prefix=points.slice(0,start),suffix=points.slice(end+1);
+    const seen=new Set<string>();
+    let best:XY[]|undefined,bestScore=Infinity;
+    function consider(raw:XY[]){
+      const path=raw.filter((p,i)=>!i||gap(p,raw[i-1]!)>0);
+      if(path.length<2||path[0]!==a||path.at(-1) !== b)return;
+      const key=JSON.stringify(path);
+      if(seen.has(key))return;
+      seen.add(key);
+      const candidate=[...prefix,...path,...suffix];
+      const score=length(candidate);
+      if(!(score<=originalLength*7)||candidate.length>32||score>=bestScore)return;
+      const legs:Segment[]=candidate.slice(1).map((p,i)=>[candidate[i]!,p]);
+      if(legs.some(([p,q])=>p.x!==q.x&&p.y!==q.y||gap(p,q)*scale<=gridToleranceMm))return;
+      const changed=legs.slice(start,start+path.length-1);
+      if((limits.steps-=changed.length*(obstacles.length+adjacent.length+legs.length))<0)return;
+      if(!pathIsClear(path,obstacles,scale))return;
+      for(const [i,s] of legs.entries()){
+        if(i<start||i>=start+changed.length)continue;
+        // No self-crossings or backtracking. Adjacent legs may meet
+        // only at the bend, and sibling routes only at shared devices.
+        for(const [j,t] of legs.entries()){
+          if(i===j)continue;
+          const hit=contact(s,t,scale);
+          if(hit&&(Math.abs(i-j)!==1||gap(hit.point,s[j<i?0:1])!==0))return;
+        }
+        for(const t of adjacent){
+          const hit=contact(s,t,scale);
+          if(hit&&![points[0]!,points.at(-1)!].some(node=>
+            !gap(node,hit.point)&&s.includes(node)&&t.some(v=>!gap(node,v))))return;
+        }
+      }
+      best=candidate;bestScore=score;
+    }
+    if(a.x!==b.x&&a.y!==b.y){
+      consider([a,{x:a.x,y:b.y},b]);
+      consider([a,{x:b.x,y:a.y},b]);
+    }
+    const barriers=hits.slice(start,end).flat();
+    for(const axis of ['x','y'] as const){
+      const other=axis==='x'?'y':'x';
+      if(a[other]===b[other])continue;
+      const offsets=new Set<number>([(a[axis]+b[axis])/2]);
+      // Search on either side of the actual blocking extents, including
+      // narrow corridors which the coarser grid search can miss.
+      for(const [p,q] of barriers.slice(0,12)){
+        for(const step of [100,25,gridToleranceMm*2]){
+          offsets.add(Math.min(p[axis],q[axis])-step/scale);
+          offsets.add(Math.max(p[axis],q[axis])+step/scale);
+        }
+      }
+      for(const v of [...offsets].sort((x,y)=>Math.abs(x-a[axis])+Math.abs(x-b[axis])-Math.abs(y-a[axis])-Math.abs(y-b[axis]))){
+        if(limits.steps<=0)break;
+        if(v!==a[axis]&&v!==b[axis])consider([a,{...a,[axis]:v},{...b,[axis]:v},b]);
+      }
+    }
+    if(!best&&limits.steps>0&&limits.searches>0&&start===0&&end===points.length-1&&
+      pathIsClear([a,a],obstacles,scale)&&pathIsClear([b,b],obstacles,scale)){
+      limits.searches--;
+      const path=clearPath(a,b,{...g,walls:obstacles});
+      if(path)consider(path);
+    }
+    if(best)return best;
+    if(limits.steps<=0)break;
+  }
+}
+
+// Sweep the final centerlines in X. Only overlapping envelopes reach the
+// exact distance test. Canonical trade order keeps service pairs stable
+// when the direction of a segment or the sweep order changes.
+export function registerContacts(runs:Run[],scale:number,apply=true){
+  const contacts:Contact[]=[];
+  const cells=new Map<string,Contact[]>();
+  const band=gridToleranceMm/scale;
+  const spans=runs.flatMap(r=>segments(r).map(s=>({
+    r,s,left:Math.min(s[0].x,s[1].x),right:Math.max(s[0].x,s[1].x),
+    top:Math.min(s[0].y,s[1].y),bottom:Math.max(s[0].y,s[1].y)
+  }))).sort((a,b)=>a.left-b.left);
+  let active:typeof spans=[];
+  let hits=0;
+  for(const current of spans){
+    active=active.filter(other=>current.left-other.right<=band);
+    for(const other of active){
+      if(other.r.trade===current.r.trade||current.top-other.bottom>band||other.top-current.bottom>band)continue;
+      const hit=contact(other.s,current.s,scale);
+      if(!hit)continue;
+      if(++hits>10000)return {contacts,incomplete:true};
+      const [a,b]=trades.indexOf(other.r.trade)<trades.indexOf(current.r.trade)?
+        [other.r,current.r]:[current.r,other.r];
+      if(apply)a.b.coordinationHold=b.b.coordinationHold=true;
+      const x=Math.floor(hit.point.x/band),y=Math.floor(hit.point.y/band);
+      const key=(dx:number,dy:number)=>[a.id,b.id,x+dx,y+dy].join('/');
+      let existing:Contact|undefined;
+      for(const dx of [-1,0,1])for(const dy of [-1,0,1]){
+        existing??=cells.get(key(dx,dy))?.find(row=>gap(row.point,hit.point)*scale<=gridToleranceMm);
+      }
+      if(existing){
+        existing.gapMm=Math.min(existing.gapMm,hit.gapMm);
+        for(const r of [a,b])if(!existing.paths.includes(label(r)))existing.paths.push(label(r));
+      }else{
+        const row:Contact={key:'C'+(contacts.length+1),pair:[a.trade,b.trade],
+          paths:[label(a),label(b)],...hit};
+        const bucket=key(0,0);
+        const rows=cells.get(bucket)??[];
+        rows.push(row);cells.set(bucket,rows);contacts.push(row);
+      }
+    }
+    active.push(current);
+  }
+  return {contacts,incomplete:false};
 }

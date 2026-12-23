@@ -207,7 +207,7 @@ function connect(a:Terminal,b:Terminal,g:Geometry):Branch|null{
   return best;
 }
 
-function proximity(points:XY[],g:Geometry){
+function proximity(points:XY[],g:Pick<Geometry,'walls'|'mmPerPoint'>){
   let nearest=Infinity;
   const band=gridToleranceMm/g.mmPerPoint;
   function measure(p:XY,a:XY,b:XY){
@@ -433,10 +433,13 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
 
 // Recheck every candidate against the original vectors. Grid pitch only
 // determines which alternatives we try, never which ones pass.
+export function pathIsClear(points:XY[],walls:Geometry['walls'],mmPerPoint:number){
+  return inspect(points,walls)?.length===0&&proximity(points,{walls,mmPerPoint})===undefined;
+}
 export function clearPath(p:XY,q:XY,g:Geometry){
   for(const elbow of [{x:p.x,y:q.y},{x:q.x,y:p.y}]){
     const path=[p,elbow,q].filter((v,i,a)=>!i||distance(v,a[i-1]!)>0);
-    if(path.length>1&&inspect(path,g.walls)?.length===0&&proximity(path,g)===undefined)return path;
+    if(path.length>1&&pathIsClear(path,g.walls,g.mmPerPoint))return path;
   }
   for(const step of [100,75,50,25]){
     const path=detour(p,q,g,step,true,true,true);

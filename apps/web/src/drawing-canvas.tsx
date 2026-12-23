@@ -187,7 +187,19 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
     }
     ctx.restore();
   }
-  if (props.anchor && props.cursor) {
+  if (props.anchor) {
+    const start=toScreen(props.anchor,view);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(start.x,start.y,5,0,Math.PI*2);
+    ctx.fillStyle='#0A64AD';
+    ctx.fill();
+    ctx.lineWidth=2;
+    ctx.strokeStyle='white';
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (props.anchor && props.cursor && (props.anchor.x!==props.cursor.x || props.anchor.y!==props.cursor.y)) {
     const a = toScreen(props.anchor, view);
     const b = toScreen(props.cursor, view);
     ctx.strokeStyle = ctx.fillStyle = '#0A64AD';

@@ -119,3 +119,13 @@
   .compare-tools:not(:has(input)) button { padding:0 10px; }
 }
 .fixture-check-plan .drawing-stage { height:clamp(210px,48dvh,580px); margin:0; }
+
+.drawing-placement > .actions { width:100%; justify-content:space-between; align-items:center; }
+.drawing-placement > .actions > button { margin-left:auto; }
+.editor-canvas .drawing-status .pipe-finish { display:none; }
+@media (max-width:900px) {
+  .editor-canvas .drawing-status[data-pipe="true"] { display:flex; flex-wrap:nowrap; gap:6px; padding:4px 8px; }
+  .drawing-status[data-pipe="true"] .mono { display:none; }
+  .drawing-status[data-pipe="true"] [aria-live] { white-space:normal; min-width:0; }
+  .editor-canvas .drawing-status .pipe-finish { display:inline-flex; flex:none; height:40px; margin-left:auto; align-items:center; }
+}

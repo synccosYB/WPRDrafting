@@ -130,7 +130,7 @@ export function GridAlignment({path,version,source,evidence,reload,saved,floorId
       {evidence&&<p>Aligned · maximum checkpoint error {Math.max(...evidence.errorsMm).toFixed(3)} mm.</p>}
       <p>Anchor X {inputs.worldAnchor.x} · Y {inputs.worldAnchor.y} mm · Rotation {inputs.rotationDegrees}° · C error {verification.errorMm.toFixed(3)} mm</p>
       {options.error?<p role="alert">{options.error.message}</p>:!options.data?<p>Loading grid…</p>:grid?.referenceFloorId===floorId?
-        <p role="status">Reference floor confirmed. Return to Risers and select Refresh risers.</p>:
+        <p role="status">Reference floor confirmed. Return to the Risers tab to continue.</p>:
         <><p>{grid?'Changing the reference keeps all aligned floors and drawings in the same building coordinates.':'Set this floor as the reference, then match other floors to it.'}</p>
           <label className="inline"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I checked the marks and orientation. Use {name} as the reference.</label>
           <button disabled={!loaded||!confirmed||!verification.passed||!saved.id||write.busy} onClick={()=>void write.run(path+'/grid-reference',{mappingVersion:version,calibrationId:saved.id,previousId:grid?.referenceCalibrationId,confirmed:true},options.reload)}>{grid?'Change reference floor':'Confirm reference floor'}</button>

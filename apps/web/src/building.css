@@ -42,7 +42,7 @@
 .side-panel-body>header { position:sticky; top:0; z-index:3; display:flex; align-items:center; justify-content:space-between; margin:-20px -24px 16px; padding:12px 16px 12px 24px; background:#fff; border-bottom:1px solid var(--line); }
 
 @media (min-width:1241px) {
-  #shell .building { grid-template-rows:auto minmax(0,1fr); align-content:stretch; }
+  #shell .building { grid-template-rows:auto auto minmax(0,1fr); align-content:stretch; }
   .building-floors, .facts { min-height:0; overflow:auto; }
   .stack thead th { position:sticky; top:0; z-index:1; background:#fff; }
   .building .stack-note { position:sticky; bottom:0; background:#fff; }
@@ -74,3 +74,4 @@
   .stack td .button-link { width:100%; }
   .stack td .actions .quiet-link { flex:none; }
 }
+.building-launch {grid-column:1 / -1;min-width:0}.building-launch .drafts-head {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.building-launch .drafts-head button {max-width:100%;white-space:normal}

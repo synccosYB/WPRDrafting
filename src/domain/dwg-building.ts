@@ -76,6 +76,10 @@ export function nativeFrame(controls:NonNullable<BuildingEvidence['controls']>,s
     xs.set(vertical,model.x);ys.set(horizontal,model.y);keys.add(k);
   }
   if(xs.size<2||ys.size<2||[...xs.keys()].some(h=>ys.has(h)))return;
+  return fitControls(controls,scale,sheet,'grid');
+}
+function fitControls(controls:{point:Point;model:Point}[],scale:number,sheet:string,kind:'grid'|'dimensions'){
+  if(!finiteScale(scale)||!sheet||controls.length<4||controls.some(c=>!finite(c.point)||!finite(c.model)))return;
   const start=controls[0]!;
   const far=controls.reduce((a,b)=>distance(a.model,start.model)>distance(b.model,start.model)?a:b);
   const u=minus(far.point,start.point),v=minus(far.model,start.model);
@@ -85,7 +89,7 @@ export function nativeFrame(controls:NonNullable<BuildingEvidence['controls']>,s
     rotation:Math.atan2(v.y,v.x)-Math.atan2(-u.y,u.x),origin:{x:0,y:0}};
   const fitted={...transform,origin:minus(start.model,sheetToWorldRaw(start.point,transform))};
   const error=Math.max(...controls.map(c=>distance(c.model,sheetToWorldRaw(c.point,fitted))));
-  if(valid(error))return {transform:fitted,error,count:controls.length};
+  if(valid(error))return {transform:fitted,error,count:controls.length,kind};
 }
 function finiteScale(scale:number){return Number.isFinite(scale)&&scale>0}
 
@@ -108,8 +112,13 @@ function level(v:DrawingView){
   const anchors=new Set(evidence?.checks.map(c=>c.handle).filter(Boolean));
   if(anchors.size<3)holds.push('Three distinct dimension references required');
   const checksOk=anchors.size>=3&&review.checked>=3&&!review.failed.length&&!review.unknown.length&&scale>0&&Number.isFinite(scale);
+  const controls=evidence?.controls??[];
+  const dimensions=evidence?.checks??[];
+  const independent=dimensions.filter(c=>c.captionDelta===undefined&&c.anchors?.length===2&&c.viewport===g?.viewport);
   const registration=!v.grids.length&&checksOk&&g?.title&&g.viewport?
-    nativeFrame(evidence?.controls??[],scale,v.sheet.id):undefined;
+    (controls.length?nativeFrame(controls,scale,v.sheet.id):
+      new Set(independent.map(c=>c.handle)).size>=3&&dimensions.every(c=>c.viewport===g.viewport&&c.anchors?.length===2)?
+        fitControls(dimensions.flatMap(c=>c.anchors!),scale,v.sheet.id,'dimensions'):undefined):undefined;
   const floorTransform=grid?.transform??registration?.transform;
   const structural=new Map<string,{kind:string;points:Point[]}>();
   for(const e of evidence?.restrictions??[]){

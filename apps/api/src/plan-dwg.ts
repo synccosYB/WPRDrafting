@@ -49,7 +49,7 @@ const drawing = z.object({
   coordination:z.array(z.string()).optional(),
   building:z.object({
     controls:z.array(z.object({vertical:z.string().min(1),horizontal:z.string().min(1),point,model:point})).max(4096).optional(),
-    checks:z.array(z.object({viewport:z.string(),handle:z.string(),label:z.string(),display:z.string().optional(),measuredMm:z.number().positive().optional(),delta:z.number().nonnegative().nullable()})).max(40000),
+    checks:z.array(z.object({captionDelta:z.number().nonnegative().optional(),anchors:z.array(z.object({point,model:point})).length(2).optional(),viewport:z.string(),handle:z.string(),label:z.string(),display:z.string().optional(),measuredMm:z.number().positive().optional(),delta:z.number().nonnegative().nullable()})).max(40000),
     restrictions:z.array(z.object({handle:z.string(),layer:z.string(),start:point,end:point})).max(30000),
     notes:z.array(z.object({handle:z.string(),text:z.string(),point})).max(10000),
   }).optional(),
@@ -75,7 +75,7 @@ async function processCad(bytes: Buffer, sha256: string, scan:boolean|'architect
     const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
     const worker = fileURLToPath(new URL(`./dwg-decode.${extension}`, import.meta.url));
     await run(process.execPath, [worker, input, dxf], {
-      timeout: scan===true ? 90_000 : 18_000, maxBuffer: 256 * 1024, cwd: folder, env: {},
+      timeout: scan ? 90_000 : 18_000, maxBuffer: 256 * 1024, cwd: folder, env: {},
     }).catch((error:{killed?:boolean;signal?:string;code?:string|number}) => {
       if(error.killed||error.signal)throw new RequestError(503,'The DWG decoder timed out or was interrupted.');
       if(error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER')throw new RequestError(422,'The DWG decoder exceeded its message limit.');

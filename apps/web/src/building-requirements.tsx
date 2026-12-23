@@ -85,7 +85,7 @@ export function Requirements({source,sheets,path,updated,guided=false,initialVie
   const assigned=level.assignments.filter(a=>!a.held).length;
   const resolved=level.spaces.filter(r=>!r.flags.length).length;
   const readings=level.source.geometry?.building?.checks??[];
-  const recovered=readings.filter(c=>c.display!==undefined&&c.display!==c.label&&c.delta!==null);
+  const recovered=readings.filter(c=>c.captionDelta!==undefined||c.display!==undefined&&c.display!==c.label&&c.delta!==null);
   const issues=[...level.review.failed,...level.review.unknown];
   const sheetKey=sourceKey;
   const others=[...new Map(sheets.filter(s=>sheetKey(s)!==sheetKey(source.sheet)).map(s=>[sheetKey(s),s])).values()];
@@ -142,7 +142,7 @@ export function Requirements({source,sheets,path,updated,guided=false,initialVie
     <section aria-label="Floor registration and room boundaries">
       <strong>Floor registration · {level.geometry.frame}</strong>
       <p>{level.registration?
-        level.registration.count+' structural grid intersections · maximum residual '+level.registration.error.toFixed(4)+' mm · local to this DWG. Confirm the project grid before connecting floors.':
+        level.registration.count+(level.registration.kind==='dimensions'?' native dimension endpoints':' structural grid intersections')+' · maximum residual '+level.registration.error.toFixed(4)+' mm · local to this DWG. Confirm the project grid before connecting floors.':
         level.grid?'Using the saved project registration.':'Registration held. Check the source axes, dimensions and floor title.'}</p>
       <p>Room labels · {resolved} clear · {level.spaces.length-resolved} held</p>
       <p>{level.spaces.filter(s=>s.thresholds.length).length} rooms with verified door gaps · {level.spaces.filter(s=>s.compartment).length} separate fixture zones · {level.spaces.filter(s=>s.textPoint).length} recovered tag anchors</p>
@@ -173,7 +173,7 @@ export function Requirements({source,sheets,path,updated,guided=false,initialVie
       {[...new Set([...issues,...recovered])].map((c,i)=><p key={i}>
         <strong>CAD {c.handle}</strong> · {c.label}{c.display!==c.label&&c.display?' → '+c.display:''}
         {c.measuredMm!==undefined?' · measured '+c.measuredMm+' mm':''} · {c.delta===null?'Unreadable':c.delta.toFixed(6)+' mm difference'}
-        {issues.includes(c)?' · HOLD':''}
+        {c.captionDelta!==undefined?' · printed rounding '+c.captionDelta.toFixed(3)+' mm · native geometry used':''}{issues.includes(c)?' · HOLD':''}
       </p>)}
     </details>
     <details><summary>Review holds and CAD references · {level.holds.length} checks</summary>

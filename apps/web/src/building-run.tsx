@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {clarificationQueue,type Register} from '../../../src/domain/clarifications.ts';
 import {api,useLoad} from './api.ts';
-import {generateView} from './generate-view.ts';
+import {generateView,recover} from './generate-view.ts';
 import {buildingSources,describeDraft,floorLabel,sourceKey,type BuildingFloor,type ViewInfo} from '../../../src/domain/building-generation.ts';
 import {disciplines,type Sheet} from '../../../src/domain/architecture.ts';
 import {buildingIndex,preliminaryDocument,preliminaryPages} from '../../../src/domain/trade-drawing.ts';
@@ -32,6 +32,13 @@ export function BuildingRun({path,sheets,floors,review}:Props){
   const [progress,report]=useState('');
   const [download,file]=useState('');
   const [started,stamp]=useState('');
+  const [elapsed,tick]=useState(0);
+  useEffect(()=>{
+    if(!started||!active.current)return;
+    const begin=Date.now();
+    const timer=setInterval(()=>{if(active.current)tick(Math.floor((Date.now()-begin)/1000));else clearInterval(timer)},1000);
+    return ()=>clearInterval(timer);
+  },[started]);
   const dialog=useRef<HTMLDialogElement>(null);
   const [stages,update]=useState<boolean[]>();
   const [position,advance]=useState(0);
@@ -49,7 +56,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
     const seen=new Set<string>(),covered=new Set<string>(),names=new Set<string>();
     const add=(row:Row)=>{results.push(row);show([...results])};
     if(!dialog.current?.open)dialog.current?.showModal();
-    advance(0);update(undefined);show([]);file('');stamp(new Date().toLocaleString());
+    advance(0);update(undefined);show([]);file('');tick(0);stamp(new Date().toLocaleString());
     try{
       if(!sources.length){
         add({label:'No eligible architectural DWG',reason:'Open Plans, include an architectural DWG, mark it as a floor plan and confirm its A-series sheet number and floor title.'});
@@ -63,7 +70,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
         if(ambiguous){add({label:sheet.number,reason:'Resolve duplicate uploads linked to different floors.'});continue}
         let scan:Manifest;
         try{
-          scan=await api<Manifest>(url+'?manifest=1',{signal,cache:'no-store'});
+          scan=await recover(signal,m=>report(prefix+' · '+m),attempt=>api<Manifest>(url+'?manifest=1',{signal:attempt,cache:'no-store'}));
           if(scan.sheet.id!==sheet.id||sourceKey(scan.sheet)!==sourceKey(sheet))throw Error('Source changed. Reload plans.');
         }catch(e){if(signal.aborted)return;add({label:sheet.number,reason:message(e)});continue}
         const linked=floors.filter(f=>f.linkedSheet===sheet.id);
@@ -79,7 +86,10 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           if(!viewport||scan.views.filter(v=>v.viewport===viewport).length!==1){
             add({...row,reason:'Confirm a unique viewport in the DWG.'});continue;
           }
-          if(!title){add({...row,reason:'Confirm the floor title in Plans.'});continue}
+          if(!title){
+            if(linked.length===1)covered.add(linked[0]!.id);
+            add({...row,reason:'Unidentified view · '+view.walls+' wall segments · '+view.dimensions+' dimensions. Check the floor link and viewport title.'});continue
+          }
           const matches=linked.length===1&&scan.views.length===1?linked:linked.filter(f=>floorLabel(f.name)===floorLabel(title));
           const repeated=scan.views.filter(v=>v.title&&floorLabel(v.title)===floorLabel(title)).length>1;
           if(repeated||matches.length>1||matches.some(f=>covered.has(f.id))||(linked.length>1&&!matches.length)){
@@ -91,14 +101,16 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           }
           names.add(name);
           for(const floor of matches)covered.add(floor.id);
-          update([]);report(prefix+' · '+title+' · Generating four disciplines');
+          const primary=view.primary??(j===0);
+          const notify=(m:string)=>{if(!signal.aborted)report(prefix+' · '+title+' · '+viewport+' · '+m)};
+          update(undefined);notify('Reading '+view.dimensions+' dimensions');
           try{
-            const set=await generateView(url,scan.source,j===0?scan.version:0,viewport,signal,update);
+            const set=await generateView(url,scan.source,primary?scan.version:0,viewport,signal,update,notify);
             if(signal.aborted)return;
             if(set.sha!==sheet.sha)throw Error('Source changed. Refresh plans.');
             const result=describeDraft(set);
             if(result.count)pages.push(new Blob([preliminaryPages(set)]));
-            const q=clarificationQueue(j===0?set.activeQuestions:[],scan.register);
+            const q=clarificationQueue(primary?set.activeQuestions:[],scan.register);
             add({...row,result,questions:q.ready.length,waiting:q.waiting.length});
           }catch(e){if(signal.aborted)return;add({...row,reason:message(e)})}
         }
@@ -125,34 +137,35 @@ export function BuildingRun({path,sheets,floors,review}:Props){
   const count=rows.reduce((n,r)=>n+(r.result?.count??0),0);
   const holds=rows.filter(r=>!r.result||r.result.missing.length).length;
   const questions=rows.reduce((n,r)=>n+(r.questions??0),0);
+  const status=progress?progress+' · '+elapsed+'s elapsed':'';
   const label=progress?'Building progress':count?'Generated drawings':'Generation blocked';
   return <section className="drafts panel" aria-label="Building generation" style={{overflowWrap:'anywhere',marginBottom:12}}>
     <div className="drafts-head"><h2>All floors · four disciplines</h2>
-      <button type="button" onClick={()=>progress?dialog.current?.showModal():void run()}>{progress?'View progress':rows.length&&sources.length?'Resume Drafting':'Generate Complete Building'}</button>
+      <button type="button" onClick={()=>progress?dialog.current?.showModal():void run()}>{progress?'View progress':'Generate Complete Building'}</button>
       {!progress&&!!rows.length&&<button type="button" className="secondary" onClick={()=>dialog.current?.showModal()}>View results</button>}
     </div>
     <p>{sources.length} DWG layouts · {disciplines.join(' · ')}{duplicates?' · '+duplicates+' duplicate uploads grouped':''}</p>
-    <p role="status">{progress||(!sources.length?'No qualifying DWG yet. Open generation to see setup steps.':!rows.length?'Keep this page open during generation.':'Last run · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
+    <p role="status">{status||(!sources.length?'No qualifying DWG yet. Open generation to see setup steps.':!rows.length?'Keep this page open during generation.':'Last run · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
     <dialog className="building-results" ref={dialog} aria-label="Building progress and drawings">
       <div className="drafts-head"><h2>{label}</h2>
         {download&&<a className="button-link" download="WPR-building-preliminary.html" href={download}>Download {count} sheets</a>}
         <button type="button" className="secondary" onClick={()=>dialog.current?.close()}>{progress?'Minimize':'Close'}</button>
       </div>
-      <p role="status">{progress||('Preliminary set · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
+      <p role="status">{status||('Preliminary set · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
       {progress&&<progress aria-label="DWG layouts processed" value={position} max={sources.length}/>}
       {stages&&<TradeProgress stages={stages}/>}
       {download&&<iframe title="Generated building drawings" sandbox="" src={download}/>}
-      <p>Run started {started}. {progress?'Saved stages are reusable.':'Open a floor to answer questions. Resume Drafting updates this package using saved decisions.'}</p>
+      <p>Run started {started}. {progress?'Saved stages are reusable.':'Review the details below. After correcting a source, generate again to reuse valid saved stages.'}</p>
       {rows.map(({label,sheet,viewport,result,reason,questions,waiting},i)=><div key={i} style={{borderTop:'1px solid #cad8e1',paddingBlock:8,overflowWrap:'anywhere'}}>
         <strong>{label}</strong> {result&&<>· {result.count}/{disciplines.length} sheets · R{result.revision}</>}
         {reason&&<p>{reason}</p>}
         {result&&<><TradeProgress stages={disciplines.map(d=>!result.missing.includes(d))}/>
           <p>{questions} questions · {waiting} awaiting review · {result.incomplete?'Check coordination · ':''}{result.conflicts} conflicts · {result.paths} path holds · {result.engineering} sizing holds</p></>}
-        {sheet&&viewport&&result&&<button type="button" className="secondary" disabled={!!progress} onClick={()=>{dialog.current?.close();review(sheet,viewport)}}>{questions?'Answer questions':'Review floor'}</button>}
+        {sheet&&viewport&&<button type="button" className="secondary" disabled={!!progress} onClick={()=>{dialog.current?.close();review(sheet,viewport)}}>{reason?'Inspect view':questions?'Answer questions':'Review floor'}</button>}
       </div>)}
       {!!holds&&<a className="button-link primary" href={path.replace(/architecture$/,'plans')}>Open plans and fix setup</a>}
       {!!holds&&<p>Check <a href={path.replace(/\/architecture$/,'/plans')}>Plans</a> for missing floor assignments or source geometry.</p>}
-      {!progress&&<button type="button" onClick={()=>void run()}>Resume Drafting</button>}
+
     </dialog>
   </section>;
 }

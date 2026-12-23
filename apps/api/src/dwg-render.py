@@ -112,7 +112,7 @@ def projection(viewport, bounds, unit):
     return project
 
 
-def cad_dimensions(drawing, viewport, bounds, paper_mm, model_mm):
+def cad_dimensions(drawing, viewport, bounds, paper_mm, model_mm, evidence=False):
     project=projection(viewport,bounds,paper_mm*72/25.4)
     result = []
     for dim in drawing.modelspace().query("DIMENSION"):
@@ -137,6 +137,9 @@ def cad_dimensions(drawing, viewport, bounds, paper_mm, model_mm):
             label = next((text(e) for e in block or [] if e.dxftype() in ("MTEXT","TEXT")), "")
         result.append({"id": dim.dxf.handle, "label": label[:100], "lengthMm": round(length_mm, 6),
                        "start": first, "end": last})
+        if evidence:
+            result[-1]["anchors"]=[dict(point=p,model=dict(x=m.x*model_mm,y=m.y*model_mm))
+                for p,m in ((first,start),(last,end))]
         if len(result) >= 2000:
             raise ValueError("This DWG layout contains too many linear dimensions.")
     return result
@@ -357,7 +360,7 @@ def printed_inches(label):
     return int(ft or 0)*12+int(inch)+int(n or 0)/int(d or 1)
 
 
-def dimension_review(source,dim):
+def dimension_review(source,dim,automatic_suffix=False):
     """Explain only automatic architectural labels. Never substitute printed lengths."""
     import re
     shown = printed_inches(dim["label"])
@@ -371,7 +374,9 @@ def dimension_review(source,dim):
     precision=style.get('dimdec',0)
     step=2.0**(-precision) if 0<=precision<=8 else 0
     exact=abs(source.get_measurement())*25.4
-    explained=(source.dxf.text.strip() in ('','<>') and style.get('dimlunit')==4
+    auto=source.dxf.text.strip() in ('','<>') or (automatic_suffix and
+          re.fullmatch(r'<>\s+(?:LOT|BUILDING)',source.dxf.text.strip(),re.I) is not None)
+    explained=(auto and style.get('dimlunit')==4
                and style.get('dimlfac',1)==1 and step>0 and style.get('dimrnd',0) in (0,step)
                and abs(exact-native)<.00001
                and math.floor(exact/25.4/step+.5+1e-9)*step==shown)
@@ -1230,7 +1235,7 @@ def building_evidence(drawing, viewport, bounds, unit, mm, visible, project):
                     restrictions.append(dict(handle=e.dxf.handle, layer=layer, start=a, end=b))
     v = viewport.dxf
     frozen = {layer.upper() for layer in viewport.frozen_layers}
-    for dim in cad_dimensions(drawing,viewport,bounds,unit*25.4/72,mm):
+    for dim in cad_dimensions(drawing,viewport,bounds,unit*25.4/72,mm,evidence=True):
         entity = drawing.entitydb[dim["id"]]
         if not layer_visible(drawing,entity,frozen):
             continue
@@ -1245,9 +1250,27 @@ def building_evidence(drawing, viewport, bounds, unit, mm, visible, project):
                 display=values[0]
         elif label.endswith(" S.G."):
             display=label[:-5].strip()
+        if re.fullmatch(r'<>\s+(?:LOT|BUILDING)',label,re.I):
+            values=[text(t).strip() for t in entity.get_geometry_block() or [] if t.dxftype() in ("TEXT","MTEXT")]
+            if len(values)==1:
+                display=values[0]
+        display=re.sub(r'(?<=")\s+(?:LOT|BUILDING)$','',display,flags=re.I)
         shown = printed_inches(display) if mm == 25.4 else None
         delta = abs(dim["lengthMm"]-shown*25.4) if shown is not None else None
-        checks.append(dict(viewport=v.handle,handle=dim["id"],label=label,delta=delta,measuredMm=dim["lengthMm"],display=display))
+        check=dict(viewport=v.handle,handle=dim["id"],label=label,delta=delta,measuredMm=dim["lengthMm"],display=display,anchors=dim["anchors"])
+        # A rounded caption is not a control point. Require independent entity
+        # measurement, reprojection and an exact match to CAD display precision.
+        if delta is not None:
+            a,b=dim["start"],dim["end"]
+            projected=math.hypot(a["x"]-b["x"],a["y"]-b["y"])*mm*v.view_height/(unit*v.height)
+            measured=abs(entity.get_measurement())*mm
+            residual=max(abs(projected-dim["lengthMm"]),abs(measured-dim["lengthMm"]))
+            review=dimension_review(entity,{**dim,"label":display},automatic_suffix=True)
+            if review and review["explained"]:
+                check.update(captionDelta=delta,delta=residual)
+            else:
+                check["delta"]=max(delta,residual)
+        checks.append(check)
         if len(checks)>40000:
             raise ValueError("Too many viewport dimensions. Split the layout.")
     # Each native crossing retains both source handles. Never extrapolate

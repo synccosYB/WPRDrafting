@@ -32,6 +32,8 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
   useEffect(()=>{if(running)enableScan(true)},[running,enableScan]);
   const [attempt,retry]=useState(0);
   const [result,finish]=useState<DraftPackage>();
+  const [phase,notify]=useState('');
+  const [blocked,block]=useState(false);
   const [error,fail]=useState('');
   const viewport=level.source.geometry?.viewport;
   const version=primary?answers.version:0;
@@ -82,11 +84,12 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
     if(supplied.current===version){supplied.current=undefined;return;}
     const controller=new AbortController();
     fail('');
-    updateStages([]);
-    void generateView(path,answers.source,version,viewport,controller.signal,updateStages).then(data=>{
+    updateStages([]);block(false);
+    void generateView(path,answers.source,version,viewport,controller.signal,updateStages,notify).then(data=>{
       if(!controller.signal.aborted){finish(data);remember(answers)}
     }).catch(e=>{
       if(controller.signal.aborted)return;
+      block(e instanceof ApiError&&e.status<500&&![408,429].includes(e.status));
       if(e instanceof ApiError&&e.status===409)checkAgain(v=>v+1);
       fail(e instanceof Error?e.message:'Could not generate sheets.');
     });
@@ -125,12 +128,15 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
       {!running&&<button type="button" disabled={!viewport} onClick={()=>{jump.current=true;start(true)}}>Generate all 4 disciplines</button>}
       {!!generated&&<a className="button-link" download={stem+'.html'} href={file}><Icon k="download"/>Download preliminary set</a>}</div>
     <div className="panel" aria-live="polite" style={{overflowWrap:'anywhere'}}>
-      {!viewport?'No usable DWG viewport. Check the source sheet.':error?<><span role="alert">{error}</span> <button onClick={()=>{fail('');retry(n=>n+1)}}>Resume Drafting</button> <a href={project+'/plans'}>Review plans</a></>:
+      {!viewport?'No usable DWG viewport. Check the source sheet.':error?<><span role="alert">{error}</span> {!blocked&&<button onClick={()=>{fail('');retry(n=>n+1)}}>Retry connection</button>} <a href={project}>Floor setup</a> <a href={project+'/plans'}>Review plans</a></>:
         !running?'Generate plumbing, mechanical, electrical and sprinkler sheets together. Saved drawing revisions stay unchanged.':
-        !set?'Checking dimensions and preparing four disciplines. Completed stages are saved automatically.':
+        !set?(phase||'Reading drawing…'):
         <strong>{generated} of {disciplines.length} preliminary sheets · {paths} paths to check · {open.length} open questions · R{version}</strong>}
     </div>
-    {running&&!set&&!error&&viewport&&<TradeProgress stages={stages}/>}
+    {running&&!set&&!error&&viewport&&stages.length>0&&<TradeProgress stages={stages}/>}
+    {error&&blocked&&!!(failed.length+unknown.length)&&<details><summary>Review dimension holds</summary>
+      {[...failed,...unknown].map((c,i)=><p key={i}>CAD {c.handle} · {c.label} · {c.delta===null?'Unreadable':c.delta.toFixed(3)+' mm difference'}</p>)}
+    </details>}
     {running&&primary&&<div aria-live="polite">
       {syncError&&<p>{syncError}</p>}
       {changed&&<p>Another reviewer saved changes. Your unsaved input is still here. <button type="button"

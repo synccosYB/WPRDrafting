@@ -219,3 +219,32 @@ test('shared room ownership requires wall witnesses without releasing shared are
   mark.partitions=['1'];
   assert.equal(level().assignments[0]?.held,true);
 });
+
+import {resolvePlanViews} from './building-generation.ts';
+test('one linked floor and one dimensioned plan ignore two empty detail views',()=>{
+  const plan={title:'',viewport:'7779',walls:[1],building:{checks:[1,2,3]}};
+  const detail={title:'',viewport:'7774',walls:[],building:{checks:[]}};
+  const views=[plan,detail,{...detail,viewport:'777B'}];
+  assert.equal(resolvePlanViews(views,['A','B'],'A').length,3);
+  assert.equal(resolvePlanViews(views,['A'],'B').length,3);
+  assert.equal(resolvePlanViews([...views,{...plan,viewport:'other'}],['A'],'A').length,4);
+  assert.deepEqual(resolvePlanViews(views,['EIGHTH FLOOR'],'EIGHTH FLOOR'),[plan]);
+  assert.equal(plan.title,'EIGHTH FLOOR');
+  assert.equal(detail.title,'');
+});
+test('dimension registration requires three direct checks and all native endpoints within tolerance',()=>{
+  const v=sample('V');
+  v.grids=[];v.geometry!.title='EIGHTH FLOOR';
+  const checks=v.geometry!.building!.checks;
+  checks.forEach((c,i)=>{
+    c.viewport='V';
+    c.anchors=ring.slice(i,i+2).map(point=>({point,model:{x:point.x,y:-point.y}}));
+  });
+  const reg=()=>assemble([v]).levels[0]!.registration;
+  assert.equal(reg()?.kind,'dimensions');
+  checks[2]!.captionDelta=6;
+  assert.equal(reg(),undefined);
+  delete checks[2]!.captionDelta;
+  checks[1]!.anchors![0]!.model={x:120,y:0};
+  assert.equal(reg(),undefined);
+});

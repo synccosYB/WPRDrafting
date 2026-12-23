@@ -1,3 +1,4 @@
+import {TradeProgress} from './building-run.tsx';
 import {generateView} from './generate-view.ts';
 import {Engineering} from './engineering.tsx';
 import type {Study} from '../../../src/domain/engineering.ts';
@@ -24,6 +25,9 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
   level:Level;register:Register;primary:boolean;path:string;prompts:Question[];resume:boolean;project:string;picker:ReactNode
 }){
   const [answers,save]=useState(register);
+  const [stages,updateStages]=useState<boolean[]>([]);
+  const cards=useRef<HTMLDivElement>(null);
+  const jump=useRef(false);
   const [running,start]=useState(resume);
   useEffect(()=>{if(running)enableScan(true)},[running,enableScan]);
   const [attempt,retry]=useState(0);
@@ -78,7 +82,8 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
     if(supplied.current===version){supplied.current=undefined;return;}
     const controller=new AbortController();
     fail('');
-    void generateView(path,answers.source,version,viewport,controller.signal).then(data=>{
+    updateStages([]);
+    void generateView(path,answers.source,version,viewport,controller.signal,updateStages).then(data=>{
       if(!controller.signal.aborted){finish(data);remember(answers)}
     }).catch(e=>{
       if(controller.signal.aborted)return;
@@ -87,6 +92,11 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
     });
     return ()=>controller.abort();
   },[running,path,answers.source,version,viewport,attempt]);
+  useEffect(()=>{
+    if(set&&jump.current&&cards.current){
+      jump.current=false;cards.current.scrollIntoView({block:'start'});cards.current.focus({preventScroll:true});
+    }
+  },[set]);
   const file=useMemo(()=>set?'data:text/html;charset=utf-8,'+encodeURIComponent(preliminaryHtml(set)):'',[set]);
   const [large,enlarge]=useState<number>();
   const [focus,locate]=useState<string>();
@@ -112,14 +122,15 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
     'viewBox="'+[conflict.point.x-80,conflict.point.y-80,160,160].join(' ')+'"');
   return <section aria-label="First drafts"  className="drafts">
     <div className="drafts-head"><h2>{level.title}</h2>{picker}
-      {!running&&<button type="button" disabled={!viewport} onClick={()=>start(true)}>Generate all 4 disciplines</button>}
+      {!running&&<button type="button" disabled={!viewport} onClick={()=>{jump.current=true;start(true)}}>Generate all 4 disciplines</button>}
       {!!generated&&<a className="button-link" download={stem+'.html'} href={file}><Icon k="download"/>Download preliminary set</a>}</div>
     <div className="panel" aria-live="polite" style={{overflowWrap:'anywhere'}}>
-      {!viewport?'No usable DWG viewport. Check the source sheet.':error?<><span role="alert">{error}</span> <button onClick={()=>{fail('');retry(n=>n+1)}}>Resume</button> <a href={project+'/plans'}>Review plans</a></>:
+      {!viewport?'No usable DWG viewport. Check the source sheet.':error?<><span role="alert">{error}</span> <button onClick={()=>{fail('');retry(n=>n+1)}}>Resume Drafting</button> <a href={project+'/plans'}>Review plans</a></>:
         !running?'Generate plumbing, mechanical, electrical and sprinkler sheets together. Saved drawing revisions stay unchanged.':
         !set?'Checking dimensions and preparing four disciplines. Completed stages are saved automatically.':
         <strong>{generated} of {disciplines.length} preliminary sheets · {paths} paths to check · {open.length} open questions · R{version}</strong>}
     </div>
+    {running&&!set&&!error&&viewport&&<TradeProgress stages={stages}/>}
     {running&&primary&&<div aria-live="polite">
       {syncError&&<p>{syncError}</p>}
       {changed&&<p>Another reviewer saved changes. Your unsaved input is still here. <button type="button"
@@ -180,7 +191,7 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
     {running&&!primary&&<p>Secondary viewport · review only. Routing answers apply to the primary view.</p>}
     {running&&
     <div className="drafts-grid">
-      {set?<div className="draft-cards">{disciplines.map((name,i)=>{
+      {set?<div className="draft-cards" ref={cards} tabIndex={-1} style={{scrollMarginTop:80}}>{disciplines.map((name,i)=>{
         const item=set.drawings[i];
         return <article key={name} className="draft-card" aria-label={name+' sheet'}>
           <header><h3>{name}</h3>{item?<span className={'chip '+('warning')}>{item.plan.checks.length?count(item.plan.checks.length,'path')+' to check':'Review connections'}</span>:<span className="chip">Not drawn</span>}</header>

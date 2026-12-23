@@ -1,3 +1,4 @@
+import {PassThrough} from 'node:stream';
 import {viewGrids} from '../../../src/domain/building-generation.ts';
 import {sizingSchedule} from '../../../src/domain/route-engineering.ts';
 import { draftRuns } from './schema.ts';
@@ -170,7 +171,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const {manifest}=readInput(z.object({manifest:z.literal('1').optional()}),request.query);
     if(manifest){
       const current=register(rows,canEdit,source,actor.id);
-      return {sheet,source,version:current.version,views:[geometry,...additional.map(v=>v.geometry)]
+      return {sheet,source,version:current.version,register:current,views:[geometry,...additional.map(v=>v.geometry)]
         .map(g=>({viewport:g?.viewport,title:g?.title}))};
     }
     const studies=await savedStudies(projectId,sheetId,source);
@@ -193,12 +194,20 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
   });
   // Each trade commits independently. Retry after interruption reuses the
   // completed prefix, including a deliberately withheld (null) sheet.
-  app.post('/api/projects/:projectId/architecture/:sheetId/generate',async request=>{
+  app.post('/api/projects/:projectId/architecture/:sheetId/generate',async (request,reply)=>{
     const input=writeInput(requestSchema.extend({source:z.string().length(64),viewport:z.string().min(1).max(256),
       version:z.number().int().nonnegative()}).strict(),request);
-    return generate(await loadArchitecture(request),input);
+    const context=await loadArchitecture(request);
+    if(request.headers.accept!=='application/x-ndjson')return generate(context,input);
+    const stream=new PassThrough();
+    const send=(value:unknown)=>{if(!stream.destroyed)stream.write(JSON.stringify(value)+'\n')};
+    void generate(context,input,stages=>send({stages})).then(result=>send({result})).catch(error=>{
+      send(error instanceof RequestError?{error:error.message,status:error.statusCode}:
+        {error:'Generation interrupted. Resume from the last saved discipline.',status:500});
+    }).finally(()=>stream.end());
+    return reply.header('Cache-Control','no-store').type('application/x-ndjson').send(stream);
   });
-  async function generate(context:Awaited<ReturnType<typeof loadArchitecture>>,input:{source:string;viewport:string;version:number}){
+  async function generate(context:Awaited<ReturnType<typeof loadArchitecture>>,input:{source:string;viewport:string;version:number},progress?:(stages:boolean[])=>void){
     const {actor,sheet,hits,geometry,additional,scope,source,canEdit,projectId,sheetId}=context;
     if(source!==input.source)throw new RequestError(409,'DWG changed. Reload the source floor.');
     const grids=await db.transaction(tx=>roomGrids(tx,projectId,sheetId));
@@ -240,6 +249,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
           target:[draftRuns.sheetId,draftRuns.viewport],set:{fingerprint,stages}});
         return stages;
       });
+      progress?.(drawings.map(Boolean));
       if(drawings.length===trades.length)break;
     }
     const [latest]=await db.select({version:clarifications.version}).from(clarifications).where(scope)

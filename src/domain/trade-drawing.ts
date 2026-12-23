@@ -16,7 +16,7 @@ export type Geometry={
 };
 import {trades} from './architecture.ts';
 export {trades};
-export const names:Record<string,string>={SS:'Sanitary stack',VS:'Vent stack',ST:'Storm leader',RD:'Roof drain',SW:'Lighting switch',FS:'Fire service',FR:'Fire riser',DW:'Dishwasher',WM:'Washing machine',WH:'Water heater',RA:'Return air',FC:'Fan coil',EF:'Exhaust fan',XF:'Transformer',WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
+export const names:Record<string,string>={PTAC:'PTAC provision',REFR:'Refrigerator load review',COOK:'Cooktop service review',SS:'Sanitary stack',VS:'Vent stack',ST:'Storm leader',RD:'Roof drain',SW:'Lighting switch',FS:'Fire service',FR:'Fire riser',DW:'Dishwasher',WM:'Washing machine',WH:'Water heater',RA:'Return air',FC:'Fan coil',EF:'Exhaust fan',XF:'Transformer',WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[],supply?:XY,sizing:SizingInput={sheet:'',groups:{}},coordinated?:ReturnType<typeof coordinateRoutes>){
   const trade=trades[index];
@@ -55,6 +55,8 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
     applied:networks.flatMap(n=>n.route.applied),
     suggested:networks.flatMap(n=>n.route.suggested)
   };
+  if(marks.some(m=>m.code==='PTAC'))routing.holds.push('PTAC provisions only. Verify equipment and connections before routing.');
+  if(marks.some(m=>m.code==='COOK'||m.code==='REFR'))routing.holds.push('Appliance references only. Confirm fuel, load and outlet positions before routing.');
   const annotations=routing.applied.map((key,i)=>{
     const answer=answers[key]!;
     const point={x:answer.xMm/g.mmPerPoint,y:-answer.yMm/g.mmPerPoint};

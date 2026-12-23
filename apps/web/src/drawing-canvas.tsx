@@ -16,6 +16,7 @@ import type { Mark, Size, Tool, View } from './drawing-geometry.ts';
 
 type ShapeMark = { object: DrawingObject; kind: Mark };
 type CanvasProps = {
+  snapHint?: { point: Point; label: string } | null;
   sheetRequest?:number;sharedAnchor?:Point|null; picked?:string;inspectFixture?:(id:string)=>void;
   dock?:HTMLDivElement|null; target?:Point|null;
   proposals?: readonly DrawingObject[];
@@ -199,6 +200,31 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
     ctx.font = '12px Inter Variable, system-ui, sans-serif';
     ctx.fillText(`${Math.hypot(props.cursor.x - props.anchor.x, props.cursor.y - props.anchor.y).toFixed(2)} mm`, b.x + 10, b.y - 10);
   }
+  if (split === null && props.snapHint) {
+    const {point,label}=props.snapHint;
+    const {x,y}=toScreen(point,view);
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(x,y,8,0,Math.PI*2);
+    ctx.strokeStyle='#fff';
+    ctx.lineWidth=5;
+    ctx.stroke();
+    ctx.strokeStyle='#006450';
+    ctx.lineWidth=3;
+    ctx.stroke();
+    ctx.font='600 12px system-ui, sans-serif';
+    const width=ctx.measureText(label).width+16;
+    const left=Math.max(0,Math.min(size.width-width,x-width/2));
+    const top=y>65?y-60:y+24;
+    ctx.fillStyle='#006450';
+    ctx.fillRect(left,top,width,24);
+    ctx.fillStyle='#fff';
+    ctx.textAlign='left';
+    ctx.textBaseline='middle';
+    ctx.fillText(label,left+8,top+12);
+    ctx.restore();
+  }
   if (split !== null) {
     ctx.restore();
     ctx.fillStyle = '#0A64AD';
@@ -208,6 +234,7 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
 
 export function DrawingCanvas(props: CanvasProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [hint,setHint]=useState<CanvasProps['snapHint']>(null);
   const previewStart = useRef<{ cursor: Point; anchor: Point; start: Point } | null>(null);
   const firstPick = useRef<{ anchor: Point; raw: Point } | null>(null);
   const activeDrag = useRef<Drag | null>(null);
@@ -219,6 +246,7 @@ export function DrawingCanvas(props: CanvasProps) {
   const [comparison, setComparison] = useState<number | null>(null);
   const canCompare = Boolean(image && !imageError && props.session.calibration && props.underlay.visible && props.underlay.opacity > 0);
   const split = canCompare ? comparison : null;
+  useEffect(()=>{setHint(null)},[props.tool,props.snap,props.frozen,props.underlay.visible,split]);
   const sourceUrl = props.session.source?.imageUrl;
   const fitObjects = useMemo(() => props.fitMarks ?
     [...props.objects, ...props.marks.filter(({ kind }) => kind === 'removed').map(({ object }) => object)] : props.objects,
@@ -322,7 +350,7 @@ export function DrawingCanvas(props: CanvasProps) {
     const preview = previewStart.current;
     const drawing = preview && preview.cursor === props.cursor && preview.anchor === props.anchor
       ? { ...props, anchor: preview.start } : props;
-    if (canvas.current) render(canvas.current, size, view, drawing, image, detail?.url===detailUrl ? detail : null, dragPreview, split,camera?null:band);
+    if (canvas.current) render(canvas.current, size, view, { ...drawing, snapHint: props.snap ? hint : null }, image, detail?.url===detailUrl ? detail : null, dragPreview, split,camera?null:band);
   });
 
   function position(event: PointerEvent<HTMLCanvasElement>) {
@@ -332,20 +360,36 @@ export function DrawingCanvas(props: CanvasProps) {
 
   function pick(point: Point, camera: View, exclude?: string) {
     const world = toWorld(point, camera);
-    if (!props.snap) return { point: editablePoint(world), start: undefined };
+    if (!props.snap) return { point: editablePoint(world), start: undefined, label: undefined };
     const anchor = exclude ? null : props.anchor;
     const firstRaw = firstPick.current?.anchor === anchor ? firstPick.current.raw : undefined;
-    return resolveDrawingSnap(world, camera.scale, (radius) => {
+    let label = 'Plan line';
+    const result = resolveDrawingSnap(world, camera.scale, (radius) => {
       const endpoint = objectEndpoint(world, exclude ? props.objects.filter(({ id }) => id !== exclude) : props.objects, radius);
-      if (endpoint) return endpoint;
+      if (endpoint) {
+        label='Pipe end';
+        return endpoint;
+      }
       const transform = props.session.calibration;
-      if (!transform || !props.underlay.visible || !props.lines.length) return undefined;
+      if (!transform || !props.underlay.visible || props.underlay.opacity<=0 || !props.lines.length) return undefined;
       const source = props.session.source;
       const raw = worldToSheet(world, transform);
       const snapped = snapToPlanLine(raw, props.lines, radius / transform.scale);
       return snapped !== raw && source && snapped.x >= 0 && snapped.y >= 0 &&
-        snapped.x <= source.widthPoints && snapped.y <= source.heightPoints ? editablePoint(sheetToWorldRaw(snapped, transform)) : undefined;
+        snapped.x <= source.widthPoints && snapped.y <= source.heightPoints ? sheetToWorldRaw(snapped, transform) : undefined;
     }, anchor, firstRaw);
+    const offset = Math.hypot(result.point.x-world.x,result.point.y-world.y);
+    return {...result,label:result.target ? label+' · '+offset.toFixed(1)+' mm away' : undefined};
+  }
+
+  function previewPick(point:Point,camera:View,exclude?:string) {
+    const { point: cursor, start, label } = pick(point,camera,exclude);
+    setHint(label ? {point:cursor,label} : null);
+    if (!exclude) {
+      previewStart.current = start && props.anchor ? { cursor, start, anchor: props.anchor } : null;
+      props.setCursor(cursor);
+    }
+    return cursor;
   }
 
   function start(event: PointerEvent<HTMLCanvasElement>) {
@@ -365,12 +409,13 @@ export function DrawingCanvas(props: CanvasProps) {
       type: hit ? 'object' : 'pan', object: hit, pointIndex: index >= 0 ? index : undefined,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
+    if (event.button===0 && split===null && props.tool!=='pan' && props.tool!=='select') previewPick(point,view);
   }
 
   function moveObject(drag: Drag, point: Point) {
     if (!drag.object) return null;
     if (drag.pointIndex !== undefined) {
-      const next = pick(point, drag.camera, drag.object.id).point;
+      const next = previewPick(point, drag.camera, drag.object.id);
       return { ...drag.object, points: drag.object.points.map((p, i) => i === drag.pointIndex ? next : p) };
     }
     return translateObject(drag.object, {
@@ -383,17 +428,17 @@ export function DrawingCanvas(props: CanvasProps) {
     const drag = activeDrag.current;
     if (!drag || drag.pointer !== event.pointerId) {
       if (props.tool === 'select' || props.tool === 'pan') props.setCursor(editablePoint(toWorld(point, view)));
-      else {
-        const { point: cursor, start } = pick(point, view);
-        previewStart.current = start && props.anchor ? { cursor, start, anchor: props.anchor } : null;
-        props.setCursor(cursor);
-      }
+      else if (!props.frozen && split===null) previewPick(point,view);
       return;
     }
     const dx = point.x - drag.start.x;
     const dy = point.y - drag.start.y;
     if (Math.hypot(dx, dy) > 4) drag.moved = true;
-    if (!drag.moved) return;
+    if (!drag.moved) {
+      if (props.tool!=='select' && props.tool!=='pan' && split===null && event.buttons===1) previewPick(point,drag.camera);
+      return;
+    }
+    setHint(null);
     if (drag.type === 'pan') {if(!props.floorLocked)setCamera({ ...drag.camera, x: drag.camera.x + dx, y: drag.camera.y + dy });}
     else setDragPreview(moveObject(drag, point));
   }
@@ -403,10 +448,12 @@ export function DrawingCanvas(props: CanvasProps) {
     if (!drag || drag.pointer !== event.pointerId) return;
     activeDrag.current = null;
     setDragPreview(null);
+    setHint(null);
     if (cancelled || props.frozen || split !== null) return;
     const point = position(event);
     if (drag.moved) {
       const moved = moveObject(drag, point);
+      setHint(null);
       if (moved) props.move(moved);
     } else if (props.tool === 'select' && !drag.object) {
       props.select('');
@@ -427,7 +474,7 @@ export function DrawingCanvas(props: CanvasProps) {
       height={Math.round(size.height * Math.min(2, window.devicePixelRatio))}
       data-frame={band&&!camera?"floor":"sheet"} data-tool={props.tool} onPointerDown={start} onPointerMove={move} onPointerUp={(event) => finish(event)}
       onPointerCancel={(event) => finish(event, true)} onLostPointerCapture={(event) => finish(event, true)}
-      onPointerLeave={() => props.setCursor(null)} />
+      onPointerLeave={() => {setHint(null);props.setCursor(null)}} />
     {props.dock?createPortal(<>
       {canCompare&&<div className="compare-tools">
       {split !== null && <>

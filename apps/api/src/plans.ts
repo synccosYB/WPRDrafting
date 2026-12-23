@@ -1,3 +1,4 @@
+import {designFloor} from '../../../src/domain/autonomous-design.ts';
 import {floorBoundary,validFixtureArea} from '../../../src/domain/ai-drafting.ts';
 import {renderAiPages} from './ai-pdf-renderer.ts';
 import {lineSymbols,rasterSymbols,type Scan} from './line-symbols.ts';
@@ -195,9 +196,9 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       action:row.decision?.opening?.state??(row.decision?'answered':'reopened')}));
     return {version:rows.at(-1)?.version??0,answers,canEdit,source,actorId,history};
   }
-  function savedStudies(projectId:string,sheetId:string,source:string){
+  function savedStudies(projectId:string,sheetId:string,source:string,reader:Pick<typeof db,"selectDistinctOn">=db){
     const t=roomEngineering;
-    return db.selectDistinctOn([t.viewport,t.handle],{viewport:t.viewport,handle:t.handle,basis:t.basis,version:t.version})
+    return reader.selectDistinctOn([t.viewport,t.handle],{viewport:t.viewport,handle:t.handle,basis:t.basis,version:t.version})
       .from(t).where(and(eq(t.projectId,projectId),eq(t.sheetId,sheetId),eq(t.source,source)))
       .orderBy(t.viewport,t.handle,desc(t.version));
   }
@@ -242,7 +243,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const timer=setInterval(pulse,8000);
     pulse();
     void load().then(context=>{
-      phase='Checking floor alignment and dimensions within 2 mm';
+      phase='Checking 2 mm alignment, designing layouts and coordinating routes';
       pulse();
       return generate(context,input,stages=>{
         phase=stages.length===trades.length?'Preparing drawings and engineering schedule':stages.length+' of '+trades.length+' stages saved';
@@ -262,7 +263,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const {view,prepared}=await prepareView(context,input);
     return {fireReferences:view.geometry!.fireReferences,report:context.reports.get(input.viewport),marks:view.geometry!.marks,maxError:prepared.maxError};
   });
-  async function prepareView(context:Awaited<ReturnType<typeof loadArchitecture>>,input:{source:string;viewport:string;version:number}){
+  async function prepareView(context:Awaited<ReturnType<typeof loadArchitecture>>,input:{source:string;viewport:string;version:number},designing=false){
     const {actor,sheet,hits,geometry,additional,scope,source,canEdit,projectId,sheetId}=context;
     if(source!==input.source)throw new RequestError(409,'DWG changed. Reload the source floor.');
     const grids=await db.transaction(tx=>roomGrids(tx,projectId,sheetId));
@@ -279,21 +280,23 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const issues=draftBlockers(level);
     if(issues.length)throw new RequestError(422,issues.join(' '));
     const prepare=()=>prepareDraft(level,view===primary?current.answers:{},revision);
-    let prepared=prepare();
-    if(context.classify&&prepared&&prepared.maxError<=gridToleranceMm){
+    if(context.classify&&prepare()){
       await context.classify();
       level=assemble([view]).levels[0]!;
-      prepared=prepare();
     }
+    const studies=designing?(await savedStudies(projectId,sheetId,source)).filter(s=>s.viewport===input.viewport):[];
+    const proposal=designing?designFloor(level,view.geometry!,studies):undefined;
+    if(proposal)level=assemble([{...view,geometry:{...view.geometry!,marks:proposal.marks}}]).levels[0]!;
+    const prepared=prepare();
     if(!prepared || !(prepared.maxError<=gridToleranceMm))
       throw new RequestError(422,'Final geometry exceeds the 2 mm tolerance. Check the floor scale and grid.');
-    return {view,prepared,level,revision,grids,primary};
+    return {view,prepared,level,revision,grids,primary,proposal,studies};
   }
   async function generate(context:Awaited<ReturnType<typeof loadArchitecture>>,input:{source:string;viewport:string;version:number},progress?:(stages:boolean[])=>void){
     const {scope,source,projectId,sheetId}=context;
-    const {view,prepared,level,revision,grids,primary}=await prepareView(context,input);
+    const {view,prepared,level,revision,grids,primary,proposal,studies}=await prepareView(context,input,true);
     const {stage,...header}=prepared;
-    const fingerprint=hashText(JSON.stringify(['four-trades-v6',source,view,revision]));
+    const fingerprint=hashText(JSON.stringify(['four-trades-v7',source,view,revision,studies,proposal]));
     const key={sheetId,viewport:input.viewport};
     const where=and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,input.viewport));
     const report=context.reports.get(input.viewport);
@@ -319,7 +322,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
         const stages=run?.fingerprint===fingerprint?run.stages:[];
         if(stages.length>i)return stages;
         if(stages.length!==i)throw new RequestError(409,'Source changed. Resume generation.');
-        const marks=view.geometry!.marks.filter(m=>m.trade===trades[i]);
+        const marks=proposal!.marks.filter(m=>m.trade===trades[i]);
         const ids=new Set<string>();
         for(const mark of marks)ids.add(mark.handle);
         // Ambiguous handles cannot safely act as routing keys. Hold only this trade.
@@ -335,11 +338,10 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       .orderBy(desc(clarifications.version)).limit(1);
     if(view===primary && (latest?.version??0)!==revision)
       throw new RequestError(409,'Routing decisions changed. Reload this view.');
-    // Cached geometry contains no engineering verdict. Resolve the newest
-    // worksheet revision even if all four routing stages were reused.
-    const studies=(await savedStudies(projectId,sheetId,source)).filter(s=>s.viewport===input.viewport);
+    if(!isDeepStrictEqual(studies,(await savedStudies(projectId,sheetId,source)).filter(s=>s.viewport===input.viewport)))
+      throw new RequestError(409,'Engineering inputs changed. Resume generation.');
     await checkReviews(db);
-    return {...header,recognition:report,recognizedMarks:report?view.geometry!.marks:undefined,drawings,studies,schedule:sizingSchedule(level,drawings,studies)};
+    return {...header,recognition:report,recognizedMarks:proposal!.marks,design:proposal!.design,drawings,studies,schedule:sizingSchedule(level,drawings,studies)};
   }
   async function pdfFloors(projectId:string){
     return db.select({floor:floors,sheet:planSheets,file:planFiles,version:planSets.indexVersion}).from(floors)
@@ -494,13 +496,21 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
         throw new RequestError(409,'Another reviewer saved changes. Rescan before editing.');
       }
       const existing=current.answers[input.question];
-      const prompt=questions(geometry,current.answers).find(q=>q.key===input.question);
+      let model=geometry;
+      if(input.includeDraft&&geometry.viewport){
+        const grids=await roomGrids(tx,projectId,sheetId);
+        const titles=[geometry,...context.additional.map(v=>v.geometry)].map(g=>g.title??'');
+        const level=assemble([{...assess(context.sheet,context.hits),geometry,grids:viewGrids(grids,titles,0)}]).levels[0]!;
+        const studies=await savedStudies(projectId,sheetId,source,tx);
+        model={...geometry,marks:designFloor(level,geometry,studies).marks};
+      }
+      const prompt=questions(model,current.answers).find(q=>q.key===input.question);
       const reopening=!input.review&&!input.decision&&existing;
       if(!prompt&&!reopening)throw new RequestError(409,'This route no longer needs an answer. Reopen an existing decision before changing it.');
-      const error=input.decision&&validateDecision(prompt!,input.decision,geometry);
+      const error=input.decision&&validateDecision(prompt!,input.decision,model);
       if(error)throw new RequestError(422,error);
       if(existing?.opening&&input.decision)throw new RequestError(409,'Reopen the crossing before changing it.');
-      const decision=input.review?openingDecision(prompt!,geometry,existing,actor.id,input.review):input.decision;
+      const decision=input.review?openingDecision(prompt!,model,existing,actor.id,input.review):input.decision;
       if(typeof decision==='string')throw new RequestError(422,decision);
       if(isDeepStrictEqual(existing??null,decision))return current;
       const [saved]=await tx.insert(clarifications).values({projectId,sheetId,source,question:input.question,

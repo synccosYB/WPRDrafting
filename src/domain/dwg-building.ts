@@ -8,7 +8,7 @@ export type DrawingView=Assessment & {geometry?:{
   viewport?:string;title?:string;mmPerPoint:number;building?:BuildingEvidence;
   traces?:{name:string;cells:number;rooms:string[];parts:Point[][][]}[];
   units?:Unit[];coordination?:string[];walls:[Point,Point][];wallHandles?:string[];
-  marks?:{trade:string;mode:string;code:string;point:Point;strokeCenter?:Point;face?:Point;flush?:string;openFaceOwner?:string;wallOwner?:string;directTag?:string;partitions?:string[];zoneOwner?:string;pathOwner?:string;handle:string}[];
+  marks?:{trade:string;design?:true;mode:string;code:string;point:Point;strokeCenter?:Point;face?:Point;flush?:string;openFaceOwner?:string;wallOwner?:string;directTag?:string;partitions?:string[];zoneOwner?:string;pathOwner?:string;handle:string}[];
 }};
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 const plus=(a:Point,b:Point)=>({x:a.x+b.x,y:a.y+b.y});
@@ -50,7 +50,7 @@ function sameRing(a:Point[],b:Point[]){
 }
 
 // Do not associate a mark on a boundary or inside its uncertainty band.
-function inside(p:Point,ring:Point[],scale:number,includeEdge=false){
+export function inside(p:Point,ring:Point[],scale:number,includeEdge=false){
   if(!finite(p)||!Number.isFinite(scale)||scale<=0)return false;
   let hit=false;
   for(const [i,a] of ring.entries()){

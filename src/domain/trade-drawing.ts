@@ -5,14 +5,14 @@ import {sizeMains,type SizingInput} from './main-sizing.ts';
 import {demandReview} from './demand.ts';
 import {domesticPlan,domesticRules,type RoomLabel} from './domestic.ts';
 import {verticalPlan,type Envelope} from './vertical.ts';
-import type {Answers,PreviewPoints} from './trade-routing.ts';
+import {atPoint,inletKey,type Answers,type PreviewPoints} from './trade-routing.ts';
 import {copperReview} from './fabrication.ts';
 import {coordinateRoutes} from './route-coordination.ts';
 import type {proposeRoutes} from './trade-routing.ts';
 export type XY={x:number;y:number};
 export type Geometry={
   layout:string;mmPerPoint:number;wallHandles?:string[];walls:[XY,XY][];skipped:number;
-  marks:{trade:string;code:string;point:XY;strokeCenter?:XY;handle:string;source:string;mode:'block'|'concept'}[];
+  marks:{trade:string;code:string;point:XY;strokeCenter?:XY;handle:string;source:string;mode:'block'|'concept';design?:true}[];
 };
 import {trades} from './architecture.ts';
 export {trades};
@@ -55,6 +55,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
     applied:networks.flatMap(n=>n.route.applied),
     suggested:networks.flatMap(n=>n.route.suggested)
   };
+  if(marks.some(m=>m.design))routing.holds.push('Proposed layout. Verify locations, service connections and sizing before engineering approval.');
   if(marks.some(m=>m.code==='PTAC'))routing.holds.push('PTAC provisions only. Verify equipment and connections before routing.');
   if(marks.some(m=>m.code==='COOK'||m.code==='REFR'))routing.holds.push('Appliance references only. Confirm fuel, load and outlet positions before routing.');
   const annotations=routing.applied.map((key,i)=>{
@@ -292,6 +293,19 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0){
   for(const mark of g.marks)include(mark.point);
   for(const view of coordinated.sheets)for(const n of view.networks)
     for(const branch of n.route.branches)for(const point of branch.points)include(point);
+  // Validate the actual coordinated endpoints, including saved offsets.
+  const proposed=new Map(g.marks.filter(m=>m.design).map(m=>[m.handle,m]));
+  if(proposed.size)for(const view of coordinated.sheets)for(const n of view.networks){
+    for(const b of n.route.branches){
+      for(const [handle,p] of [[b.from,b.points[0]],[b.to,b.points.at(-1)]] as const){
+        const mark=proposed.get(handle);
+        if(!mark)continue;
+        const answer=answers[inletKey(n.id,handle)];
+        const q=answer?atPoint(answer,g):mark.point;
+        if(!p||!(Math.hypot(p.x-q.x,p.y-q.y)*g.mmPerPoint<=gridToleranceMm))return null;
+      }
+    }
+  }
   const drift=Math.hypot(right-left,bottom-top)*Math.abs(g.mmPerPoint-level.floorTransform.scale);
   if(!Number.isFinite(drift)||drift>gridToleranceMm)return null;
   function stage(i:number){
@@ -336,6 +350,7 @@ type Item=NonNullable<Generated['drawings'][number]>;
 export type DraftStage=Omit<Item,'plan'> & {plan:Pick<Item['plan'],'checks'|'trade'|'svg'|'dxf'|'legend'> & {
   routing:Pick<Item['plan']['routing'],'name'|'holds'>}} | null;
 export type DraftPackage=Omit<Generated,'drawings'> & {drawings:DraftStage[];
+  design?:import('./autonomous-design.ts').DesignSummary;
   recognizedMarks?:Geometry['marks'];
   recognition?:import('./symbol-recognition.ts').Recognition;
   studies?:import('./engineering.ts').Study[];
@@ -349,6 +364,7 @@ export function compactStage(item:Item|null):DraftStage{
 
 export function preliminaryPages(set:DraftPackage){
   const source=escapeXml(set.source);
+  const design=set.design?'<p>'+escapeXml(set.design.message)+'</p>':'';
   const pages=set.drawings.map((item,i)=>{
     if(!item)return '<article><h1>'+trades[i]+' · Missing or ambiguous symbols</h1><p>'+source+' · Held</p></article>';
     const {plan,summary,assigned,physical,connections}=item;
@@ -357,7 +373,7 @@ export function preliminaryPages(set:DraftPackage){
     return '<article><header><b>WPR DRAFTING &nbsp; / &nbsp; '+plan.trade+'-01</b><strong>PRELIMINARY · NOT FOR CONSTRUCTION</strong></header>'+
       '<h1>'+escapeXml(plan.routing.name)+' <small> / '+source+' · R'+set.revision+'</small></h1>'+
       (set.recognition?'<p>Recognition · '+set.recognition.native+' DWG matches · '+set.recognition.pending+' unresolved symbols across this view. Orange concepts require review.</p>':'')+
-      '<p>'+summary+' · '+assigned+' of '+physical+' CAD blocks assigned to rooms</p><p>'+escapeXml(links)+'</p>'+
+      design+'<p>'+summary+' · '+assigned+' of '+physical+' CAD blocks assigned to rooms</p><p>'+escapeXml(links)+'</p>'+
       '<p class="warning">'+escapeXml(plan.routing.holds.join(' '))+'</p><div class="plan">'+plan.svg+'</div><footer><b>Blue</b> CAD origin · <b>Orange</b> concept · Dashed paths unverified · Red wall contact · Purple within 2 mm<br>'+
       escapeXml(plan.legend)+'<br>'+set.checked+' dimensions · Maximum deviation '+set.maxError.toFixed(3)+' mm · '+set.heldRooms+' room holds · '+set.candidates+' candidates · '+set.unassigned+' unresolved blocks across this floor.'+
       '<br>Partial wall reference. Verify sizing, coverage, elevations, openings and independent coordinates. Do not scale from print.</footer>'+

@@ -258,7 +258,7 @@ function approach(p:XY,q:XY,g:Geometry){
 // Minimum rectilinear span sketch. An unrooted tree shows adjacency only.
 export function routeNetworks(g:Geometry,trade:string,answers:Answers={},preview:PreviewPoints={}){
   const ids=[trade,...Object.keys(systems).filter(id=>id.startsWith(trade+'-')&&
-    g.marks.some(m=>m.trade===trade&&m.mode==='block'&&systems[id]!.codes.includes(m.code)))];
+    g.marks.some(m=>m.trade===trade&&(m.mode==='block'||m.design)&&systems[id]!.codes.includes(m.code)))];
   return ids.map(id=>({id,route:proposeRoutes(g,trade,answers,preview,id)}));
 }
 
@@ -279,7 +279,7 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
   };
   const system=systems[service]!;
   const marks=g.marks.filter(m=>m.trade===trade);
-  const targets=marks.filter(m=>(primary||m.mode==="block")&&system.codes.includes(m.code)).sort((a,b)=>a.handle.localeCompare(b.handle));
+  const targets=marks.filter(m=>(primary||m.design||m.mode==="block")&&system.codes.includes(m.code)).sort((a,b)=>a.handle.localeCompare(b.handle));
   // Avoid making a refuse room a transit hub just because its tag sorts first.
   // Still account for the head and its unresolved service entry.
   // A wall-band insertion remains a terminal, never a shortcut through a wall.
@@ -289,7 +289,7 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
     targets.filter(m=>proximity([m.point,m.point],g)!==undefined):[]);
   const leaf=(m:Terminal)=>wallDevices.has(m)||trade==='FP'&&m.mode==='concept'&&/^REFUSE$/i.test(m.source.trim());
   if(trade==='FP')targets.sort((a,b)=>Number(leaf(a))-Number(leaf(b)));
-  const roots=marks.filter(m=>m.mode==='block'&&m.code===system.root);
+  const roots=marks.filter(m=>(m.mode==='block'||m.design)&&m.code===system.root);
   const branches:Branch[]=[];
   const holds=[roots.length?'Verify '+system.supply+' assignments.':'Missing '+system.supply+'. Confirm the source before connecting terminals.'];
   const skipped=marks.filter(m=>!targets.includes(m)&&!roots.includes(m)).map(m=>m.handle);

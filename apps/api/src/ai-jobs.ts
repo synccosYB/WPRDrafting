@@ -13,7 +13,7 @@ import { sheetToWorld } from '../../../src/domain/calibration.ts';
 import { sameCalibration } from '../../../src/domain/drawing.ts';
 import { RevisionConflict } from '../../../src/domain/revisions.ts';
 import type { DrawingObject, Edit } from '../../../src/domain/revisions.ts';
-import { uuid } from './accounts.ts';
+import { RequestError, uuid } from './accounts.ts';
 import { AiProviderError, parseDetection } from './ai-provider.ts';
 import { activeFixtureRules, lockRuleEvidence } from './active-wpr-rules.ts';
 import { aiReferencesPerBatch, batchReferenceEntries, getAiReferenceScope, loadAiReferences, maxAiImageBytes } from './ai-references.ts';
@@ -191,7 +191,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
       order by available_at, created_at, id for update skip locked limit 1
     )
     update ai_jobs as j set status = 'batch_running', attempts = least(j.attempts + 1, 3), fencing_token = ${token},
-      lease_until = now() + interval '6 minutes', error = null
+      lease_until = now() + case when pin->>'auto'='true' then interval '10 minutes' else interval '6 minutes' end, error = null
     from next_job where j.id = next_job.id returning j.id, next_job.attempts >= 3 as exhausted
   `)).rows;
   if (!candidate) return false;
@@ -231,7 +231,11 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
         const bytes=await storage.read(`plans/projects/${floor.projectId}/cad/${cad.sha}.dwg`);
         if(!bytes||createHash('sha256').update(bytes).digest('hex')!==cad.sha)
           throw new AiProviderError('DWG checksum mismatch. Verify the source before running detection.');
-        const native=await scanFixtures(bytes,cad.sha).catch(()=>{throw new AiProviderError('DWG scan failed. Check the source layout before retrying.');});
+        const native=await scanFixtures(bytes,cad.sha).catch((error:unknown)=>{
+          if(error instanceof RequestError)throw new AiProviderError(error.message,error.statusCode===503);
+          if(error instanceof z.ZodError)throw new AiProviderError('DWG symbol data could not be validated. Check the exported symbol geometry.');
+          throw new AiProviderError('DWG extraction was interrupted before AI analysis.',true);
+        });
         scan=scanFloor(job.pin,native.hits,saved?.objects??[]);
       } else scan=scanFloor(job.pin,[],saved?.objects??[]);
     }

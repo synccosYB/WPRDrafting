@@ -1055,6 +1055,9 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
     from shapely.ops import polylabel
     rules = [
         ("P", "WS", r"^\s*(?:P )?(?:DOMESTIC (?:COLD )?WATER (?:SERVICE (?:ENTRY|INLET)|SUPPLY INLET)|DCW (?:SERVICE ENTRY|SUPPLY INLET))\s*$"),
+        ("P", "DW", r"\bDISH ?WASHER\b"),
+        ("P", "WM", r"\bWASHING MACHINE\b"),
+        ("P", "WH", r"\b(?:DOMESTIC )?(?:HOT )?WATER HEATER\b"),
         ("P", "HY", r"\bWALL HYDRANT\b"),
         ("P", "SG", r"\bSTEAM GENERATOR\b"),
         ("P", "HS", r"\bHAND ?SHOWER\b"),
@@ -1065,11 +1068,17 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         ("P", "SH", r"\bSHOWER ?HEAD\b"),
         ("M", "DB", r"\bDRYER BOX\b"),
         ("M", "AH", r"\b(?:AHU|AIR HANDLING UNIT)\b"),
+        ("M", "EX", r"\bEXHAUST (?:GRILLE|REGISTER|DIFFUSER)\b"),
+        ("M", "RA", r"\bRETURN (?:AIR )?(?:GRILLE|REGISTER|DIFFUSER)\b"),
+        ("M", "FC", r"\b(?:FAN COIL UNIT|FCU)\b"),
+        ("M", "EF", r"\bEXHAUST FAN\b"),
         ("M", "SA", r"\b(?:DIFFUSER|SUPPLY GRILLE)\b"),
+        ("E", "XF", r"\b(?:ELECTRICAL )?TRANSFORMER\b"),
         ("E", "IT", r"\b(?:NID|DATA PANEL)\b"),
         ("E", "PN", r"\b(?:ELECTRICAL PANEL|PANELBOARD|PANEL)\b"),
         ("E", "RE", r"\b(?:RECEPTACLE|OUTLET)\b"),
         ("E", "LT", r"\b(?:LIGHT FIXTURE|LUMINAIRE)\b"),
+        ("FP", "FR", r"^(?:FP )?(?:FIRE|FIRE SPRINKLER|SPRINKLER) RISER(?: ASSEMBLY)?$"),
         ("FP", "SP", r"\bSPRINKLER(?: HEAD)?\b"),
     ]
     walls, marks, groups = [], [], {}

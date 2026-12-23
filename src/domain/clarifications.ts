@@ -1,3 +1,4 @@
+import {trades} from './architecture.ts';
 import type {Geometry,XY} from './trade-drawing.ts';
 import type {Answers,Decision,PreviewPoints} from './trade-routing.ts';
 import {contactPoint,openingRoute,atPoint,inletKey,entryKey,proposeRoutes} from './trade-routing.ts';
@@ -7,7 +8,7 @@ export type Register={actorId?:string;source:string;version:number;answers:Answe
 export type Question={key:string;trade:string;title:string;origin:XY;paths:string[];walls:string[]};
 export function questions(g:Geometry){
   const result=new Map<string,Question>();
-  for(const trade of ['P','M','E','FP']){
+  for(const trade of trades){
     const route=proposeRoutes(g,trade);
     for(const b of route.branches){
       const path=b.from+' → '+b.to;

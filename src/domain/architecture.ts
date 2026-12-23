@@ -4,6 +4,7 @@ import { gridToleranceMm } from './grid-alignment.ts';
 export type Envelope={thresholds?:string[];points:Point[];width:number;depth:number;gap:number;edgeGaps:number[];walls:string[]};
 export type Grid={name:string;floorId:string;root:number;calibration:number;transform:Calibration};
 // Advisory prompts only. No object placement, code determination or approval.
+export const trades=['P','M','E','FP'] as const;
 export const disciplines = ['Plumbing','Mechanical','Electrical','Sprinkler'] as const;
 type Tasks = readonly [string,string,string,string];
 const common: Tasks = [
@@ -43,12 +44,12 @@ const rules: [string,RegExp,Tasks][] = [
     'Confirm cooking equipment, hood and replacement air',
     'Review appliance loads and counter circuits',
     'Check cooking hazards and hood coordination']],
-  ['Circulation',/\b(STAIR(?:S|WELL)?|LOBBY|HALLWAY|CORRIDOR|VESTIBULE|GALLERY|FOYER|ELEVATOR|ELEV)\b/,[
+  ['Circulation',/\b(STAIR(?:S|WELL)?|LOBBY|HALL|HALLWAY|COMMON AREA|PASSAGE|CORRIDOR|VESTIBULE|GALLERY|FOYER|ELEVATOR|ELEV)\b/,[
     'Review pit drainage, riser access and cleanout locations',
     'Review smoke control and shaft pressure boundaries',
     'Review exit signs, egress lighting and elevator power',
     'Review landing, shaft and lobby protection']],
-  ['Occupied area',/\b(BEDROOM|DINING ROOM|STUDY|FAMILY|LIVING|OFFICE|GYM|LOUNGE|RETAIL|RECREATION|COMMERCIAL|AMENITY)\b/,[
+  ['Occupied area',/\b(BEDROOM|DEN|DINING ROOM|STUDY|FAMILY|LIVING|OFFICE|GYM|LOUNGE|RETAIL|RECREATION|COMMERCIAL|AMENITY)\b/,[
     'Check occupant demand and fixture access',
     'Determine occupancy, heating, cooling and ventilation inputs',
     'Review receptacles, lighting and connected loads',
@@ -73,7 +74,7 @@ const rules: [string,RegExp,Tasks][] = [
     'Check air intake and discharge separation',
     'Review rooftop equipment power and service access',
     'Check rooftop enclosures and freeze risk']],
-  ['Service space',/\b(SHAFT|MECH(?:ANICAL)?|ELECTRICAL|MEP|HWH|IT CL|BOILER|UTILITY|CELLAR)\b/,[
+  ['Service space',/\b(SHAFT|MECH(?:ANICAL)?|ELECTRICAL|MEP|HWH|IT CL|EQUIPMENT ROOM|PUMP ROOM|BOILER|UTILITY|CELLAR)\b/,[
     'Review equipment drains, risers, valves and service clearances',
     'Check equipment access, combustion air and penetrations',
     'Check distribution, clearances and equipment feeds',

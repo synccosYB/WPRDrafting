@@ -1,3 +1,4 @@
+import {connectionEvidence} from './building-intelligence.ts';
 import {sizeMains,type SizingInput} from './main-sizing.ts';
 import {demandReview} from './demand.ts';
 import {domesticPlan,domesticRules,type RoomLabel} from './domestic.ts';
@@ -10,8 +11,9 @@ export type Geometry={
   layout:string;mmPerPoint:number;wallHandles?:string[];walls:[XY,XY][];skipped:number;
   marks:{trade:string;code:string;point:XY;strokeCenter?:XY;handle:string;source:string;mode:'block'|'concept'}[];
 };
-export const trades=['P','M','E','FP'] as const;
-const names:Record<string,string>={WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
+import {trades} from './architecture.ts';
+export {trades};
+export const names:Record<string,string>={FR:'Fire riser',DW:'Dishwasher',WM:'Washing machine',WH:'Water heater',RA:'Return air',FC:'Fan coil',EF:'Exhaust fan',XF:'Transformer',WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[],supply?:XY,sizing:SizingInput={sheet:'',groups:{}}){
   const trade=trades[index];
@@ -211,7 +213,8 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0){
     const owners=level.assignments.filter(a=>a.trade===trade&&!a.held);
     const summary=physical.length+' CAD blocks · '+(plan.marks.length-physical.length)+' concepts · '+
       plan.routing.branches.length+' paths · '+plan.checks.length+' path holds';
-    return {plan,summary,assigned:owners.length,physical:physical.length};
+    const connections=connectionEvidence(g,trade,answers,plan.routing);
+    return {plan,summary,assigned:owners.length,physical:physical.length,connections};
   }
   const checks=g.building!.checks;
   return {stage,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
@@ -242,10 +245,12 @@ export function preliminaryHtml(set:DraftPackage){
   const source=escapeXml(set.source);
   const pages=set.drawings.map((item,i)=>{
     if(!item)return '<article><h1>'+trades[i]+' · Missing or ambiguous symbols</h1><p>'+source+' · Held</p></article>';
-    const {plan,summary,assigned,physical}=item;
+    const {plan,summary,assigned,physical,connections}=item;
+    const unresolved=connections.terminals.filter(m=>!m.linked).map(m=>m.handle);
+    const links=connections.roots.length+' '+connections.source+' candidates · '+unresolved.length+' unresolved terminals · '+connections.outside.length+' devices outside routing scope';
     return '<article><header><b>WPR DRAFTING &nbsp; / &nbsp; '+plan.trade+'-01</b><strong>PRELIMINARY · NOT FOR CONSTRUCTION</strong></header>'+
       '<h1>'+escapeXml(plan.routing.name)+' <small> / '+source+' · R'+set.revision+'</small></h1>'+
-      '<p>'+summary+' · '+assigned+' of '+physical+' CAD blocks assigned to rooms</p>'+
+      '<p>'+summary+' · '+assigned+' of '+physical+' CAD blocks assigned to rooms</p><p>'+escapeXml(links)+'</p>'+
       '<p class="warning">'+escapeXml(plan.routing.holds.join(' '))+'</p><div class="plan">'+plan.svg+'</div><footer><b>Blue</b> CAD origin · <b>Orange</b> concept · Dashed paths unverified · Red wall contact · Purple within 2 mm<br>'+
       escapeXml(plan.legend)+'<br>'+set.checked+' dimensions · Maximum deviation '+set.maxError.toFixed(3)+' mm · '+set.heldRooms+' room holds · '+set.candidates+' candidates · '+set.unassigned+' unresolved blocks across this floor.'+
       '<br>Partial wall reference. Verify sizing, coverage, elevations, openings and independent coordinates. Do not scale from print.</footer>'+

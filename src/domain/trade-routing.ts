@@ -14,11 +14,11 @@ export type PreviewPoints=Record<string,Pick<Decision,'xMm'|'yMm'>>;
 export const atPoint=(d:Pick<Decision,'xMm'|'yMm'>,g:Geometry)=>({x:d.xMm/g.mmPerPoint,y:-d.yMm/g.mmPerPoint});
 type Terminal=Geometry['marks'][number];
 type Branch={approvedOpening?:{point:XY;wall:string};alternative?:string;from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number;wallEnds?:string[];interiorHold?:boolean};
-const systems:Record<string,{name:string;codes:string[];supply:string;root?:string}>={
+export const systems:Record<string,{name:string;codes:string[];supply:string;root?:string}>={
   P:{name:'Cold water',root:'WS',codes:['SK','WC','TB','SH'],supply:'water service'},
   M:{name:'Supply air',codes:['SA'],root:'AH',supply:'air handler'},
   E:{name:'Lighting',codes:['LT'],root:'PN',supply:'panel'},
-  FP:{name:'Sprinkler branch',codes:['SP'],supply:'fire riser'}
+  FP:{name:'Sprinkler branch',root:'FR',codes:['SP'],supply:'fire riser'}
 };
 const distance=(a:XY,b:XY)=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y);
 const cross=(a:XY,b:XY,c:XY)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);

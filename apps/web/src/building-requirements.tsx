@@ -57,6 +57,7 @@ function AutomaticDrawings({level,register}:{level:ReviewLevel;register?:Registe
 }
 
 export function Requirements({source,sheets,path,updated,guided=false}:{guided?:boolean;source:Scan;updated?:Register;sheets:Sheet[];path:string}){
+  const [autoScan,enableScan]=useState(false);
   const [extra,add]=useState<Scan[]>([]);
   const [progress,status]=useState('');
   const [failed,missing]=useState<string[]>([]);
@@ -85,33 +86,40 @@ export function Requirements({source,sheets,path,updated,guided=false}:{guided?:
   const readings=level.source.geometry?.building?.checks??[];
   const recovered=readings.filter(c=>c.display!==undefined&&c.display!==c.label&&c.delta!==null);
   const issues=[...level.review.failed,...level.review.unknown];
-  const others=sheets.filter(s=>s.id!==source.sheet.id);
+  const sheetKey=(s:Sheet)=>JSON.stringify([s.sha,s.layout]);
+  const others=[...new Map(sheets.filter(s=>sheetKey(s)!==sheetKey(source.sheet)).map(s=>[sheetKey(s),s])).values()];
+  const [runs,remember]=useState<Record<string,Register>>({});
   const pending=others.length-extra.length;
   async function scan(){
     if(current.current)return;
     const ctrl=new AbortController();
     current.current=ctrl;
-    const loaded:Scan[]=[],errors:string[]=[];
+    const loaded:Scan[]=[...extra],errors:string[]=[];
     try{
       for(const s of others){
+        if(loaded.some(v=>v.sheet.id===s.id&&v.sheet.sha===s.sha))continue;
         status('Reading '+s.number+'…');
         try{
           const view=await api<Scan>(path+'/'+encodeURIComponent(s.id),{signal:ctrl.signal});
-          if(view.sheet.sha!==s.sha||view.sheet.id!==s.id)throw Error('Source changed');
+          if(sheetKey(view.sheet)!==sheetKey(s)||view.sheet.id!==s.id)throw Error('Source changed');
           loaded.push(view);
         }catch{
           if(ctrl.signal.aborted)return;
           errors.push(s.number);
         }
       }
-      if(!ctrl.signal.aborted){add(loaded);missing(errors);select(0);}
-    }finally{current.current=null;status('');}
+      if(!ctrl.signal.aborted){add(loaded);missing(errors);if(!guided)select(0);}
+    }finally{if(current.current===ctrl){current.current=null;status('');}}
   }
+  useEffect(()=>{
+    if(guided&&autoScan&&others.length)void scan();
+  },[guided,autoScan]);
   const rooms=level.spaces.filter(s=>[s.name,...s.handles,s.unit?.handle,s.unit?.label,s.number,s.apartment].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
   const checks=model.levels.reduce((n,l)=>n+l.review.failed.length,0);
   const unknown=model.levels.reduce((n,l)=>n+l.review.unknown.length,0);
-  if(guided)return <DraftSheets key={level.id} level={level} register={owner.register} primary={level.source===owner}
-    path={path+'/'+owner.sheet.id} prompts={owner.prompts??[]} resume={!!owner.runs?.some(r=>r.viewport===level.source.geometry?.viewport)} project={path.slice(0,path.lastIndexOf('/architecture'))}
+  if(guided)return <DraftSheets model={model} progress={progress} failed={failed} retryScan={()=>void scan()} enableScan={enableScan} key={level.id} level={level} register={runs[level.id]??owner.register} primary={level.source===owner}
+    remember={register=>remember(prev=>({...prev,[level.id]:register}))}
+    path={path+'/'+owner.sheet.id} prompts={owner.prompts??[]} resume={!!runs[level.id]||!!owner.runs?.some(r=>r.viewport===level.source.geometry?.viewport)} project={path.slice(0,path.lastIndexOf('/architecture'))}
     picker={views.length>1&&<select aria-label="Floor view" value={index} onChange={e=>select(Number(e.target.value))}>
       {views.map((v,i)=><option key={v.id} value={i}>{v.title} · {v.source.geometry?.viewport}</option>)}
     </select>}/>;

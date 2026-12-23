@@ -1,3 +1,4 @@
+import {BuildingIntelligence} from './building-intelligence.tsx';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import type {assemble} from '../../../src/domain/dwg-building.ts';
@@ -14,11 +15,13 @@ const svgUrl=(svg:string)=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponen
 const count=(n:number,one:string)=>n+' '+one+(n===1?'':'s');
 
 /** The four first-draft sheets of one floor, next to the things a person still has to check. */
-export function DraftSheets({level,register,primary,path,prompts,resume,project,picker}:{
+export function DraftSheets({remember,model,progress,failed:scanFailures,retryScan,enableScan,level,register,primary,path,prompts,resume,project,picker}:{
+  remember:(register:Register)=>void;model:ReturnType<typeof assemble>;progress:string;failed:string[];retryScan:()=>void;enableScan:(value:boolean)=>void;
   level:Level;register:Register;primary:boolean;path:string;prompts:Question[];resume:boolean;project:string;picker:ReactNode
 }){
   const [answers,save]=useState(register);
   const [running,start]=useState(resume);
+  useEffect(()=>{if(running)enableScan(true)},[running,enableScan]);
   const [attempt,retry]=useState(0);
   const [result,finish]=useState<DraftPackage>();
   const [error,fail]=useState('');
@@ -37,7 +40,7 @@ export function DraftSheets({level,register,primary,path,prompts,resume,project,
     void api<DraftPackage>(path+'/generate',{
       method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json','X-WPR-Request':'1'},
       body:JSON.stringify({requestId:crypto.randomUUID(),source:answers.source,version,viewport}),
-    }).then(data=>{if(!controller.signal.aborted)finish(data)}).catch(e=>{
+    }).then(data=>{if(!controller.signal.aborted){finish(data);remember(answers)}}).catch(e=>{
       if(!controller.signal.aborted)fail(e instanceof Error?e.message:'Could not generate sheets.');
     });
     return ()=>controller.abort();
@@ -53,7 +56,8 @@ export function DraftSheets({level,register,primary,path,prompts,resume,project,
   const {failed,unknown,checked}=level.review;
   const generated=set?.drawings.filter(Boolean).length??0;
   const paths=set?.drawings.reduce((n,d)=>n+(d?.plan.checks.length??0),0)??0;
-  const todo=[held.length,symbols,failed.length,unknown.length,open.length,paths,set?disciplines.length-generated:0].filter(Boolean).length;
+  const connectionHolds=set?.drawings.some(d=>d&&(!d.connections.roots.length||d.connections.outside.length||d.connections.terminals.some(t=>!t.linked)));
+  const todo=[connectionHolds,held.length,symbols,failed.length,unknown.length,open.length,paths,set?disciplines.length-generated:0].filter(Boolean).length;
   const stem=set?set.source.replace(/[^A-Za-z0-9_-]+/g,'-')+'-R'+set.revision+'-PRELIMINARY':'';
   const opened=large===undefined?undefined:set?.drawings[large];
   return <section aria-label="First drafts" className="drafts">
@@ -66,8 +70,9 @@ export function DraftSheets({level,register,primary,path,prompts,resume,project,
         !set?'Checking dimensions and preparing four disciplines. Completed stages are saved automatically.':
         <strong>{generated} of {disciplines.length} preliminary sheets · {paths} paths to check · {open.length} open questions · R{version}</strong>}
     </div>
+    {running&&<BuildingIntelligence model={model} level={level} progress={progress} failed={scanFailures} retry={retryScan} set={set}/>}
     {running&&set&&primary&&drawable(geometry)&&open.length>0&&
-      <Clarifications path={path} g={geometry} register={answers} prompts={open} onSave={next=>{save(next);enlarge(undefined);}}/>}
+      <Clarifications path={path} g={geometry} register={answers} prompts={open} onSave={next=>{remember(next);save(next);enlarge(undefined);}}/>}
     {running&&!primary&&<p>Secondary viewport · review only. Routing answers apply to the primary view.</p>}
     {running&&
     <div className="drafts-grid">
@@ -86,7 +91,7 @@ export function DraftSheets({level,register,primary,path,prompts,resume,project,
       })}</div>:
       !error?null:<div className="panel draft-blocked"><h3>The sheets are on hold</h3><p>Verify the floor, grid, wall geometry and at least three distinct dimensions within 2 mm. The list beside this shows what is missing.</p></div>}
       <aside>
-        <div className="panel todo"><h3>{todo?count(todo,'thing')+(todo===1?' needs':' need')+' a person':'Nothing is waiting'}</h3>
+        <div className="panel todo"><h3>{todo?count(todo,'thing')+(todo===1?' needs':' need')+' a person':'Review the building checks above'}</h3>
           <p>Clear these before you rely on the sheets.</p>
           {!!paths&&<p>{paths} paths need review. Open the holds on each sheet.</p>}
           {set&&generated<disciplines.length&&<p>Missing sheets · {disciplines.filter((_,i)=>!set.drawings[i]).join(', ')}</p>}

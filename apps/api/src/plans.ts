@@ -185,7 +185,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     if(!prepared || !(prepared.maxError<=gridToleranceMm))
       throw new RequestError(422,'Check the grid, walls and three independent dimensions within 2 mm.');
     const {stage,...header}=prepared;
-    const fingerprint=hashText(JSON.stringify(['four-trades-v1',source,view,revision]));
+    const fingerprint=hashText(JSON.stringify(['four-trades-v2',source,view,revision]));
     const key={sheetId,viewport:input.viewport};
     const where=and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,input.viewport));
     let drawings:DraftStage[]=[];

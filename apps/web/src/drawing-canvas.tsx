@@ -8,7 +8,7 @@ import { riserLoad } from '../../../src/domain/risers.ts';
 import type { Layout, RiserDraft } from '../../../src/domain/risers.ts';
 import { isLine } from '../../../src/domain/drawing.ts';
 import type { DraftSession } from '../../../src/domain/drawing.ts';
-import { snapToPlanLine } from '../../../src/domain/plan-lines.ts';
+import { resolveDrawingSnap, snapToPlanLine } from '../../../src/domain/plan-lines.ts';
 import type { PlanLine } from '../../../src/domain/plan-lines.ts';
 import type { DrawingObject, Underlay } from '../../../src/domain/revisions.ts';
 import { editablePoint, fitView, hitObject, ink, markColor, objectEndpoint, toScreen, toWorld, translateObject, zoomAt } from './drawing-geometry.ts';
@@ -25,7 +25,7 @@ type CanvasProps = {
   lines: readonly PlanLine[]; snap: boolean; frozen: boolean; fitMarks?: boolean;
   tool: Tool; selected: string; anchor: Point | null; cursor: Point | null;
   setCursor: (point: Point | null) => void; select: (id: string) => void;
-  place: (point: Point) => void; move: (object: DrawingObject) => void;
+  place: (point: Point, start?: Point) => void; move: (object: DrawingObject) => void;
 };
 type Drag = {
   pointer: number; start: Point; camera: View; moved: boolean;
@@ -208,6 +208,8 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
 
 export function DrawingCanvas(props: CanvasProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const previewStart = useRef<{ cursor: Point; anchor: Point; start: Point } | null>(null);
+  const firstPick = useRef<{ anchor: Point; raw: Point } | null>(null);
   const activeDrag = useRef<Drag | null>(null);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
   const [camera, setCamera] = useState<View>();
@@ -317,7 +319,10 @@ export function DrawingCanvas(props: CanvasProps) {
   },[detailUrl]);
 
   useEffect(() => {
-    if (canvas.current) render(canvas.current, size, view, props, image, detail?.url===detailUrl ? detail : null, dragPreview, split,camera?null:band);
+    const preview = previewStart.current;
+    const drawing = preview && preview.cursor === props.cursor && preview.anchor === props.anchor
+      ? { ...props, anchor: preview.start } : props;
+    if (canvas.current) render(canvas.current, size, view, drawing, image, detail?.url===detailUrl ? detail : null, dragPreview, split,camera?null:band);
   });
 
   function position(event: PointerEvent<HTMLCanvasElement>) {
@@ -327,17 +332,20 @@ export function DrawingCanvas(props: CanvasProps) {
 
   function pick(point: Point, camera: View, exclude?: string) {
     const world = toWorld(point, camera);
-    if (!props.snap) return editablePoint(world);
-    const radius = 9 / camera.scale;
-    const endpoint = objectEndpoint(world, exclude ? props.objects.filter(({ id }) => id !== exclude) : props.objects, radius);
-    if (endpoint) return endpoint;
-    const transform = props.session.calibration;
-    if (!transform || !props.underlay.visible || !props.lines.length) return editablePoint(world);
-    const source = props.session.source;
-    const raw = worldToSheet(world, transform);
-    const snapped = snapToPlanLine(raw, props.lines, radius / transform.scale);
-    return snapped !== raw && source && snapped.x >= 0 && snapped.y >= 0 &&
-      snapped.x <= source.widthPoints && snapped.y <= source.heightPoints ? editablePoint(sheetToWorldRaw(snapped, transform)) : editablePoint(world);
+    if (!props.snap) return { point: editablePoint(world), start: undefined };
+    const anchor = exclude ? null : props.anchor;
+    const firstRaw = firstPick.current?.anchor === anchor ? firstPick.current.raw : undefined;
+    return resolveDrawingSnap(world, camera.scale, (radius) => {
+      const endpoint = objectEndpoint(world, exclude ? props.objects.filter(({ id }) => id !== exclude) : props.objects, radius);
+      if (endpoint) return endpoint;
+      const transform = props.session.calibration;
+      if (!transform || !props.underlay.visible || !props.lines.length) return undefined;
+      const source = props.session.source;
+      const raw = worldToSheet(world, transform);
+      const snapped = snapToPlanLine(raw, props.lines, radius / transform.scale);
+      return snapped !== raw && source && snapped.x >= 0 && snapped.y >= 0 &&
+        snapped.x <= source.widthPoints && snapped.y <= source.heightPoints ? editablePoint(sheetToWorldRaw(snapped, transform)) : undefined;
+    }, anchor, firstRaw);
   }
 
   function start(event: PointerEvent<HTMLCanvasElement>) {
@@ -362,7 +370,7 @@ export function DrawingCanvas(props: CanvasProps) {
   function moveObject(drag: Drag, point: Point) {
     if (!drag.object) return null;
     if (drag.pointIndex !== undefined) {
-      const next = pick(point, drag.camera, drag.object.id);
+      const next = pick(point, drag.camera, drag.object.id).point;
       return { ...drag.object, points: drag.object.points.map((p, i) => i === drag.pointIndex ? next : p) };
     }
     return translateObject(drag.object, {
@@ -374,7 +382,12 @@ export function DrawingCanvas(props: CanvasProps) {
     const point = position(event);
     const drag = activeDrag.current;
     if (!drag || drag.pointer !== event.pointerId) {
-      props.setCursor(props.tool === 'select' || props.tool === 'pan' ? editablePoint(toWorld(point, view)) : pick(point, view));
+      if (props.tool === 'select' || props.tool === 'pan') props.setCursor(editablePoint(toWorld(point, view)));
+      else {
+        const { point: cursor, start } = pick(point, view);
+        previewStart.current = start && props.anchor ? { cursor, start, anchor: props.anchor } : null;
+        props.setCursor(cursor);
+      }
       return;
     }
     const dx = point.x - drag.start.x;
@@ -403,7 +416,9 @@ export function DrawingCanvas(props: CanvasProps) {
       }).sort((a,b)=>a.d-b.d)[0];
       if(fixture&&fixture.d<=12)props.inspectFixture?.(fixture.id);
     } else if (event.button === 0 && props.tool !== 'pan' && props.tool !== 'select') {
-      props.place(pick(point, drag.camera));
+      const { point: placed, start } = pick(point, drag.camera);
+      if (!props.anchor) firstPick.current = { anchor: placed, raw: editablePoint(toWorld(point, drag.camera)) };
+      props.place(placed, start);
     }
   }
 

@@ -289,10 +289,10 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
     setAnchor(null);
   }
 
-  function place(point: Point) {
+  function place(point: Point, start?: Point) {
     if (write.busy || tool === 'select' || tool === 'pan') return;
     if (!isLine(tool)) draw(tool, [point]);
-    else if (anchor) draw(tool, [anchor, point]);
+    else if (anchor) draw(tool, [start ?? anchor, point]);
     else {
       setAnchor(point);
       setFeedback('');
@@ -405,8 +405,8 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
     tool: measuring || pickingRiser || riserPick ? 'fixture' as const : tool, frozen: write.busy || riserWorkspace.busy,
     floorLocked:floorLocked||Boolean(riserPick),fitRequest,riserOverlay: layers.hidden.has('Plumbing')?undefined:riserLayout,
     riserDraft:riserState?.draft, inheritedRiserIds:riserState?.draft.rangeLinks.filter(link=>link.targetFloorId===floorId).map(link=>link.riserId), inheritedRisers: Boolean(riserLayout&&riserLayout.floorId!==floorId),
-    selected, anchor:measuring?first:anchor, cursor, setCursor, select: selectObject, place: measuring&&!riserPick&&!pickingRiser?(p:Point)=>{
-      if(first){readDistance(Math.hypot(p.x-first.x,p.y-first.y));startMeasure(null);}
+    selected, anchor:measuring?first:anchor, cursor, setCursor, select: selectObject, place: measuring&&!riserPick&&!pickingRiser?(p:Point,start?:Point)=>{
+      if(first){const origin=start??first;readDistance(Math.hypot(p.x-origin.x,p.y-origin.y));startMeasure(null);}
       else{startMeasure(p);readDistance(null);}
     }:riserPick ? (point:Point)=>{setRiserPick(undefined);riserPick.apply(point);} : pickingRiser ? markRiser : place, move: replace,
   };

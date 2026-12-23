@@ -1207,6 +1207,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         ("E", "XF", r"\b(?:ELECTRICAL )?TRANSFORMER\b"),
         ("E", "IT", r"\b(?:NID|DATA PANEL)\b"),
         ("E", "PN", r"\b(?:ELECTRICAL PANEL|PANELBOARD|PANEL)\b"),
+        ("E", "EQ", r"^(?:E )?(?:DEDICATED RECEPTACLE|EQUIPMENT POWER CONNECTION|APPLIANCE OUTLET)$"),
         ("E", "RE", r"\b(?:RECEPTACLE|OUTLET)\b"),
         ("E", "LT", r"\b(?:LIGHT FIXTURE|LUMINAIRE)\b"),
         ("FP", "FR", r"^(?:FP )?(?:FIRE|FIRE SPRINKLER|SPRINKLER) RISER(?: ASSEMBLY)?$"),

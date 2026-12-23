@@ -11,7 +11,9 @@ export const inputs={
   outsideRate:'Outdoor air per area · L/s/m²',powerDensity:'Connected load density · W/m²',
   heat:'Heating intensity · W/m²',cool:'Sensible cooling intensity · W/m²',delta:'Supply temperature difference · K',
   capacity:'Volumetric heat capacity · J/(m³·K)',outside:'Outdoor air requirement · L/s',
-  watts:'Connected load · W',factor:'Demand factor (0–1]',pf:'Power factor (0–1]',volts:'Supply voltage · V',
+  targetLux:'Target illuminance · lx',usefulLumens:'Maintained lumens reaching work plane per light',
+  lightWatts:'Per light · W',outletWatts:'Per general receptacle · W',equipmentWatts:'Per dedicated connection · W',
+  watts:'Total room connected load · W',factor:'Demand factor (0–1]',pf:'Power factor (0–1]',volts:'Supply voltage · V',
   phases:'Phases (1 or 3)',rating:'Usable current per circuit · A',
   coverage:'Area limit per head · m²',density:'Design density · L/min/m²',remote:'Operating heads',
   coefficient:'Head K · L/min/√bar',loss:'Friction loss · bar',lift:'Elevation pressure allowance · bar',
@@ -50,10 +52,15 @@ export const plumbingFields:{name:string;keys:Field[]}[]=[
   {name:'Sanitary and vent',keys:['sanitarySlope','sanitaryInvert','drainageUnits','wasteBore','wasteCapacity','ventBore','ventCapacity','ventLimit']},
   {name:'Storm drainage',keys:['stormSlope','stormInvert','catchment','rain','stormBore','stormCapacity']}
 ];
-export const routeFields:Field[][]=[plumbingFields.flatMap(g=>g.keys).filter(k=>!core[0]!.includes(k)),['returnAir','exhaustAir','heatingDelta','diffuserLimit','frictionRate'],['dropRate','dropLimit'],['fireSpeed']];
+export const routeFields:Field[][]=[plumbingFields.flatMap(g=>g.keys).filter(k=>!core[0]!.includes(k)),['returnAir','exhaustAir','heatingDelta','diffuserLimit','frictionRate'],['targetLux','usefulLumens','lightWatts','outletWatts','equipmentWatts','dropRate','dropLimit'],['fireSpeed']];
 export const fields=core.map((keys,i):Field[]=>[...keys,...decisions[i]!,...routeFields[i]!]);
 fields[1]!.push('outsideRate');
 fields[2]!.push('powerDensity');
+export const lightingCountLabel='Minimum lights by average illuminance';
+export const electricLoads:Record<string,{field:Field;service:string}>={
+  LT:{field:'lightWatts',service:'E'},RE:{field:'outletWatts',service:'E-POWER'},EQ:{field:'equipmentWatts',service:'E-EQUIP'}
+};
+export function planDrop(rate:number,amps:number,mm:number){return rate*amps*mm/1e6}
 export const supplyLabel='Minimum supply with outdoor air floor · L/s';
 export const operatingFlowLabel="Operating flow · L/min";
 export function boreMm(lps:number,speed:number){
@@ -74,7 +81,7 @@ export function acceptable(k:Field,n:number){
 // Only opt-in design criteria can follow a room use. Never transfer
 // equipment, reservations, measured supply, route losses or room totals.
 const reusable:Field[]=['rain','velocity','sanitarySlope','stormSlope','heat','cool','capacity','delta','ductSpeed',
-  'heatingDelta','diffuserLimit','frictionRate','outsideRate','powerDensity','factor','pf','volts','phases','rating','dropLimit',
+  'heatingDelta','diffuserLimit','frictionRate','outsideRate','targetLux','usefulLumens','lightWatts','outletWatts','powerDensity','factor','pf','volts','phases','rating','dropLimit',
   'coverage','density','coefficient','fireSpeed','spacing','wallDistance'];
 export function resolveStudies(level:Level,studies:Study[]){
   const viewport=level.source.geometry?.viewport;
@@ -179,6 +186,12 @@ export function engineering(level:Level,room:Room,basis:Basis){
       derive('kitchens',group===domesticRules.kitchen?1:0);
     }
     if(acceptable('outsideRate',v.outsideRate??NaN))derive('outside',area*v.outsideRate!);
+    const electric=new Set(level.assignments.filter(a=>a.trade==='E'&&!a.held&&a.owner===room.handles[0]).map(a=>a.handle));
+    const devices=level.source.geometry?.marks?.filter(m=>m.trade==='E'&&electricLoads[m.code]&&
+      (electric.has(m.handle)||level.proposedOwners?.get(m.handle)===room.handles[0]))??[];
+    if(devices.length&&new Set(devices.map(m=>m.handle)).size===devices.length&&devices.every(m=>{
+      const k=electricLoads[m.code]!.field;return acceptable(k,v[k]??NaN);
+    }))derive('watts',devices.reduce((sum,m)=>sum+v[electricLoads[m.code]!.field]!,0));
     if(acceptable('powerDensity',v.powerDensity??NaN))derive('watts',area*v.powerDensity!);
     const demand=(v.baths??NaN)*domesticRules.bathroom.fixtureUnits+
       (v.kitchens??NaN)*domesticRules.kitchen.fixtureUnits+(v.other??0);
@@ -268,6 +281,8 @@ export function engineering(level:Level,room:Room,basis:Basis){
           if(has('ductSpeed'))output['Minimum round duct inside diameter · mm']=Math.ceil(boreMm(supply,x.ductSpeed));
         }
       }
+      if(i===2&&area&&!geometry.length&&has('targetLux','usefulLumens'))
+        output[lightingCountLabel]=Math.ceil(area*x.targetLux/x.usefulLumens);
       if(i===2&&has('watts','factor','volts','pf','phases')){
         const load=x.watts*x.factor;
         const current=load/(x.volts*x.pf*Math.sqrt(x.phases));

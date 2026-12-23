@@ -9,7 +9,7 @@ type Worksheet={initialTrade?:number;level:Level;room:Level['spaces'][number];pa
 const notes=[
   'Use confirmed fixture groups and an exact WPR demand row. Velocity alone does not establish residual pressure.',
   'Sensible load estimate only. Confirm envelope, latent loads, occupancy and ventilation independently.',
-  'Use line voltage and balanced loads for three phases. Verify dedicated circuits, protection and conductor sizes.',
+  'Enter watts per device to group circuits. A saved room total takes precedence. Verify balanced three-phase loads, conductor sizes and protection.',
   'Uniform discharge estimate only. Verify obstructions, actual spacing, remote area, hose demand and network losses.'
 ];
 export function Engineering({initialTrade=0,level,room,path,source,canEdit,saved,onSave,resolve}:Worksheet){

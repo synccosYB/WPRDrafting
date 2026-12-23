@@ -34,7 +34,7 @@ export function serviceTrace(g:Geometry,marks:Mark[],answers:Answers,{id,route}:
         for(let i=1;i<b.points.length;i++){
           const p=b.points[i-1]!,q=b.points[i]!;
           const mm=Math.hypot(p.x-q.x,p.y-q.y)*g.mmPerPoint;
-          if(!Number.isFinite(mm)||mm<=gridToleranceMm)issues.add('Review degenerate duct or pipe segment');
+          if(!Number.isFinite(mm)||mm<=gridToleranceMm)issues.add('Review degenerate route segment');
           length+=mm;
         }
         current=from;

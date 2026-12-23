@@ -1,5 +1,5 @@
 import {inside,type assemble} from './dwg-building.ts';
-import {engineering,resolveStudies,type Study} from './engineering.ts';
+import {engineering,lightingCountLabel,resolveStudies,type Study} from './engineering.ts';
 import {trades} from './architecture.ts';
 import {systems} from './trade-routing.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
@@ -71,6 +71,7 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
     seeds.get(m.handle)===m.source&&['LT','SA','EX','SP'].includes(m.code)));
   const obstacles=[...g.walls,...(level.source.geometry?.building?.restrictions??[]).map(r=>[r.start,r.end] as [XY,XY])];
   const owned=new Map(level.assignments.map(a=>[a.handle,a.owner]));
+  const controlZones=new Map<string,string>();
   const counts=trades.map(()=>0);
   const anchors:{zone:Zone;points:XY[]}[]=[];
   let budget=15000000;
@@ -138,23 +139,34 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
     if(/dishwasher/i.test(z.name))need('P','DW');
     if(/floor drain|shower room/i.test(z.name))need('P','DR');
     if(/bath/i.test(z.name)&&!local.some(m=>m.code==='TB'))need('P','SH');
-    if(exhaust||study?.basis.values.exhaustAir)need('M','EX',center);
-    if(!local.some(m=>['FC','PTAC'].includes(m.code))&&(!exhaust||reviews?.[1]?.output['Sensible supply · L/s'])){
-      const existing=local.filter(m=>m.trade==='M'&&m.code==='SA').length;
-      const count=reviews?.[1]?.output['Minimum supply diffusers']??1;
+    const distribute=(trade:string,code:string,count:number)=>{
+      const existing=local.filter(m=>m.trade===trade&&m.code===code).length;
       if(count>points.length)held++;
       for(let n=existing;n<Math.min(count,points.length);n++){
         const before=marks.length;
-        const outlets=marks.filter(m=>m.code==='SA'&&contains(m.point,true));
+        const outlets=marks.filter(m=>m.code===code&&contains(m.point,true));
         const options=outlets.length?center.map(p=>({p,gap:Math.min(...outlets.map(m=>distance(p,m.point)))}))
           .sort((a,b)=>b.gap-a.gap).map(a=>a.p):center;
-        place('M','SA',z,options);
+        place(trade,code,z,options);
         if(marks.length===before)break;
       }
+    };
+    if(exhaust||study?.basis.values.exhaustAir)need('M','EX',center);
+    if(!local.some(m=>['FC','PTAC'].includes(m.code))&&(!exhaust||reviews?.[1]?.output['Sensible supply · L/s'])){
+      distribute('M','SA',reviews?.[1]?.output['Minimum supply diffusers']??1);
       if(!exhaust)need('M','RA');
     }
-    need('E','LT',center);
+    distribute('E','LT',reviews?.[2]?.output[lightingCountLabel]??1);
     need('E','RE');
+    need('E','SW');
+    if(study?.basis.values.equipmentWatts)need('E','EQ');
+    if(owner&&!z.room?.flags.length){
+      for(const m of marks)if(m.trade==='E'&&(m.code==='SW'||m.code==='LT')&&
+        (m.design?contains(m.point):level.assignments.some(a=>a.handle===m.handle&&!a.held&&a.owner===owner))){
+        const previous=controlZones.get(m.handle);
+        controlZones.set(m.handle,previous===undefined||previous===owner?owner:'');
+      }
+    }
 
   }
   // Resolve upstream dependencies (panel -> feeder, riser -> service)
@@ -178,5 +190,5 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
   const message=rooms+' spaces processed · '+c.recovered+' reconstructed · '+c.open+' open outlines · '+
     c.owned+' CAD objects assigned · '+(c.review+c.unassigned)+' need ownership review · Proposed '+trades.map((t,i)=>t+' '+counts[i]).join(' · ')+
     ' · '+held+' skipped areas or placements. Verify room use, equipment, connections and coverage. Head grids require verified spacing criteria. Confirm hydraulic demand separately.';
-  return {marks,design:{counts,rooms,held,message}};
+  return {marks:marks.map(m=>m.trade==='E'?{...m,controlZone:controlZones.get(m.handle)}:m),design:{counts,rooms,held,message}};
 }

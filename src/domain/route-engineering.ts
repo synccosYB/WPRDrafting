@@ -1,5 +1,5 @@
 import {trades} from './architecture.ts';
-import {acceptable,boreMm,fields,resolveStudies,inputs,roomDecision,type Study,type Field} from './engineering.ts';
+import {planDrop,acceptable,boreMm,fields,resolveStudies,inputs,roomDecision,type Study,type Field} from './engineering.ts';
 import type {assemble} from './dwg-building.ts';
 import type {DraftStage} from './trade-drawing.ts';
 
@@ -64,13 +64,13 @@ export function sizingSchedule(level:Level,drawings:DraftStage[],studies:Study[]
           const flow=need(id==='M-RETURN'?'returnAir':'exhaustAir'),speed=need('ductSpeed');
           if(flow&&speed)values[id+' · room equivalent round duct · mm']=Math.ceil(boreMm(flow,speed));
         }
-        if(id==='E'||id==='E-POWER'){
+        if(id==='E'||id==='E-POWER'||id==='E-EQUIP'){
           const rate=need('dropRate'),limit=need('dropLimit');
           const rating=need('rating'),volts=need('volts');
           if(rate&&limit&&rating&&volts){
             // Cable schedule coefficient includes phase configuration. Use the
             // entered usable circuit rating, never divide a room load evenly.
-            const drop=rate*rating*length/1e6;
+            const drop=planDrop(rate,rating,length);
             values[id+' · plan drop at usable rating · V']=drop;
             const percent=100*drop/volts;
             values[id+' · plan drop · %']=percent;

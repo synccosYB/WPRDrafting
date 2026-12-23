@@ -1,3 +1,4 @@
+import {electricalColors} from '../../../src/domain/electrical-design.ts';
 import {airColors} from '../../../src/domain/mechanical-design.ts';
 import {plumbingColors,plumbingLine} from '../../../src/domain/plumbing-design.ts';
 import {coordinationStatus} from '../../../src/domain/route-coordination.ts';
@@ -167,7 +168,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
   const {failed,unknown,checked}=level.review;
   const generated=set?.drawings.filter(Boolean).length??0;
   const paths=set?.drawings.reduce((n,d)=>n+(d?.plan.checks.length??0),0)??0;
-  const connectionHolds=set?.drawings.some(d=>d&&(d.mechanical?.held||d.plumbing?.held||d.services.some(s=>!s.sources)||d.connections.outside.length||d.connections.terminals.some(t=>!t.linked)));
+  const connectionHolds=set?.drawings.some(d=>d&&(d.electrical?.held||d.mechanical?.held||d.plumbing?.held||d.services.some(s=>!s.sources)||d.connections.outside.length||d.connections.terminals.some(t=>!t.linked)));
   const engineeringPanel=useRef<HTMLDetailsElement>(null);
   const [initialTrade,startTrade]=useState(0);
   const [selected,selectRoom]=useState('');
@@ -275,27 +276,29 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
     <div className="drafts-grid">
       {set?<div className="draft-cards" ref={cards} tabIndex={-1} style={{scrollMarginTop:80}}>{disciplines.map((name,i)=>{
         const item=set.drawings[i];
+        const schedule=item?.electrical??item?.mechanical;
+        const label=item?.electrical?'Electrical':'HVAC';
         return <article key={name} className="draft-card" aria-label={name+' sheet'}>
           <header><h3>{name}</h3>{item?<span className={'chip '+('warning')}>{item.plan.checks.length?count(item.plan.checks.length,'path')+' to check':'Review connections'}</span>:<span className="chip">Not drawn</span>}</header>
           {item?<>
             <button className="draft-image" aria-label={'Enlarge the '+name+' sheet'} onClick={()=>{enlarge(i);dialog.current?.showModal()}}><img alt={item.plan.routing.name+' automatic sheet'} src={svgUrl(item.plan.svg)}/></button>
             <p>{item.summary}. {item.assigned} of {item.physical} CAD blocks matched to a room.</p>
-            {item.mechanical&&<details style={{overflowWrap:'anywhere'}}>
-              <summary>HVAC · {item.mechanical.rows.length} entries · {item.mechanical.held} to check</summary>
-              <p>Arrows show airflow. Plan lengths exclude vertical runs. Diameters are velocity minimums.</p>
-              {item.mechanical.services.map(s=><div key={s.id} style={{color:airColors[s.id]}}>{s.name} · {s.metres} m</div>)}
-              {item.mechanical.rows.map(row=><details key={row.owner??row.name}>
+            {schedule&&<details style={{overflowWrap:'anywhere'}}>
+              <summary>{label} · {schedule.rows.length} entries · {schedule.held} to check</summary>
+              <p>{item.electrical?'Proposed circuits use connected loads. Panel totals include reconciled rooms only. Check protection and vertical runs.':'Arrows show airflow. Plan lengths exclude vertical runs. Diameters are velocity minimums.'}</p>
+              {schedule.services.map(s=><div key={s.id} style={{color:(item.electrical?electricalColors:airColors)[s.id]}}>{s.name} · {s.metres} m</div>)}
+              {schedule.rows.map(row=><details key={row.owner??row.name}>
                 <summary>{row.name} · {row.checks.length?row.checks.length+' checks':'Review sizing'}</summary>
                 {row.values.map((v,j)=><div key={j}>{v}</div>)}
                 {!!row.checks.length&&<ul>{row.checks.map(c=><li key={c}>{c}</li>)}</ul>}
                 {row.owner&&<button type="button" className="secondary" onClick={()=>{
-                  if(!editing.current){startTrade(1);selectRoom(row.owner!)}
+                  if(!editing.current){startTrade(item.electrical?2:1);selectRoom(row.owner!)}
                   else fail('Save your changes before switching rooms.');
                   if(engineeringPanel.current){
                     engineeringPanel.current.open=true;
                     engineeringPanel.current.scrollIntoView({block:'start'});
                   }
-                }}>Review HVAC inputs</button>}
+                }}>Review {label} inputs</button>}
               </details>)}
             </details>}
             {item.plumbing?<details style={{overflowWrap:'anywhere'}}>

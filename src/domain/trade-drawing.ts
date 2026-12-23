@@ -1,3 +1,4 @@
+import {electricalColors,electricalPlan} from './electrical-design.ts';
 import {airColors,mechanicalPlan} from './mechanical-design.ts';
 import {plumbingColors,plumbingLine,plumbingPlan} from './plumbing-design.ts';
 import {systems} from './trade-routing.ts';
@@ -17,12 +18,12 @@ export type XY={x:number;y:number};
 export type Geometry={
   building?:{restrictions:{start:XY;end:XY}[]};
   layout:string;mmPerPoint:number;wallHandles?:string[];walls:[XY,XY][];skipped:number;
-  marks:{trade:string;code:string;point:XY;strokeCenter?:XY;handle:string;source:string;mode:'block'|'concept';design?:true}[];
+  marks:{controlZone?:string;trade:string;code:string;point:XY;strokeCenter?:XY;handle:string;source:string;mode:'block'|'concept';design?:true}[];
 };
 import {trades} from './architecture.ts';
 export {trades};
-const routeColors:Record<string,string>={...plumbingColors,...airColors};
-export const names:Record<string,string>={OA:'Outdoor intake',EA:'Exhaust termination',PTAC:'PTAC provision',REFR:'Refrigerator load review',COOK:'Cooktop service review',SS:'Sanitary stack',VS:'Vent stack',ST:'Storm leader',RD:'Roof drain',SW:'Lighting switch',FS:'Fire service',FR:'Fire riser',DW:'Dishwasher',WM:'Washing machine',HR:'Hot water return connection',WH:'Water heater',RA:'Return air',FC:'Fan coil',EF:'Exhaust fan',XF:'Transformer',WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
+const routeColors:Record<string,string>={...plumbingColors,...airColors,...electricalColors};
+export const names:Record<string,string>={EQ:'Dedicated power connection',OA:'Outdoor intake',EA:'Exhaust termination',PTAC:'PTAC provision',REFR:'Refrigerator load review',COOK:'Cooktop service review',SS:'Sanitary stack',VS:'Vent stack',ST:'Storm leader',RD:'Roof drain',SW:'Lighting switch',FS:'Fire service',FR:'Fire riser',DW:'Dishwasher',WM:'Washing machine',HR:'Hot water return connection',WH:'Water heater',RA:'Return air',FC:'Fan coil',EF:'Exhaust fan',XF:'Transformer',WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[],supply?:XY,sizing:SizingInput={sheet:'',groups:{}},coordinated?:ReturnType<typeof coordinateRoutes>){
   const trade=trades[index];
@@ -320,7 +321,7 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0,studies:S
   for(const view of coordinated.sheets)for(const n of view.networks)
     for(const branch of n.route.branches)for(const point of branch.points)include(point);
   // Validate the actual coordinated endpoints, including saved offsets.
-  const proposed=new Map(g.marks.filter(m=>m.design||m.trade==='M').map(m=>[m.handle,m]));
+  const proposed=new Map(g.marks.filter(m=>m.design||m.trade==='M'||m.trade==='E').map(m=>[m.handle,m]));
   if(proposed.size)for(const view of coordinated.sheets)for(const n of view.networks){
     for(const b of n.route.branches){
       for(const [handle,p] of [[b.from,b.points[0]],[b.to,b.points.at(-1)]] as const){
@@ -345,7 +346,7 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0,studies:S
       id,name:route.name,paths:route.branches.length,
       ...connectionEvidence(g,trade,answers,{...route,skipped:[]},id)
     }));
-    if(trade==='P'||trade==='M'){
+    if(trade==='P'||trade==='M'||trade==='E'){
       // An outlet reached through equipment still depends on its upstream service.
       for(const row of evidence){
         const dependencies=systems[row.id]?.upstream;
@@ -359,6 +360,7 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0,studies:S
         }
       }
     }
+    const electrical=trade==='E'?electricalPlan(level,g,plan.networks,answers,studies,plan.lengths):undefined;
     const mechanical=trade==='M'?mechanicalPlan(level,g,plan.networks,answers,studies,plan.lengths):undefined;
     const plumbing=trade==='P'?plumbingPlan(level,g,plan.networks,answers,studies,evidence,plan.lengths):undefined;
     const connections={
@@ -370,7 +372,7 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0,studies:S
     const services=evidence.map(({id,name,paths,source,roots,terminals})=>({
       id,name,paths,source,sources:roots.length,total:terminals.length,gaps:terminals.filter(t=>!t.linked).length
     }));
-    return {plan,plumbing,mechanical,summary,assigned:owners.length,physical:physical.length,connections,services};
+    return {plan,plumbing,mechanical,electrical,summary,assigned:owners.length,physical:physical.length,connections,services};
   }
   const checks=g.building!.checks;
   return {stage,activeQuestions:questions(g,answers,coordinated.sheets),coordination:coordinated.summary,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
@@ -408,6 +410,7 @@ export function preliminaryPages(set:DraftPackage){
   const pages=set.drawings.map((item,i)=>{
     if(!item)return '<article><h1>'+trades[i]+' · Missing or ambiguous symbols</h1><p>'+source+' · Held</p></article>';
     const {plan,summary,assigned,physical,connections}=item;
+    const schedule=item.electrical??item.mechanical;
     const unresolved=connections.terminals.filter(m=>!m.linked).map(m=>m.handle);
     const links=connections.roots.length+' '+connections.source+' candidates · '+unresolved.length+' unresolved terminals · '+connections.outside.length+' devices outside routing scope';
     return '<article><header><b>WPR DRAFTING &nbsp; / &nbsp; '+plan.trade+'-01</b><strong>PRELIMINARY · NOT FOR CONSTRUCTION</strong></header>'+
@@ -417,9 +420,9 @@ export function preliminaryPages(set:DraftPackage){
       '<p class="warning">'+escapeXml(plan.routing.holds.join(' '))+'</p><div class="plan">'+plan.svg+'</div><footer><b>Blue</b> CAD origin · <b>Orange</b> concept · Dashed paths unverified · Red wall contact · Purple within 2 mm<br>'+
       escapeXml(plan.legend)+'<br>'+set.checked+' dimensions · Maximum deviation '+set.maxError.toFixed(3)+' mm · '+set.heldRooms+' room holds · '+set.candidates+' candidates · '+set.unassigned+' unresolved blocks across this floor.'+
       '<br>Partial wall reference. Verify sizing, coverage, elevations, openings and independent coordinates. Do not scale from print.</footer>'+
-      (item.mechanical?'<details><summary>HVAC · '+item.mechanical.held+' to check</summary>'+
-        item.mechanical.services.map(s=>escapeXml(s.name+' · '+s.metres+' m')).join(' / ')+
-        item.mechanical.rows.map(r=>'<p><b>'+escapeXml(r.name)+'</b><br>'+[...r.values,...r.checks].map(x=>escapeXml(x)).join('<br>')+'</p>').join('')+'</details>':'')+
+      (schedule?'<details><summary>'+(item.electrical?'Electrical':'HVAC')+' · '+schedule.held+' to check</summary>'+
+        schedule.services.map(s=>escapeXml(s.name+' · '+s.metres+' m')).join(' / ')+
+        schedule.rows.map(r=>'<p><b>'+escapeXml(r.name)+'</b><br>'+[...r.values,...r.checks].map(x=>escapeXml(x)).join('<br>')+'</p>').join('')+'</details>':'')+
       (item.plumbing?'<details><summary>Plumbing · '+item.plumbing.terminals+' service connections · '+item.plumbing.held+' to check</summary>'+
         item.plumbing.groups.map(group=>'<h3>'+escapeXml(group.name)+' · '+(group.uniqueMm/1000).toFixed(3)+' m plan length</h3>'+
           group.stacks.map(stack=>'<p>'+escapeXml(stack)+'</p>').join('')+

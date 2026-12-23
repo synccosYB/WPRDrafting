@@ -30,7 +30,7 @@ export function connectionEvidence(g:Geometry,trade:Trade,answers:Answers,route:
     return Math.hypot(p.x-end.x,p.y-end.y)*g.mmPerPoint<=gridToleranceMm;
   }
   for(const b of route.branches){
-    if(b.crossings.length||b.nearWallMm!==undefined||b.interiorHold||b.wallEnds?.length||
+    if(b.coordinationHold||b.crossings.length||b.nearWallMm!==undefined||b.interiorHold||b.wallEnds?.length||
       !matches(b.from,b.points[0])||!matches(b.to,b.points.at(-1)))continue;
     const children=edges.get(b.from)??new Map<string,number>();
     const mm=b.points.slice(1).reduce((sum,p,i)=>{

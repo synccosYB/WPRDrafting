@@ -5,7 +5,8 @@ import {domesticPlan,domesticRules,type RoomLabel} from './domestic.ts';
 import {verticalPlan,type Envelope} from './vertical.ts';
 import type {Answers,PreviewPoints} from './trade-routing.ts';
 import {copperReview} from './fabrication.ts';
-import {routeNetworks,type proposeRoutes} from './trade-routing.ts';
+import {coordinateRoutes} from './route-coordination.ts';
+import type {proposeRoutes} from './trade-routing.ts';
 export type XY={x:number;y:number};
 export type Geometry={
   layout:string;mmPerPoint:number;wallHandles?:string[];walls:[XY,XY][];skipped:number;
@@ -15,7 +16,7 @@ import {trades} from './architecture.ts';
 export {trades};
 export const names:Record<string,string>={SS:'Sanitary stack',VS:'Vent stack',ST:'Storm leader',RD:'Roof drain',SW:'Lighting switch',FS:'Fire service',FR:'Fire riser',DW:'Dishwasher',WM:'Washing machine',WH:'Water heater',RA:'Return air',FC:'Fan coil',EF:'Exhaust fan',XF:'Transformer',WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[],supply?:XY,sizing:SizingInput={sheet:'',groups:{}}){
+export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[],supply?:XY,sizing:SizingInput={sheet:'',groups:{}},coordinated?:ReturnType<typeof coordinateRoutes>){
   const trade=trades[index];
   if(!trade||sheet.layout!==g.layout||!Number.isFinite(g.mmPerPoint)||g.mmPerPoint<=0)throw Error('Invalid drawing frame');
   const marks=g.marks.filter(m=>m.trade===trade);
@@ -35,7 +36,9 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   note({x:left,y:top-35},header,8,'QA');
   note({x:left,y:top-22},sheet.sha+' / '+sheet.layout,6,'QA');
   const base=g.walls.map(([a,b])=>line(a,b,'A-WALL-REF')).join('');
-  const networks=routeNetworks(g,trade,answers,preview);
+  const floor=coordinated??coordinateRoutes(g,answers,preview);
+  const networks=floor.sheets[index]!.networks;
+  const clashes=floor.summary.contacts.filter(c=>c.pair.includes(trade));
   const primary=networks[0]!.route;
   const routing={
     ...primary,
@@ -201,10 +204,23 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
     cad.push('999',m.handle.replace(/[^a-zA-Z0-9]/g,''));
     return '<g fill="'+pen+'"><title>'+escapeXml([names[m.code],m.mode,m.handle,m.source].join(' / '))+'</title><path d="'+d+'" fill="white" stroke="'+pen+'" stroke-width="1.3"/><text x="'+(x+7)+'" y="'+(y-4)+'" font-size="6" font-weight="bold">'+escapeXml(m.code)+'</text></g>';
   }).join('');
+  const markers=clashes.map(({point:p,key,paths})=>{
+    const layer=trade+'-COORDINATION-HOLD';
+    const vertices=[{x:p.x-7,y:p.y},{x:p.x,y:p.y-7},{x:p.x+7,y:p.y},{x:p.x,y:p.y+7}];
+    const d=vertices.map((v,i)=>line(v,vertices[(i+1)%4]!,layer)).join('');
+    note({x:p.x+8,y:p.y+8},key,7,layer);
+    return '<g><title>'+escapeXml(paths.join(' / '))+'</title><path d="'+d+'" stroke="#b24200" stroke-width="2" fill="none"/><text x="'+(p.x+8)+'" y="'+(p.y+8)+'" font-size="7" fill="#94341d">'+key+'</text></g>';
+  }).join('');
   cad.push('0','ENDSEC','0','EOF');
   const legend=[...new Set(marks.map(m=>m.code+' '+names[m.code]))].join('   /   ');
-  const frame=[left-20,top-55,width,height+55] as const;
-  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+frame.join(' ')+'" font-family="sans-serif"><rect x="'+(left-20)+'" y="'+(top-55)+'" width="'+width+'" height="'+(height+55)+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+teeSymbols+annotations+'</svg>';
+  const extent=routing.branches.flatMap(b=>b.points);
+  let x0=left-20,y0=top-55,x1=x0+width,y1=y0+height+55;
+  for(const p of extent){
+    x0=Math.min(x0,p.x-20);x1=Math.max(x1,p.x+36);
+    y0=Math.min(y0,p.y-20);y1=Math.max(y1,p.y+20);
+  }
+  const frame=[x0,y0,x1-x0,y1-y0] as const;
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+frame.join(' ')+'" font-family="sans-serif"><rect x="'+x0+'" y="'+y0+'" width="'+frame[2]+'" height="'+frame[3]+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+teeSymbols+annotations+markers+'</svg>';
   return {networks,checks,...(fabrication?{vertical,domestic,demand,mains,frame}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
 }
 
@@ -245,10 +261,11 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0){
   if(!level.checksOk||!level.floorTransform||!drawable(g)||sheet.layout!==g.layout||
      !sheet.sha||!g.title||!g.viewport)return null;
   const labels=areas.flatMap(a=>a.evidence);
+  const coordinated=coordinateRoutes(g,answers);
   function stage(i:number){
     const trade=trades[i]!;
     if(!drawable(g))return null;
-    const plan=drawTrade(g,i,sheet,answers,revision,{},{},labels);
+    const plan=drawTrade(g,i,sheet,answers,revision,{},{},labels,undefined,undefined,coordinated);
     if(!plan)return null;
     const physical=plan.marks.filter(m=>m.mode==='block');
     const owners=level.assignments.filter(a=>a.trade===trade&&!a.held);
@@ -270,7 +287,7 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0){
     return {plan,summary,assigned:owners.length,physical:physical.length,connections,services};
   }
   const checks=g.building!.checks;
-  return {stage,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
+  return {stage,coordination:coordinated.summary,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
     sha:sheet.sha,checked:checks.length,maxError:Math.max(...checks.map(c=>c.delta!)),
     heldRooms:level.spaces.filter(s=>s.flags.length).length,unassigned:level.unassigned.length,
     candidates:level.assignments.filter(a=>a.held).length,hold:true as const};
@@ -313,6 +330,10 @@ export function preliminaryHtml(set:DraftPackage){
         set.schedule.filter(row=>row.trade===plan.trade).map(row=>'<p><b>'+escapeXml(row.room+' · CAD '+row.handle+' · R'+row.revision+' · '+row.reference)+'</b><br>'+
           escapeXml(row.checks.join(' · ')||'Review sizing proposal')+'<br>'+
           Object.entries(row.values).map(([k,n])=>escapeXml(k)+' '+Number(n.toPrecision(7))).join('<br>')+'</p>').join('')+'</details>':'')+
+      '<details><summary>Plan coordination · check elevations and physical clearances</summary>'+
+      (set.coordination.incomplete?'<p>Incomplete coordination. Review all routes.</p>':'')+
+      set.coordination.contacts.filter(c=>c.pair.includes(plan.trade)).map(c=>'<p>'+c.key+' · '+escapeXml(c.paths.join(' / '))+' · '+c.gapMm.toFixed(3)+' mm</p>').join('')+
+      '</details>'+
       '<details><summary>Routing evidence and holds</summary><p>'+escapeXml(plan.routing.holds.join(' '))+'</p>'+
       plan.checks.map(c=>'<p>'+escapeXml(c.service+' '+c.from+' → '+c.to+' · '+c.need)+'</p>').join('')+
       '<p>Outside routing scope · '+escapeXml(plan.routing.skipped.join(', ')||'None')+'</p><p>Source SHA-256 · '+escapeXml(set.sha)+'</p></details></article>';

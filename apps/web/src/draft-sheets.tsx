@@ -4,7 +4,7 @@ import {BuildingIntelligence} from './building-intelligence.tsx';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import type {assemble} from '../../../src/domain/dwg-building.ts';
-import {disciplines} from '../../../src/domain/architecture.ts';
+import {disciplines,trades} from '../../../src/domain/architecture.ts';
 import type {Register} from '../../../src/domain/clarifications.ts';
 import {Clarifications} from './clarifications.tsx';
 import {api} from './api.ts';
@@ -49,6 +49,7 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
   },[running,path,answers.source,version,viewport,attempt]);
   const file=useMemo(()=>set?'data:text/html;charset=utf-8,'+encodeURIComponent(preliminaryHtml(set)):'',[set]);
   const [large,enlarge]=useState<number>();
+  const [focus,locate]=useState<string>();
   const [filter,search]=useState('');
   const dialog=useRef<HTMLDialogElement>(null);
   const held=level.spaces.filter(s=>s.flags.length);
@@ -62,10 +63,14 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
   const [selected,selectRoom]=useState('');
   const room=selected?level.spaces.find(r=>r.handles[0]===selected):undefined;
   const pending=set?.schedule?.filter(row=>row.checks.length).length??0;
-  const todo=[pending,connectionHolds,held.length,symbols,failed.length,unknown.length,open.length,paths,set?disciplines.length-generated:0].filter(Boolean).length;
+  const coordination=set?.coordination;
+  const todo=[coordination?.incomplete||coordination?.contacts.length,pending,connectionHolds,held.length,symbols,failed.length,unknown.length,open.length,paths,set?disciplines.length-generated:0].filter(Boolean).length;
   const stem=set?set.source.replace(/[^A-Za-z0-9_-]+/g,'-')+'-R'+set.revision+'-PRELIMINARY':'';
   const opened=large===undefined?undefined:set?.drawings[large];
-  return <section aria-label="First drafts" className="drafts">
+  const conflict=coordination?.contacts.find(c=>c.key===focus);
+  const detail=conflict&&opened?.plan.svg.replace(/viewBox="[^"]+"/,
+    'viewBox="'+[conflict.point.x-80,conflict.point.y-80,160,160].join(' ')+'"');
+  return <section aria-label="First drafts"  className="drafts">
     <div className="drafts-head"><h2>{level.title}</h2>{picker}
       {!running&&<button type="button" disabled={!viewport} onClick={()=>start(true)}>Generate all 4 disciplines</button>}
       {!!generated&&<a className="button-link" download={stem+'.html'} href={file}><Icon k="download"/>Download preliminary set</a>}</div>
@@ -76,7 +81,25 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
         <strong>{generated} of {disciplines.length} preliminary sheets · {paths} paths to check · {open.length} open questions · R{version}</strong>}
     </div>
     {running&&<BuildingIntelligence model={model} level={level} progress={progress} failed={scanFailures} retry={retryScan} set={set}/>}
-    {set&&<details className="panel" style={{overflowWrap:'anywhere'}}>
+    {coordination&&<details className="panel" style={{overflowWrap:'anywhere'}}>
+      <summary>Plan coordination · {coordination.moved.length} rerouted · {coordination.contacts.length} conflicts{coordination.incomplete?' · Incomplete':''}</summary>
+      {coordination.incomplete&&<p role="alert">Coordination stopped. Resolve duplicate handles or split this view before relying on the paths.</p>}
+      <p>Orange diamonds mark centerlines crossing or within 2 mm. Check actual sizes, elevations and clearance before approval.</p>
+      {coordination.contacts.map(c=><div key={c.key} style={{marginBlock:10}}>
+        <strong>{c.key} · {c.gapMm.toFixed(3)} mm</strong> · {c.paths.join(' / ')}
+        <div style={{display:'flex',flexWrap:'wrap',gap:6}}>
+          {c.pair.map(t=>{
+            const i=trades.indexOf(t);
+            return <button key={t} type="button" className="secondary" disabled={!set?.drawings[i]}
+              onClick={()=>{locate(c.key);enlarge(i);dialog.current?.showModal()}}>View {disciplines[i]} · {c.key}</button>;
+          })}
+        </div>
+      </div>)}
+      {!!coordination.moved.length&&<details><summary>Automatic detours</summary>
+        {coordination.moved.map((path,i)=><p key={i}>{path}</p>)}
+      </details>}
+    </details>}
+    {set&&<details className="panel"  style={{overflowWrap:'anywhere'}}>
       <summary>Engineering · {set.schedule?.length?pending+' room and discipline checks held':'Confirm room assignments'}</summary>
       <p>Choose a room to enter its design basis. Saving recalculates all four sheets. Plan lengths exclude vertical runs and allowances.</p>
       <label>Room <select style={{maxWidth:'100%'}} value={selected} onChange={e=>selectRoom(e.target.value)}>
@@ -124,6 +147,7 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
       <aside>
         <div className="panel todo"><h3>{todo?count(todo,'thing')+(todo===1?' needs':' need')+' a person':'Review the building checks above'}</h3>
           <p>Clear these before you rely on the sheets.</p>
+          {(coordination?.incomplete||!!coordination?.contacts.length)&&<p>Open Plan coordination to compare affected sheets.</p>}
           {!!pending&&<p>Open Engineering above to resolve {pending} held room and discipline checks.</p>}
           {!!paths&&<p>{paths} paths need review. Open the holds on each sheet.</p>}
           {set&&generated<disciplines.length&&<p>Missing sheets · {disciplines.filter((_,i)=>!set.drawings[i]).join(', ')}</p>}
@@ -151,9 +175,16 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
         <p>Not for construction. Verify sizes, coverage, openings, elevations and three independent checkpoints before approval. Only saved routing answers are used. Save a clarification above to regenerate the set. Review engineering holds on the <a href={project}>Building</a> page.</p></div>
       </aside>
     </div>}
-    <dialog className="draft-large" ref={dialog} aria-label="Enlarged sheet" onClose={()=>enlarge(undefined)}>
+    <dialog className="draft-large" ref={dialog} aria-label="Enlarged sheet" onClose={()=>{enlarge(undefined);locate(undefined)}}>
       <button className="dismiss" aria-label="Close" onClick={()=>dialog.current?.close()}>×</button>
-      {opened&&<><h2>{opened.plan.routing.name}</h2><div><img alt={opened.plan.routing.name+' enlarged'} src={svgUrl(opened.plan.svg)}/></div></>}
+      {opened&&<><h2>{conflict&&conflict.key+' · '}{opened.plan.routing.name}</h2>
+        {conflict&&<><p>{conflict.paths.join(' / ')} · Check elevations and outside clearances.</p>
+          {conflict.pair.map(t=><button type="button" className="secondary" key={t}
+            disabled={!set?.drawings[trades.indexOf(t)]} aria-pressed={large===trades.indexOf(t)}
+            onClick={()=>enlarge(trades.indexOf(t))}>{disciplines[trades.indexOf(t)]}</button>)}
+          <button type="button" className="secondary" onClick={()=>locate(undefined)}>Full sheet</button></>}
+        <div><img alt={opened.plan.routing.name+' enlarged'} style={detail?{width:'100%',height:'min(60dvh,90vw)',objectFit:'contain'}:undefined}
+          src={svgUrl(detail??opened.plan.svg)}/></div></>}
     </dialog>
   </section>;
 }

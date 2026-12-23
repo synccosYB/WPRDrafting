@@ -13,7 +13,7 @@ export const entryKey=(trade:string,a:string,b:string)=>trade+'/entry/'+a+'/'+b;
 export type PreviewPoints=Record<string,Pick<Decision,'xMm'|'yMm'>>;
 export const atPoint=(d:Pick<Decision,'xMm'|'yMm'>,g:Geometry)=>({x:d.xMm/g.mmPerPoint,y:-d.yMm/g.mmPerPoint});
 type Terminal=Geometry['marks'][number];
-type Branch={approvedOpening?:{point:XY;wall:string};alternative?:string;from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number;wallEnds?:string[];interiorHold?:boolean};
+type Branch={coordinationHold?:boolean;approvedOpening?:{point:XY;wall:string};alternative?:string;from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number;wallEnds?:string[];interiorHold?:boolean};
 export const systems:Record<string,{name:string;codes:string[];supply:string;root?:string;review?:string}>={
   P:{name:'Cold water',root:'WS',codes:['SK','WC','TB','SH'],supply:'water service'},
   M:{name:'Supply air',codes:['SA'],root:'AH',supply:'air handler',review:'Verify supply airflow and duct sizes'},
@@ -413,7 +413,7 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
 
 // Recheck every candidate against the original vectors. Grid pitch only
 // determines which alternatives we try, never which ones pass.
-function clearPath(p:XY,q:XY,g:Geometry){
+export function clearPath(p:XY,q:XY,g:Geometry){
   for(const elbow of [{x:p.x,y:q.y},{x:q.x,y:p.y}]){
     const path=[p,elbow,q].filter((v,i,a)=>!i||distance(v,a[i-1]!)>0);
     if(path.length>1&&inspect(path,g.walls)?.length===0&&proximity(path,g)===undefined)return path;

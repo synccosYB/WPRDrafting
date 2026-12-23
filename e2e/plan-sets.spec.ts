@@ -405,8 +405,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   expect((await page.request.get(revisionUrl + '4')).status()).toBe(404);
   await page.getByLabel('Resolve question 1').fill('Room confirmed as Bath.');
   await page.getByLabel('Resolve question 2').fill('Plan tag confirms drain.');
-  await page.getByRole('button',{name:'Submit answers'}).click();
-  await expect(page.getByText(/Answers saved to this analysis/)).toBeVisible();
+  await expect(page.getByText('Answers saved',{exact:true})).toBeVisible();
   await apply.click();
   await expect(page.getByText('Fixtures are staged as pending edits. Save the revision when you’re ready.')).toBeVisible();
   expect((await page.request.get(revisionUrl + '4')).status()).toBe(404);

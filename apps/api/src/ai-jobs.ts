@@ -1,3 +1,4 @@
+import { floorBoundary } from '../../../src/domain/ai-drafting.ts';
 import {createCanvas,loadImage} from '@napi-rs/canvas';
 import { scanFixtures } from './plan-dwg.ts';
 import { insideFloor, scanFloor, fixturePosition, maxAutoFixtures, withinFixtureTolerance, overlapsFixture } from '../../../src/domain/auto-fixtures.ts';
@@ -72,7 +73,7 @@ export async function currentAiPin(db: Connection, floor: typeof floors.$inferSe
   const fingerprint = rules.length ? createHash('sha256').update(scope.fingerprint)
     .update(JSON.stringify(ruleVersions)).digest('hex') : scope.fingerprint;
   return {
-    sharedSheet:linked.length>1,
+    sharedSheet:linked.length>1, boundaryVersion:floorBoundary(floor).version,
     ...(plan.dwg ? {cad:{sha:plan.dwg,layout:plan.sheets?.[plan.page-1]?.layout??''}} : {}),
     ...source, mappingVersion: floor.mappingVersion, baseRevision: revision?.number ?? 0, calibrationId: verified?.id ?? null,
     calibration, widthPoints: plan.widthPoints, heightPoints: plan.heightPoints, model: runtime.provider.model, release: runtime.release,
@@ -81,7 +82,7 @@ export async function currentAiPin(db: Connection, floor: typeof floors.$inferSe
 }
 
 export function sameAiPin(a: DraftingPin, b: DraftingPin | null) {
-  return b !== null && (!a.auto || (Boolean(a.sharedSheet)===Boolean(b.sharedSheet) && (!b.sharedSheet || !!a.area) && a.cad?.sha===b.cad?.sha && a.cad?.layout===b.cad?.layout)) && a.baseRevision === b.baseRevision && a.mappingVersion === b.mappingVersion &&
+  return b !== null && (!a.auto || (Boolean(a.sharedSheet)===Boolean(b.sharedSheet) && (!b.sharedSheet || (!!a.area && (a.boundaryVersion??0)===(b.boundaryVersion??0))) && a.cad?.sha===b.cad?.sha && a.cad?.layout===b.cad?.layout)) && a.baseRevision === b.baseRevision && a.mappingVersion === b.mappingVersion &&
     a.calibrationId === b.calibrationId && a.sourcePageId === b.sourcePageId && a.sourceVersion === b.sourceVersion &&
     a.checksum === b.checksum && a.widthPoints === b.widthPoints && a.heightPoints === b.heightPoints &&
     a.model === b.model && a.release === b.release &&

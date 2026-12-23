@@ -68,6 +68,7 @@ export const projectRiserDrafts = pgTable('project_riser_drafts', {
 }, (table) => [primaryKey({columns:[table.projectId,table.version]}), unique().on(table.actorId,table.requestId), check('project_riser_version_positive',sql`${table.version} > 0`)]);
 
 export const floors = pgTable('floors', {
+  fixtureBoundary: jsonb('fixture_boundary').$type<import('../../../src/domain/ai-drafting.ts').FixtureBoundary>(),
   id: uuid().primaryKey().defaultRandom(),
   projectId: uuid('project_id').notNull().references(() => projects.id),
   name: text().notNull(),

@@ -22,7 +22,7 @@ type Sheet = {
   linkedFloors: { id: string; name: string }[];
 };
 type CadDimension = { id: string; label: string; lengthMm: number };
-type CadSheet = { layout: string; scale: number; dimensions: CadDimension[] };
+type CadSheet = { modelFrame?:{left:number;bottom:number;right:number;top:number;mmPerUnit:number}; layout: string; scale: number; dimensions: CadDimension[] };
 export type PlanIndex = Plan & { sheets: Sheet[]; cadSheets?: CadSheet[] | null; canRegenerate?: boolean; plotVersionId?: string | null };
 type QueuedFile = PlanUploadJob & { key: string; percent: number; result?: 'done' | 'retry' | 'invalid'; message: string };
 const purposes = Object.fromEntries(sheetPurposes);
@@ -89,7 +89,7 @@ function UploadPlanSet({ path, project, onUploaded }: {
         onChange={(event) => { select(Array.from(event.target.files ?? [])); event.target.value = ''; }} /></label>
       <label>Choose DWGs<input type="file" accept=".dwg" multiple disabled={working} aria-describedby="plan-upload-destination"
         onChange={(event) => { select(Array.from(event.target.files ?? [])); event.target.value = ''; }} /></label>
-      <p>Drop PDFs or plotted DWGs here. Up to 100 MB per file. Bind any DWG external references before uploading.</p>
+      <p>Drop PDFs or DWGs here. Model space needs drawing units but no paper size or border. Up to 100 MB per file. Bind any DWG external references before uploading.</p>
     </div>
     {!!jobs.length && <ul className="upload-list" aria-label="Plan uploads">
       {jobs.map((job) => <li key={job.key}>
@@ -142,7 +142,7 @@ export function PlanSets({ id, project,upload,...rail }: RailProps & { upload:Re
             </optgroup>)}
         </select>
       </label>
-        }/>:<section className="empty-plans"><h1>Add the plans</h1><p>Upload the architect’s PDFs or plotted DWGs. The app reads each sheet’s number, title and scale for you to check.</p>
+        }/>:<section className="empty-plans"><h1>Add the plans</h1><p>Upload the architect’s PDFs or DWGs, including model space. The app reads each sheet’s number, title and scale for you to check.</p>
       <button className="primary" onClick={()=>upload.current?.showModal()}><Icon k="upload"/>Choose files</button></section>}
   </>;
 }
@@ -281,7 +281,8 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
       <p>Sign-off requires at least three independent checkpoints per plan. Any deviation over 2 mm blocks approval.</p>
       {linked.map(f=><p key={f.id}>{f.name} · {floorSetup(f)}</p>)}
       {cad && <div className="cad-plan-details">
-        <p>DWG layout {cad.layout} · Main viewport 1:{cad.scale}</p>
+        {cad.modelFrame?<p>Model space · Generated preview 1:{cad.scale}. Native coordinates preserved. Confirm the floor, sheet number and scale before drafting.</p>:
+        <p>DWG layout {cad.layout} · Main viewport 1:{cad.scale}</p>}
         {cad.dimensions.length > 0 && <details>
           <summary>Native CAD dimensions ({cad.dimensions.length})</summary>
           <table aria-label="Native CAD dimensions">

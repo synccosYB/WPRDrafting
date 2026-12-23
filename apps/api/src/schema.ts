@@ -68,6 +68,7 @@ export const projectRiserDrafts = pgTable('project_riser_drafts', {
 }, (table) => [primaryKey({columns:[table.projectId,table.version]}), unique().on(table.actorId,table.requestId), check('project_riser_version_positive',sql`${table.version} > 0`)]);
 
 export const floors = pgTable('floors', {
+  fixtureBoundary: jsonb('fixture_boundary').$type<import('../../../src/domain/ai-drafting.ts').FixtureBoundary>(),
   id: uuid().primaryKey().defaultRandom(),
   projectId: uuid('project_id').notNull().references(() => projects.id),
   name: text().notNull(),
@@ -498,3 +499,10 @@ export const roomEngineering=pgTable('room_engineering',{
   actorId:uuid('actor_id').notNull().references(()=>users.id),
   requestId:uuid('request_id').notNull(),createdAt:timestamp('created_at',{withTimezone:true}).notNull().defaultNow(),
 },t=>[primaryKey({columns:[t.projectId,t.sheetId,t.source,t.viewport,t.handle,t.version]}),unique().on(t.actorId,t.requestId)]);
+
+export const draftRuns=pgTable('draft_runs',{
+  sheetId:uuid('sheet_id').notNull().references(()=>planSheets.id,{onDelete:'cascade'}),
+  viewport:text().notNull(),
+  fingerprint:text().notNull(),
+  stages:jsonb().notNull().$type<import('../../../src/domain/trade-drawing.ts').DraftStage[]>(),
+},t=>[primaryKey({columns:[t.sheetId,t.viewport]})]);

@@ -2,7 +2,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { planChunkBytes } from '../../../src/domain/plan-sheets.ts';
 import { RequestError } from './accounts.ts';
 import type { Database } from './db.ts';
-import { convertDwg } from './plan-dwg.ts';
+import { convertDwg, verifyCadPreview } from './plan-dwg.ts';
 import { digest } from './password.ts';
 import { indexPlanPdf, PlanPdfError } from './plan-pdf.ts';
 import type { PlanStorage } from './plan-storage.ts';
@@ -110,6 +110,7 @@ export async function finishPlanUpload(db: Database, storage: PlanStorage, input
         if (error instanceof PlanPdfError) throw new RequestError(422, error.message);
         throw error;
       });
+      if (cad) verifyCadPreview(cad.sheets,sheets);
       const storageKey = `plans/projects/${projectId}/${cad ? 'cad/' + inputHash + '/' : ''}${sha256}.pdf`;
       if (cad) await storage.write(`plans/projects/${projectId}/cad/${inputHash}.dwg`, original);
       await storage.write(storageKey, pdfBytes);

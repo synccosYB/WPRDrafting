@@ -1,3 +1,4 @@
+import { gridFrame, inFrame } from '../../../src/domain/grid-alignment.ts';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -49,8 +50,8 @@ async function gridFloors(db:Query,projectId:string):Promise<(GridFloor & {calib
   const validRoot=grid && root?.calibration?.id===grid.referenceCalibrationId && root.calibration.transform.status==='confirmed'&&root.calibration.transform.sourcePageId===root.row.sourcePageId&&root.calibration.transform.sourceVersion===root.row.sourceVersion;
   const result:(GridFloor & {calibrationId:number|null;mappingVersion:number})[]=[];
   for(const {row,calibration} of calibrated) {
-    const aligned=Boolean(validRoot && grid && calibration?.transform.status==='confirmed' && calibration.transform.sourceVersion===row.sourceVersion && calibration.transform.sourcePageId===row.sourcePageId && (calibration.id===grid.referenceCalibrationId || calibration.gridEvidence?.rootCalibrationId===grid.referenceCalibrationId));
-    result.push({id:row.id,name:row.name,calibrationId:calibration?.id??null,mappingVersion:row.mappingVersion,aligned,gridKey:aligned?String(grid?.referenceCalibrationId):null,layoutKey:row.sourceChecksum&&row.sourcePageId?row.sourcePageId+':'+row.sourceVersion+':'+row.sourceChecksum:null});
+    const aligned=Boolean(validRoot && grid && calibration?.transform.status==='confirmed' && calibration.transform.sourceVersion===row.sourceVersion && calibration.transform.sourcePageId===row.sourcePageId && root?.calibration && inFrame(calibration,gridFrame(root.calibration)));
+    result.push({id:row.id,name:row.name,calibrationId:calibration?.id??null,mappingVersion:row.mappingVersion,aligned,gridKey:aligned&&root?.calibration?String(gridFrame(root.calibration)):null,layoutKey:row.sourceChecksum&&row.sourcePageId?row.sourcePageId+':'+row.sourceVersion+':'+row.sourceChecksum:null});
   }
   return result.sort(compareFloorNames);
 }

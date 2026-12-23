@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {acceptable,engineering,roomDecision,fields,inputs,type Basis,type Field,type Study} from '../../../src/domain/engineering.ts';
+import {acceptable,engineering,roomDecision,routeFields,fields,inputs,type Basis,type Field,type Study} from '../../../src/domain/engineering.ts';
 import type {assemble} from '../../../src/domain/dwg-building.ts';
 import {useWrite} from './api.ts';
 
@@ -47,7 +47,7 @@ export function Engineering({level,room,path,source,canEdit,saved,onSave}:Worksh
       <input maxLength={500} placeholder="Drawing, schedule or approved calculation" value={draft.reference} disabled={write.busy||!canEdit} onChange={e=>set({...draft,reference:e.target.value})}/>
     </label>
     <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,210px),1fr))',gap:8}}>
-      {fields[trade]!.map(k=><label key={k} className="form-field" style={{minWidth:0}}>{inputs[k]}
+      {fields[trade]!.map(k=><label key={k} className="form-field" style={{minWidth:0}}>{inputs[k]}{routeFields[trade]!.includes(k)&&" · route check"}
         <input type="number" min="0" step="any" inputMode="decimal" style={{minWidth:0,width:'100%'}}
           disabled={write.busy||!canEdit} value={draft.values[k]??''}
           aria-invalid={draft.values[k]!==undefined&&!acceptable(k,draft.values[k]!)}

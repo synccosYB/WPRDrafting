@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Point } from '../../../src/domain/calibration.ts';
 import type { DrawingObject } from '../../../src/domain/revisions.ts';
 import { effectiveLayout, riserLoad, riserSystems, riserZones, tagShapes } from '../../../src/domain/risers.ts';
 import type { Fixture, FixtureCircle, FixtureUnit, GridFloor, HeatingMode, RiserDraft, RiserCommand, RiserOperation, RiserPatch, RiserSystem, RiserZone, TagShape } from '../../../src/domain/risers.ts';
 import { useLoad, useWrite } from './api.ts';
 
-export type RiserState={id:string|null;draft:RiserDraft;version:number;heating:{mode:HeatingMode|null;version:number};floors:GridFloor[];canUndo:boolean;canRedo:boolean};
+export type RiserState={id:string|null;draft:RiserDraft;version:number;heating:{mode:HeatingMode|null;version:number};floors:(GridFloor & {calibrationId:number|null;mappingVersion:number})[];canUndo:boolean;canRedo:boolean};
 export type RiserPicker=(message:string,apply:(point:Point)=>void)=>void;
 export function useRiserWorkspace(projectId:string) {
   const path='/projects/'+projectId+'/risers';
@@ -44,6 +44,20 @@ export function RiserWorkspace({setupPath,state,floorId,objects,apply,pick,busy,
   setupPath:string;state:RiserState;floorId:string;objects:readonly DrawingObject[];apply:(operation:RiserCommand,onSuccess?:(state:RiserState)=>void)=>void;pick:RiserPicker;
   busy:boolean;locked:boolean;setLocked:(value:boolean)=>void;error?:string;reload:()=>void;
 }) {
+  const awaitingSetup=useRef(false);
+  useEffect(()=>{
+    function refreshOnReturn(){
+      if(!awaitingSetup.current || busy || document.hidden || !document.hasFocus())return;
+      awaitingSetup.current=false;
+      reload();
+    }
+    window.addEventListener('focus',refreshOnReturn);
+    document.addEventListener('visibilitychange',refreshOnReturn);
+    return ()=>{
+      window.removeEventListener('focus',refreshOnReturn);
+      document.removeEventListener('visibilitychange',refreshOnReturn);
+    };
+  },[reload,busy]);
   const {draft,floors,heating}=state;
   const floor=floors.find(f=>f.id===floorId);
   const row=draft.layouts.find(f=>f.floorId===floorId);
@@ -89,8 +103,8 @@ export function RiserWorkspace({setupPath,state,floorId,objects,apply,pick,busy,
     {floor?.aligned?<p role="status">Building grid confirmed</p>:<section>
       <strong>Align this floor before placing risers</strong>
       <p>Use the first calibrated plan as the building reference. Match later floors to its points.</p>
-      <a href={setupPath} target="_blank" rel="noreferrer" className="button-link">Review floor alignment ↗</a>
-      <p>After confirming in the new tab, return and refresh risers.</p>
+      <a onClick={()=>{awaitingSetup.current=true}} href={setupPath} target="_blank" rel="noreferrer" className="button-link">Review floor alignment ↗</a>
+      <p>Confirm alignment in the new tab. Risers refresh when you return here.</p>
     </section>}
     {following&&<p>Follows another floor here: {floors.find(f=>f.id===layout.floorId)?.name}. <button disabled={busy||!floor?.aligned} onClick={()=>apply({type:'activate',floorId})}>Make active on this floor</button></p>}
     {!following&&incoming.length>0&&<p>{incoming.length} risers follow their source here. <button disabled={busy||!floor?.aligned} onClick={()=>apply({type:'activate',floorId})}>Make active on this floor</button></p>}

@@ -57,7 +57,17 @@ export type Detection = {
   };
 };
 export type FixtureArea = {left:number;right:number;top:number;bottom:number};
+export function validFixtureArea(a:FixtureArea){
+  const w=a.right-a.left,h=a.bottom-a.top;
+  return a.left>=0 && a.top>=0 && a.right<=1 && a.bottom<=1 && w>=.02 && h>=.02 && w*h<.95;
+}
+export type FixtureBoundary = { mappingVersion:number; version:number; area:FixtureArea|null };
+export function floorBoundary(floor:{mappingVersion:number;fixtureBoundary:FixtureBoundary|null}):FixtureBoundary {
+  return floor.fixtureBoundary?.mappingVersion===floor.mappingVersion ? floor.fixtureBoundary :
+    {mappingVersion:floor.mappingVersion,version:0,area:null};
+}
 export type DraftingPin = {
+  boundaryVersion?:number;
   sharedSheet?:boolean;
   area?:FixtureArea;
   auto?:boolean;

@@ -76,7 +76,7 @@ function PointPicker({g,q,answers,disabled}:{g:Geometry;q:Question;answers:Regis
   const mm=g.mmPerPoint;
   const point=x&&y?{x:Number(x)/mm,y:-Number(y)/mm}:null;
   const radius=span/2/mm;
-  const routes=useMemo(()=>proposeRoutes(g,q.trade,answers).branches,[g,q.trade,answers]);
+  const routes=useMemo(()=>proposeRoutes(g,q.trade,answers,{},q.key.split("/")[0]).branches,[g,q.trade,q.key,answers]);
   const path=(pts:XY[])=>'M'+pts.map(p=>p.x+' '+p.y).join('L');
   const walls=useMemo(()=>g.walls.map(path).join(''),[g]);
   const entry=q.key.includes('/entry/');

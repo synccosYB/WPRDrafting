@@ -1,8 +1,10 @@
-"""Plot authored DWG paper layouts from the isolated decoder's DXF output."""
+"""Plot authored layouts or native model space from the isolated decoder's DXF output."""
 import json
 import math
 import re
 import sys
+from types import SimpleNamespace
+from ezdxf import bbox
 
 import ezdxf
 import matplotlib
@@ -37,7 +39,7 @@ def text(entity):
     return (entity.plain_text() if entity.dxftype() == "MTEXT" else entity.dxf.text).strip()
 
 
-def paper_bounds(layout):
+def paper_bounds(layout, views=None):
     # A drawn outer frame is useful when a Revit export has empty plot settings.
     frames = []
     for insert in layout.query("INSERT"):
@@ -76,20 +78,42 @@ def paper_bounds(layout):
         if not math.isclose(p.scale_numerator, p.scale_denominator, rel_tol=1e-8):
             raise ValueError("Set the DWG paper plot to 1:1 before importing.")
         return (0, 0, p.paper_width / factor, p.paper_height / factor)
-    raise ValueError("This DWG layout has no plotted paper size or supported sheet frame.")
+    # No paper definition. Keep the authored viewport scale and translation.
+    return enclosing_bounds([(Vec2(v.dxf.center),v.dxf.width,v.dxf.height)
+                             for v in (views or model_views(layout))], factor)
+
+
+def enclosing_bounds(rectangles, mm_per_unit):
+    if not rectangles:
+        raise ValueError("No usable view of the model was found.")
+    left=min(c.x-w/2 for c,w,h in rectangles)
+    bottom=min(c.y-h/2 for c,w,h in rectangles)
+    right=max(c.x+w/2 for c,w,h in rectangles)
+    top=max(c.y+h/2 for c,w,h in rectangles)
+    if not all(math.isfinite(v) for v in (left,bottom,right,top,mm_per_unit)) or mm_per_unit<=0:
+        raise ValueError("Invalid CAD extents or units.")
+    # Physical margin for the preview caption only. Never transform entities.
+    pad=16/mm_per_unit
+    return left-pad,bottom-pad,right+pad,top+pad
+
+
+def projection(viewport, bounds, unit):
+    """Native XY to PDF points, shared by dimensions and both scanners."""
+    v=viewport.dxf
+    ratio=v.height/v.view_height
+    center=Vec2(v.center)
+    origin=Vec2(v.view_center_point)
+    def project(point):
+        rel=(Vec2(point)-origin).rotate(v.view_twist_angle)*ratio
+        if abs(rel.x)>v.width/2 or abs(rel.y)>v.height/2:
+            return None
+        pos=center+rel
+        return dict(x=(pos.x-bounds[0])*unit,y=(bounds[3]-pos.y)*unit)
+    return project
 
 
 def cad_dimensions(drawing, viewport, bounds, paper_mm, model_mm):
-    ratio = viewport.dxf.height / viewport.dxf.view_height
-    center = Vec2(viewport.dxf.center)
-    model_center = Vec2(viewport.dxf.view_center_point)
-    rotation = viewport.dxf.view_twist_angle
-    points_per_unit = paper_mm * 72 / 25.4
-
-    def project(point):
-        p = center + (point - model_center).rotate(rotation) * ratio
-        return {"x": (p.x-bounds[0])*points_per_unit, "y": (bounds[3]-p.y)*points_per_unit}
-
+    project=projection(viewport,bounds,paper_mm*72/25.4)
     result = []
     for dim in drawing.modelspace().query("DIMENSION"):
         if dim.dimtype not in (0, 1) or not dim.dxf.hasattr("defpoint2") or not dim.dxf.hasattr("defpoint3"):
@@ -101,10 +125,8 @@ def cad_dimensions(drawing, viewport, bounds, paper_mm, model_mm):
         base = Vec2(dim.dxf.defpoint)
         start = base + direction * (a-base).dot(direction)
         end = base + direction * (b-base).dot(direction)
-        def visible(point):
-            local = (point - model_center).rotate(rotation)
-            return abs(local.x) <= viewport.dxf.width / (2 * ratio) and abs(local.y) <= viewport.dxf.view_height / 2
-        if not visible(start) or not visible(end):
+        first,last=project(start),project(end)
+        if first is None or last is None:
             continue
         length_mm = start.distance(end)*model_mm
         if not math.isfinite(length_mm) or length_mm <= 0:
@@ -114,7 +136,7 @@ def cad_dimensions(drawing, viewport, bounds, paper_mm, model_mm):
             block = dim.get_geometry_block()
             label = next((text(e) for e in block or [] if e.dxftype() in ("MTEXT","TEXT")), "")
         result.append({"id": dim.dxf.handle, "label": label[:100], "lengthMm": round(length_mm, 6),
-                       "start": project(start), "end": project(end)})
+                       "start": first, "end": last})
         if len(result) >= 2000:
             raise ValueError("This DWG layout contains too many linear dimensions.")
     return result
@@ -130,29 +152,83 @@ def model_views(layout):
     return [v for v in layout.viewports() if v.dxf.status > 0 and not is_paper_view(v)]
 
 
-def render(drawing, output_path, source_hash):
+def drawing_frames(drawing, saved=None):
+    """Derive the same view, origin and scale for import and every rescan."""
+    model_mm=MM_PER_UNIT.get(drawing.header.get("$INSUNITS"))
+    if model_mm is None:
+        raise ValueError("Set explicit model units in the DWG before importing.")
+    # Reuse the imported coordinate frame even if the host font metrics
+    # change. Recomputing text extents could move every detected fixture.
+    if saved:
+        bounds=tuple(saved[k] for k in ("left","bottom","right","top"))
+        if (saved["mmPerUnit"]!=model_mm or not 1<=saved["scale"]<=10000 or
+                not all(math.isfinite(n) for n in bounds) or
+                bounds[0]>=bounds[2] or bounds[1]>=bounds[3]):
+            raise ValueError("The stored CAD frame does not match the source units.")
+        return model_frame(drawing.modelspace(),bounds,model_mm/saved["scale"])
+    sheets=[]
+    for layout in drawing.layouts:
+        if layout.name=="Model" or not len(layout):
+            continue
+        views=model_views(layout)
+        if not views:
+            continue
+        if any(not v.is_top_view or min(v.dxf.width,v.dxf.height,v.dxf.view_height)<=0 for v in views):
+            raise ValueError("Only top-view CAD plans are supported.")
+        paper_mm=25.4 if layout.dxf_layout.dxf.plot_paper_units==0 else 1
+        sheets.append((layout,views,paper_bounds(layout,views),paper_mm))
+    if sheets:
+        if len(sheets)>20:
+            raise ValueError("Split the DWG into files with at most 20 layouts.")
+        return sheets
+
+    # Model space has no paper scale. Use visible entity bounds, not the
+    # often stale EXTMIN/EXTMAX header. The virtual view is an identity in
+    # native units. Only the preview canvas has a display scale.
+    model=drawing.modelspace()
+    box=bbox.extents((e for e in model if layer_visible(drawing,e,set()) and
+                      e.dxftype() not in ("XLINE","RAY","VIEWPORT")),fast=True)
+    if not box.has_data:
+        raise ValueError("No visible model geometry. Check layers and bind external references.")
+    lo,hi=Vec2(box.extmin),Vec2(box.extmax)
+    span=max(hi.x-lo.x,hi.y-lo.y)*model_mm
+    if not math.isfinite(span) or span<=0:
+        raise ValueError("Cannot determine the extent of the model. Check the drawing units.")
+    scale=max(1,math.ceil(span/1000))
+    if scale>10000:
+        raise ValueError("Model extent is too large. Check for remote objects or incorrect units.")
+    paper_mm=model_mm/scale
+    center=(lo+hi)*.5
+    bounds=enclosing_bounds([(center,hi.x-lo.x,hi.y-lo.y)],paper_mm)
+    return model_frame(model,bounds,paper_mm)
+
+
+def model_frame(model,bounds,paper_mm):
+    center=Vec2((bounds[0]+bounds[2])/2,(bounds[1]+bounds[3])/2)
+    width,height=bounds[2]-bounds[0],bounds[3]-bounds[1]
+    v=SimpleNamespace(center=center,view_center_point=center,view_twist_angle=0.,
+                      width=width,height=height,view_height=height,handle="MODEL",id=2,status=2)
+    view=SimpleNamespace(dxf=v,frozen_layers=(),is_top_view=True)
+    return [(model,[view],bounds,paper_mm)]
+
+
+def render(drawing, output_path, source_hash, tolerance_mm):
     if any(b.block.is_xref or b.block.is_xref_overlay for b in drawing.blocks):
         raise ValueError("Bind the DWG external references before importing.")
     model_mm = MM_PER_UNIT.get(drawing.header.get("$INSUNITS"))
     if model_mm is None:
         raise ValueError("Set explicit model units in the DWG before importing.")
-    layouts = [layout for layout in drawing.layouts if layout.name != "Model" and len(layout)]
-    if not 1 <= len(layouts) <= 20:
-        raise ValueError("The DWG must contain between 1 and 20 plotted paper layouts.")
+    frames=drawing_frames(drawing)
     result = []
     with PdfPages(output_path, metadata={"CreationDate": None, "Subject": "Source DWG SHA-256 " + source_hash}) as output:
-        for layout in layouts:
-            bounds = paper_bounds(layout)
-            paper_mm = 25.4 if layout.dxf_layout.dxf.plot_paper_units == 0 else 1
+        for layout,viewports,bounds,paper_mm in frames:
+            native=layout.name=="Model"
             limits = [(bounds[2]-bounds[0])*paper_mm/25.4, (bounds[3]-bounds[1])*paper_mm/25.4]
             if any(not 1 <= v <= 120 for v in limits):
                 raise ValueError("This DWG paper size is outside the supported range.")
-            viewports = model_views(layout)
-            if not viewports or any(not v.is_top_view or v.dxf.height <= 0 or v.dxf.view_height <= 0
-                                    for v in viewports):
-                raise ValueError("Import requires plotted top-view DWG viewports.")
-            for v in layout.viewports():
-                v.dxf.status = max(v.dxf.status,2) if v in viewports else 0
+            if not native:
+                for v in layout.viewports():
+                    v.dxf.status = max(v.dxf.status,2) if v in viewports else 0
             main = max(viewports, key=lambda v: v.dxf.width*v.dxf.height)
             ratio = round(main.dxf.view_height/main.dxf.height*model_mm/paper_mm, 8)
             if not 1 <= ratio <= 10000:
@@ -173,6 +249,16 @@ def render(drawing, output_path, source_hash):
                     layout,layout_properties=props)
                 ax.set_xlim(bounds[0],bounds[2]); ax.set_ylim(bounds[1],bounds[3])
                 ax.set_aspect("equal")
+                ax.apply_aspect()
+                # Detect cropping, automatic axis padding and unequal scale at
+                # the plotting boundary. This is not survey verification.
+                for x in (bounds[0],bounds[2]):
+                    for y in (bounds[1],bounds[3]):
+                        px,py=ax.transData.transform((x,y))
+                        dx=px/fig.dpi*25.4-(x-bounds[0])*paper_mm
+                        dy=py/fig.dpi*25.4-(y-bounds[1])*paper_mm
+                        if not math.hypot(dx,dy)*ratio<=tolerance_mm:
+                            raise ValueError("DWG preview projection exceeds the permitted model tolerance.")
                 # Searchable metadata occupies a small caption at the bottom edge. CAD
                 # graphics remain vector paths and are never fitted to the output page.
                 for index, label in enumerate(([f"Sheet No: {sheet}"] if sheet else []) +
@@ -195,7 +281,11 @@ def render(drawing, output_path, source_hash):
                     dimensions.append(dim)
                     if len(dimensions) >= 2000:
                         raise ValueError("This DWG layout contains too many linear dimensions.")
-            result.append({"layout": layout.name, "scale": ratio, "dimensions": dimensions})
+            sheet_data={"layout":layout.name,"scale":ratio,"dimensions":dimensions}
+            if native:
+                sheet_data["modelFrame"]={"left":bounds[0],"bottom":bounds[1],"right":bounds[2],
+                                          "top":bounds[3],"mmPerUnit":model_mm}
+            result.append(sheet_data)
     return result
 
 
@@ -964,7 +1054,16 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
     from shapely.geometry import Polygon
     from shapely.ops import polylabel
     rules = [
+        ("P", "SS", r"^(?:P )?(?:SANITARY|SOIL|WASTE) STACK$"),
+        ("P", "VS", r"^(?:P )?VENT STACK$"),
+        ("P", "ST", r"^(?:P )?(?:STORM|RAIN WATER|ROOF) (?:LEADER|STACK)$"),
+        ("P", "RD", r"\bROOF DRAIN\b"),
+        ("E", "SW", r"^(?:E )?(?:LIGHT|LIGHTING) SWITCH$"),
+        ("FP", "FS", r"^(?:FP )?FIRE (?:SPRINKLER )?(?:SERVICE ENTRY|SUPPLY INLET)$"),
         ("P", "WS", r"^\s*(?:P )?(?:DOMESTIC (?:COLD )?WATER (?:SERVICE (?:ENTRY|INLET)|SUPPLY INLET)|DCW (?:SERVICE ENTRY|SUPPLY INLET))\s*$"),
+        ("P", "DW", r"\bDISH ?WASHER\b"),
+        ("P", "WM", r"\bWASHING MACHINE\b"),
+        ("P", "WH", r"\b(?:DOMESTIC )?(?:HOT )?WATER HEATER\b"),
         ("P", "HY", r"\bWALL HYDRANT\b"),
         ("P", "SG", r"\bSTEAM GENERATOR\b"),
         ("P", "HS", r"\bHAND ?SHOWER\b"),
@@ -975,11 +1074,17 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         ("P", "SH", r"\bSHOWER ?HEAD\b"),
         ("M", "DB", r"\bDRYER BOX\b"),
         ("M", "AH", r"\b(?:AHU|AIR HANDLING UNIT)\b"),
+        ("M", "EX", r"\bEXHAUST (?:GRILLE|REGISTER|DIFFUSER)\b"),
+        ("M", "RA", r"\bRETURN (?:AIR )?(?:GRILLE|REGISTER|DIFFUSER)\b"),
+        ("M", "FC", r"\b(?:FAN COIL UNIT|FCU)\b"),
+        ("M", "EF", r"\bEXHAUST FAN\b"),
         ("M", "SA", r"\b(?:DIFFUSER|SUPPLY GRILLE)\b"),
+        ("E", "XF", r"\b(?:ELECTRICAL )?TRANSFORMER\b"),
         ("E", "IT", r"\b(?:NID|DATA PANEL)\b"),
         ("E", "PN", r"\b(?:ELECTRICAL PANEL|PANELBOARD|PANEL)\b"),
         ("E", "RE", r"\b(?:RECEPTACLE|OUTLET)\b"),
         ("E", "LT", r"\b(?:LIGHT FIXTURE|LUMINAIRE)\b"),
+        ("FP", "FR", r"^(?:FP )?(?:FIRE|FIRE SPRINKLER|SPRINKLER) RISER(?: ASSEMBLY)?$"),
         ("FP", "SP", r"\bSPRINKLER(?: HEAD)?\b"),
     ]
     walls, marks, groups = [], [], {}
@@ -1009,7 +1114,9 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         if not point:
             continue
         name=re.sub("[^A-Z0-9]+"," ",e.dxf.name.upper())
-        if re.search(r"\b(?:HOLDER|ACCESSORY|CONTROLS?|CABINETS?|SCREEN|PAPER|TAG|CLEARANCE|SIGN|LEGEND|NOTE|COVER|DETAIL|FAUCET|VALVE|SWITCH|PIPING|PIPE)\b",name):
+        if re.search(r"\b(?:HOLDER|ACCESSORY|CONTROLS?|CABINETS?|SCREEN|PAPER|TAG|CLEARANCE|SIGN|LEGEND|NOTE|COVER|DETAIL|FAUCET|VALVE|PIPING|PIPE)\b",name):
+            continue
+        if re.search(r"\bSWITCH\b",name) and not re.fullmatch(r"(?:E )?(?:LIGHT|LIGHTING) SWITCH",name):
             continue
         for trade,code,pattern in rules:
             if layer.split("-")[0].split("_")[0] not in (trade,"A","I","F" if trade=="FP" else trade):
@@ -1322,16 +1429,12 @@ def floor_titles(layout, views):
     return {h:"Floor "+next(iter(values)) for h,values in candidates.items() if len(values)==1}
 
 
-def architecture_scan(drawing):
+def architecture_scan(drawing,saved=None):
     drawings = []
     # Label insertion points in plotted points, never survey or outlet locations.
     hits = []
-    for layout in drawing.layouts:
-        if layout.name == "Model" or not len(layout):
-            continue
-        views = [v for v in model_views(layout) if v.is_top_view and v.dxf.view_height > 0 and v.dxf.height > 0]
-        if not views:
-            continue
+    for layout,views,bounds,paper_mm in drawing_frames(drawing,saved):
+        unit=paper_mm*72/25.4
         # A redundant 1:1 paper-space viewport can survive in exported DXFs.
         if len(views)>1:
             views=[v for v in views if not (v.dxf.id==1 and v.dxf.status==1 and
@@ -1344,20 +1447,13 @@ def architecture_scan(drawing):
         for view in views:
             first = len(hits)
             v = view.dxf
-            bounds = paper_bounds(layout)
             ratio = v.height / v.view_height
-            unit = 72 if layout.dxf_layout.dxf.plot_paper_units == 0 else 72 / 25.4
             frozen = {layer.upper() for layer in view.frozen_layers}
 
             def visible(entity):
                 return layer_visible(drawing,entity,frozen)
 
-            def project(p):
-                rel = (p-Vec2(v.view_center_point)).rotate(v.view_twist_angle)*ratio
-                if abs(rel.x)>v.width/2 or abs(rel.y)>v.height/2:
-                    return None
-                pos = Vec2(v.center)+rel
-                return dict(x=(pos.x-bounds[0])*unit, y=(bounds[3]-pos.y)*unit)
+            project=projection(view,bounds,unit)
 
             locate = trace = None
             supplemental = None
@@ -1429,32 +1525,18 @@ def architecture_scan(drawing):
     return dict(hits=hits, dimensions=[],drawings=drawings)
 
 
-def plumbing_scan(drawing):
+def plumbing_scan(drawing,saved=None):
     # Recognize the architectural symbol family from its geometry in model inches.
     if drawing.header.get("$INSUNITS") != 1:
         raise ValueError("This symbol profile requires inch-based model geometry.")
-    from ezdxf import bbox
     laundry=laundry_labels(drawing,bbox)
     hits = []
     dimensions = {}
-    for layout in drawing.layouts:
-        if layout.name == 'Model' or not len(layout):
-            continue
-        bounds = paper_bounds(layout)
-        unit = 72 if layout.dxf_layout.dxf.plot_paper_units == 0 else 72 / 25.4
-        for view in layout.viewports():
-            v = view.dxf
-            if v.status <= 0 or not view.is_top_view or v.view_height <= 0 or v.height <= 0:
-                continue
-            if v.handle == layout.dxf_layout.dxf.get('viewport_handle','0') and Vec2(v.center).isclose(Vec2(v.view_center_point)):
-                continue
-            ratio = v.height / v.view_height
-            def project(p):
-                rel = (Vec2(p)-Vec2(v.view_center_point)).rotate(v.view_twist_angle)*ratio
-                if abs(rel.x)>v.width/2 or abs(rel.y)>v.height/2:
-                    return None
-                pos = Vec2(v.center)+rel
-                return dict(x=(pos.x-bounds[0])*unit,y=(bounds[3]-pos.y)*unit)
+    for layout,views,bounds,paper_mm in drawing_frames(drawing,saved):
+        unit=paper_mm*72/25.4
+        for view in views:
+            v=view.dxf
+            project=projection(view,bounds,unit)
             for dim in cad_dimensions(drawing,view,bounds,unit*25.4/72,25.4):
                 key=(layout.name,dim['id'])
                 if key in dimensions:
@@ -1529,7 +1611,13 @@ def plumbing_scan(drawing):
 if __name__ == "__main__":
     try:
         drawing = ezdxf.readfile(sys.argv[1])
-        result = architecture_scan(drawing) if sys.argv[-1]=='--architecture' else plumbing_scan(drawing) if sys.argv[-1]=='--fixtures' else render(drawing, sys.argv[2], sys.argv[4])
+        saved=json.loads(sys.argv[6])
+        if sys.argv[-1]=='--architecture':
+            result=architecture_scan(drawing,saved)
+        elif sys.argv[-1]=='--fixtures':
+            result=plumbing_scan(drawing,saved)
+        else:
+            result=render(drawing,sys.argv[2],sys.argv[4],float(sys.argv[5]))
         with open(sys.argv[3], "w", encoding="utf-8") as metadata:
             json.dump(result,metadata,allow_nan=False)
     except ValueError as error:

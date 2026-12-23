@@ -1,3 +1,4 @@
+import { gridFrame, inFrame } from '../../../src/domain/grid-alignment.ts';
 import {aiJobs} from './schema.ts';
 import { verifyAutoEdits } from '../../../src/domain/auto-fixtures.ts';
 import type { FixtureReview } from '../../../src/domain/ai-drafting.ts';
@@ -86,7 +87,7 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
       const [grid]=await tx.select().from(projectGrids).where(eq(projectGrids.projectId,floor.projectId));
       const [root]=grid?await tx.select().from(floors).where(eq(floors.id,grid.referenceFloorId)):[];
       const [rootCalibration]=root?await tx.select().from(floorCalibrations).where(and(eq(floorCalibrations.floorId,root.id),eq(floorCalibrations.mappingVersion,root.mappingVersion))).orderBy(desc(floorCalibrations.id)).limit(1):[];
-      if(!grid||rootCalibration?.id!==grid.referenceCalibrationId||verified?.transform.status!=='confirmed'||(verified.id!==grid.referenceCalibrationId&&verified.gridEvidence?.rootCalibrationId!==grid.referenceCalibrationId))throw new RangeError('Confirm the common building grid before saving riser geometry.');
+      if(!grid||rootCalibration?.id!==grid.referenceCalibrationId||verified?.transform.status!=='confirmed'||!rootCalibration||!inFrame(verified,gridFrame(rootCalibration)))throw new RangeError('Confirm the common building grid before saving riser geometry.');
       if(previous?.riserDraftId!==riserEvent.id&&!edits.length)edits.push({type:'underlay',value:previous?.underlay??{visible:true,opacity:0.35}});
     }
     if (!edits.length && previous && previous.mappingVersion === floor.mappingVersion && plotVersionId && previous.plotVersionId !== plotVersionId) {

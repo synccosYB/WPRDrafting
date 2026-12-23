@@ -1,5 +1,5 @@
 import { worldPoint } from './calibration.ts';
-import { acceptanceToleranceMm } from './plan-acceptance.ts';
+import { checkpointPasses } from './plan-acceptance.ts';
 import type { Point } from './calibration.ts';
 
 export type PlanLine = readonly [x1: number, y1: number, x2: number, y2: number];
@@ -23,22 +23,27 @@ export function snapToPlanLine(point: Point, lines: readonly PlanLine[], radius:
   return closest;
 }
 
+export const drawingSnapPixels = 9;
+
 // Resolve both preview and committed points in model millimetres. Never invent
 // an offset to turn an actual repeated click into a line.
 export function resolveDrawingSnap(
   raw: Point, pixelsPerMm: number, find: (radiusMm: number) => Point | undefined,
   anchor?: Point | null, firstRaw?: Point,
-): { point: Point; start?: Point } {
+): { point: Point; start?: Point; target?: Point } {
   const clicked = worldPoint(raw);
   if (anchor && firstRaw) {
     if (firstRaw.x === clicked.x && firstRaw.y === clicked.y) return { point: anchor };
     if (anchor.x === clicked.x && anchor.y === clicked.y) return { point: clicked, start: firstRaw };
   }
-  const radius = Math.min(9 / pixelsPerMm, acceptanceToleranceMm);
+  const radius = drawingSnapPixels / pixelsPerMm;
   const candidate = find(radius);
   if (!candidate) return { point: clicked };
   const snapped = worldPoint(candidate);
   if (anchor && snapped.x === anchor.x && snapped.y === anchor.y) return { point: clicked };
-  // Check the stored hundredths too, since rounding can cross the limit.
-  return { point: Math.hypot(snapped.x - raw.x, snapped.y - raw.y) <= radius ? snapped : clicked };
+  // Screen distance controls acquisition. Check the stored geometry against
+  // the exact model target, independent of camera zoom and pointer offset.
+  if (Math.hypot(candidate.x - raw.x, candidate.y - raw.y) > radius ||
+      !checkpointPasses(Math.hypot(snapped.x - candidate.x, snapped.y - candidate.y))) return { point: clicked };
+  return { point: snapped, target: candidate };
 }

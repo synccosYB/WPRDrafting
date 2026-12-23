@@ -4,7 +4,7 @@ import { privateAgentText,publicDetection } from './agent-privacy.ts';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { fixtureTypes } from '../../../src/domain/ai-drafting.ts';
+import { fixtureTypes, floorBoundary, validFixtureArea } from '../../../src/domain/ai-drafting.ts';
 import type { AiJobView, AiReferenceOptions } from '../../../src/domain/ai-drafting.ts';
 import { RevisionConflict } from '../../../src/domain/revisions.ts';
 import { readInput, requestSchema, RequestError, requireUser, uuid, writeInput } from './accounts.ts';
@@ -20,10 +20,11 @@ const path = '/api/projects/:projectId/floors/:floorId/ai/jobs';
 const ids = z.object({ projectId: uuid, floorId: uuid });
 const jobId = z.object({ jobId: uuid });
 const version = z.number().int().min(0).max(2147483647);
+const areaSchema=z.strictObject({left:z.number().min(0),top:z.number().min(0),right:z.number().max(1),bottom:z.number().max(1)})
+    .refine(validFixtureArea);
 const startInput = requestSchema.extend({
   auto:z.boolean().optional(),
-  area:z.strictObject({left:z.number().min(0),top:z.number().min(0),right:z.number().max(1),bottom:z.number().max(1)})
-    .refine(a=>a.right-a.left>=0.02 && a.bottom-a.top>=0.02 && (a.right-a.left)*(a.bottom-a.top)<0.95).optional(),
+  area:areaSchema.optional(),
   prompt: z.string().trim().min(1).max(1000), baseRevision: version, mappingVersion: version, calibrationId: version.nullable(),
   referenceMode: z.enum(['recommended', 'all', 'source']).default('all'),
   alignment:z.strictObject({sheetId:uuid,sourceId:uuid,fingerprint:z.string().length(64),symbols:z.string().max(4000),rows:z.string().min(1).max(6000),controls:z.number().int().min(3).max(29),verified:z.literal(true)}).optional(),
@@ -39,6 +40,24 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
     if (!row) throw new RequestError(404, 'Floor was not found.');
     return { actor, floor: row.floor };
   }
+
+  app.post(path+'/boundary',async request=>{
+    const {floor}=await authorize(request);
+    const input=writeInput(requestSchema.extend({mappingVersion:version,version,area:areaSchema.nullable()}).strict(),request);
+    return db.transaction(async tx=>{
+      const [row]=await tx.select().from(floors).where(eq(floors.id,floor.id)).for('update');
+      if(!row || row.mappingVersion!==input.mappingVersion || !row.sourcePageId)
+        throw new RequestError(409,'Sheet changed. Reload the drawing.');
+      const current=floorBoundary(row);
+      if(current.version!==input.version)
+        throw new RequestError(409,'Floor area changed. Reload the saved area before marking again.');
+      const pin=await currentAiPin(tx,row,runtime);
+      if(!pin?.sharedSheet)throw new RequestError(409,'A calibrated shared sheet is required.');
+      const next={mappingVersion:row.mappingVersion,version:current.version+1,area:input.area};
+      await tx.update(floors).set({fixtureBoundary:next}).where(eq(floors.id,row.id));
+      return next;
+    });
+  });
 
   app.get(path, async (request) => {
     const { actor, floor } = await authorize(request);
@@ -63,7 +82,7 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
         relevance: sheet.relevance ?? 'review',
       })) ?? [],
     };
-    return { enabled: Boolean(runtime), sharedSheet:!!pin?.sharedSheet, dwg:!!pin?.cad, ready: pin !== null, jobs: result, references };
+    return { boundary:floorBoundary(floor), enabled: Boolean(runtime), sharedSheet:!!pin?.sharedSheet, dwg:!!pin?.cad, ready: pin !== null, jobs: result, references };
   });
 
   app.post(path, { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }, async (request, reply) => {
@@ -92,7 +111,14 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
         return prior.id;
       }
       const pin = selectAiReferenceMode(await currentAiPin(tx, saved, runtime), input.referenceMode);
-      if(input.auto && pin?.sharedSheet && !input.area)throw new RequestError(409,'Mark this floor on the shared plan before detection.');
+      if(input.area && !pin?.sharedSheet)throw new RequestError(409,'Sheet sharing changed. Reload the drawing.');
+      if(input.auto && pin?.sharedSheet){
+        const boundary=floorBoundary(saved);
+        if(!boundary.area || !input.area ||
+          (['left','right','top','bottom'] as const).some(k=>boundary.area![k]!==input.area![k]))
+          throw new RequestError(409,'Floor area changed. Review the saved boundary before scanning.');
+      }
+
       if(input.area && !input.auto)throw new RequestError(400,'A floor selection requires Auto-Detect Fixtures.');
       if (!pin || !matches(pin)) throw new RequestError(409, 'Confirm plan calibration and reload the drawing before running AI.');
       if (input.alignment) {
@@ -152,8 +178,8 @@ export function registerAiDrafting(app: FastifyInstance, db: Database, runtime?:
           Object.keys(input.resolutions).some(k => +k >= result.questions.length)) {
         throw new RequestError(400,'Review does not match this analysis.');
       }
-      if (input.answersOnly && (!result.questions.length || result.questions.some((_,i)=>!input.resolutions[i]?.trim())))
-        throw new RequestError(400,'Answer every question before submitting.');
+      if (input.answersOnly && !result.questions.length)
+        throw new RequestError(400,'This analysis has no questions.');
       const draft = {version:input.version+1, resolutions:input.resolutions,
         checks:input.answersOnly?job.reviewDraft?.checks:input.checks,
         choices:input.answersOnly ? job.reviewDraft?.choices ?? {} : input.choices,

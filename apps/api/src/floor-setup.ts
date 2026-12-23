@@ -1,7 +1,9 @@
 import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { alignGrid } from '../../../src/domain/grid-alignment.ts';
+import { sheetToWorld, worldToSheet, sheetToWorldRaw } from '../../../src/domain/calibration.ts';
+import { maxCoordinateMm } from '../../../src/domain/drawing.ts';
+import { alignGrid, gridFrame, inFrame, gridToleranceMm } from '../../../src/domain/grid-alignment.ts';
 import { compareFloorNames } from '../../../src/domain/sheet-order.ts';
 import { floorFields, verifyFloorCalibration } from '../../../src/domain/floor-setup.ts';
 import type { FloorDecisions, FloorSuggestions } from '../../../src/domain/floor-setup.ts';
@@ -29,6 +31,7 @@ const calibrationInput = z.object({
   z.object({ method: z.literal('distance'), sheetEnd: point, distanceMm: z.number().positive().max(1e10) }),
 ]));
 const gridInput = versioned.extend({
+  reviewedOverlay:z.literal(true), priorId:z.number().int().positive().nullable(), baseRevision:z.number().int().nonnegative(),
   referenceFloorId: uuid, referenceCalibrationId: z.number().int().positive(),
   matches: z.array(z.object({ reference: point, target: point })).length(3),
 });
@@ -308,6 +311,10 @@ export function registerFloorSetup(app: FastifyInstance, db: Database, storage?:
     )).orderBy(desc(floorCalibrations.id)).limit(1);
     return row;
   }
+  async function isMember(query:Database,floor:Floor,frame:number) {
+    const c=await latestCalibration(query,floor);
+    return !!c && inFrame(c,frame);
+  }
   function cadEvidence(source: Sheet) {
     return source.file.cadSheets?.[source.sheet.page - 1] ?? null;
   }
@@ -319,25 +326,31 @@ export function registerFloorSetup(app: FastifyInstance, db: Database, storage?:
     if (!source) throw new RequestError(409, 'Link a reviewed floor plan first.');
     const [grid] = await db.select().from(projectGrids).where(eq(projectGrids.projectId, projectId));
     const candidates = await db.select().from(floors).where(eq(floors.projectId, projectId));
+    const root = grid && candidates.find(c=>c.id===grid.referenceFloorId);
+    const current = root && await latestCalibration(db,root);
+    const [last] = await db.select({number:floorRevisions.number}).from(floorRevisions)
+      .where(eq(floorRevisions.floorId,floorId)).orderBy(desc(floorRevisions.number)).limit(1);
     const options = [];
     for (const candidate of candidates) {
       if (candidate.id === floorId) continue;
       const calibration = await latestCalibration(db, candidate);
       const referenceSource = await linkedSheet(db, candidate);
       if (!calibration || !referenceSource || calibration.transform.status !== 'confirmed') continue;
-      if (grid && calibration.id !== grid.referenceCalibrationId && calibration.gridEvidence?.rootCalibrationId !== grid.referenceCalibrationId) continue;
+      if (grid && (!current || current.id!==grid.referenceCalibrationId ||
+          !inFrame(calibration,gridFrame(current)) || (calibration.id!==current.id &&
+          (!calibration.gridEvidence || candidate.sourcePageId!==floor.sourcePageId || candidate.sourceVersion!==floor.sourceVersion)))) continue;
       options.push({ floorId: candidate.id, name: candidate.name, calibrationId: calibration.id,
         transform: calibration.transform, source: calibrationSource(candidate, referenceSource), cad: cadEvidence(referenceSource),
         gridEvidence: calibration.gridEvidence });
     }
-    return { references: options, cad: cadEvidence(source), grid };
+    return { baseRevision:last?.number??0, member:!!current && !!grid && current.id===grid.referenceCalibrationId && await isMember(db,floor,gridFrame(current)), references: options, cad: cadEvidence(source), grid };
   });
 
   app.post(route + '/grid-reference', async request => {
     const params = readInput(floorParams, request.params);
     const { projectId, floorId } = params;
     const actor = await authorize(request, projectId);
-    const input = writeInput(versioned.extend({ calibrationId: z.number().int().positive(), confirmed: z.literal(true) }), request);
+    const input = writeInput(versioned.extend({ calibrationId: z.number().int().positive(), confirmed: z.literal(true), previousId:z.number().int().positive().optional() }), request);
     return write(actor.id, params, 'grid-reference', input, async tx => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'floor-mapping:' + projectId}, 0))`);
       const [row] = await tx.select().from(floors).where(forFloor(projectId, floorId)).for('update');
@@ -348,8 +361,14 @@ export function registerFloorSetup(app: FastifyInstance, db: Database, storage?:
           ref.transform.sourceVersion !== floor.sourceVersion || !await linkedSheet(tx, floor))
         throw new RequestError(409, 'Plan or calibration changed. Reopen setup and verify the points.');
       const [grid] = await tx.select().from(projectGrids).where(eq(projectGrids.projectId, projectId));
-      if (grid && grid.referenceCalibrationId !== ref.id)
-        throw new RequestError(409, 'Another reference is already saved. Refresh setup.');
+      if (grid && grid.referenceCalibrationId !== ref.id) {
+        const [old]=await tx.select().from(floors).where(forFloor(projectId,grid.referenceFloorId));
+        const current=old && await latestCalibration(tx,old);
+        if (!current || current.id!==grid.referenceCalibrationId || input.previousId!==current.id ||
+            !inFrame(ref,gridFrame(current)) || ref.verification.errorMm>gridToleranceMm)
+          throw new RequestError(409,'Align this floor to the current reference before switching. Refresh setup.');
+        await tx.update(projectGrids).set({referenceFloorId:floorId,referenceCalibrationId:ref.id}).where(eq(projectGrids.projectId,projectId));
+      }
       if (!grid) await tx.insert(projectGrids).values({projectId, referenceFloorId:floorId, referenceCalibrationId:ref.id});
       return {floorId, mappingVersion:floor.mappingVersion};
     });
@@ -372,19 +391,24 @@ export function registerFloorSetup(app: FastifyInstance, db: Database, storage?:
       ]);
       if (!source || !referenceSource || !ref || ref.id !== input.referenceCalibrationId || ref.transform.status !== 'confirmed')
         throw new RequestError(409, 'The reference or linked plan changed. Reload and confirm the points again.');
-      if (prior) throw new RequestError(409, 'This floor is already calibrated. Existing calibration is not overwritten.');
-      const [revision] = await tx.select({ id: floorRevisions.id }).from(floorRevisions).where(eq(floorRevisions.floorId, floorId)).limit(1);
-      const packages = await tx.select({ drawing: drawingPackages.drawing }).from(drawingPackages).where(eq(drawingPackages.floorId, floorId));
-      if (revision || packages.some(({ drawing }) => drawing.edits.length || drawing.redo.length || drawing.aiStage))
-        throw new RequestError(409, 'Existing drawing work needs an explicit grid migration; no geometry was changed.');
+      const [revision]=await tx.select().from(floorRevisions).where(eq(floorRevisions.floorId,floorId))
+        .orderBy(desc(floorRevisions.number)).limit(1);
+      if ((prior?.id??null)!==input.priorId || (revision?.number??0)!==input.baseRevision)
+        throw new RequestError(409,'Drawing or calibration changed. Reload and review the overlay again.');
+      const packages=await tx.select().from(drawingPackages).where(eq(drawingPackages.floorId,floorId)).for('update');
+      if (packages.some(({drawing:d})=>d.edits.length || d.redo.length || d.aiStage))
+        throw new RequestError(409,'Save outstanding drawing edits and finish fixture reviews before aligning.');
       const [grid] = await tx.select().from(projectGrids).where(eq(projectGrids.projectId, projectId));
-      const rootCalibrationId = grid?.referenceCalibrationId ?? ref.id;
+      let rootCalibrationId = ref.id;
+      if(prior && !grid) throw new RequestError(409,'Confirm a reference floor first.');
       if (grid) {
         const [root] = await tx.select().from(floors).where(forFloor(projectId, grid.referenceFloorId));
         const currentRoot = root && await latestCalibration(tx, root);
         if (!root || !currentRoot || currentRoot.id !== grid.referenceCalibrationId || !await linkedSheet(tx, root))
           throw new RequestError(409, 'The building grid reference changed. Grid alignment is locked until the reference is reviewed.');
-        if (ref.id !== rootCalibrationId && (ref.gridEvidence?.rootCalibrationId !== rootCalibrationId ||
+        rootCalibrationId=gridFrame(currentRoot);
+        if (prior && inFrame(prior,rootCalibrationId)) throw new RequestError(409,'Already on this grid.');
+        if (ref.id !== currentRoot.id && (!ref.gridEvidence || !inFrame(ref,rootCalibrationId) ||
             floor.sourcePageId !== reference.sourcePageId || floor.sourceVersion !== reference.sourceVersion ||
             floor.sourceChecksum !== reference.sourceChecksum || input.matches.some(m => m.reference.x !== m.target.x || m.reference.y !== m.target.y)))
           throw new RequestError(409, 'Use the building reference for a different sheet. Only identical points on the same source can reuse an aligned floor.');
@@ -396,11 +420,31 @@ export function registerFloorSetup(app: FastifyInstance, db: Database, storage?:
         if (error instanceof RangeError) throw new RequestError(422, error.message);
         throw error;
       }
-      if (ref.id !== rootCalibrationId && ref.gridEvidence) {
+      if (grid && ref.id !== grid.referenceCalibrationId && ref.gridEvidence) {
         // Identical immutable source: reuse the actual transform, not a repeatedly rounded fit.
         result = { transform: ref.transform, inputs: ref.inputs, verification: ref.verification, errorsMm: ref.gridEvidence.errorsMm };
       }
-      if (!result.verification.passed) throw new RequestError(422, `Building grid error is ${result.verification.errorMm.toFixed(3)} mm. Limit 2 mm; no calibration was saved.`);
+      if (!result.verification.passed || result.errorsMm.length!==3 || !result.errorsMm.every(e=>e>=0 && e<=gridToleranceMm)) throw new RequestError(422, `Building grid error is ${result.verification.errorMm.toFixed(3)} mm. Limit 2 mm; no calibration was saved.`);
+      if (revision) {
+        const from=revision.transform;
+        if (!from || from.status!=='confirmed' || revision.mappingVersion!==floor.mappingVersion ||
+            revision.sourceChecksum!==floor.sourceChecksum || from.sourcePageId!==floor.sourcePageId ||
+            from.sourceVersion!==floor.sourceVersion || revision.riserDraftId)
+          throw new RequestError(409,'Review the saved revision’s source and riser links before migrating.');
+        const objects=revision.objects.map(object=>({...object,points:object.points.map(p=>{
+          const sheet=worldToSheet(p,from);
+          const next=sheetToWorld(sheet,result.transform);
+          const back=sheetToWorldRaw(worldToSheet(next,result.transform),from);
+          if (!(Math.hypot(back.x-p.x,back.y-p.y)<=gridToleranceMm) ||
+              Math.max(Math.abs(next.x),Math.abs(next.y))>maxCoordinateMm)
+            throw new RequestError(422,'Drawing migration exceeds the permitted coordinate range or tolerance.');
+          return next;
+        })}));
+        await tx.insert(floorRevisions).values({floorId,number:revision.number+1,objects,
+          transform:result.transform,underlay:revision.underlay,sourceChecksum:revision.sourceChecksum,
+          mappingVersion:floor.mappingVersion,plotVersionId:revision.plotVersionId,savedBy:actor.id});
+      }
+      if (packages.length) await tx.delete(drawingPackages).where(eq(drawingPackages.floorId,floorId));
       if (!grid) await tx.insert(projectGrids).values({ projectId, referenceFloorId: reference.id, referenceCalibrationId: ref.id });
       await tx.insert(floorCalibrations).values({
         floorId, mappingVersion: floor.mappingVersion, sourcePageId: source.sheet.id,
@@ -424,7 +468,8 @@ export function registerFloorSetup(app: FastifyInstance, db: Database, storage?:
       if (!source) throw new RequestError(409, 'Link a reviewed sheet before calibrating.');
       const [grid] = await tx.select().from(projectGrids).where(eq(projectGrids.projectId, projectId));
       const prior = await latestCalibration(tx, floor);
-      if (grid && (grid.referenceFloorId === floorId || prior?.gridEvidence))
+      const [selected]=grid?await tx.select().from(floorCalibrations).where(eq(floorCalibrations.id,grid.referenceCalibrationId)):[];
+      if (grid && (grid.referenceFloorId === floorId || prior?.gridEvidence || (prior && selected && inFrame(prior,gridFrame(selected)))))
         throw new RequestError(409, 'This floor participates in the building grid. Review the grid before changing its calibration.');
       let verified: ReturnType<typeof verifyFloorCalibration>;
       try {

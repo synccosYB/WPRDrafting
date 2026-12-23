@@ -1,4 +1,4 @@
-import {uncertainDoor,buildingReview,disciplines,checkedRectangle,type Assessment,type BuildingEvidence,type Label} from './architecture.ts';
+import {uncertainDoor,buildingReview,trades as tradeCodes,disciplines,checkedRectangle,type Assessment,type BuildingEvidence,type Label} from './architecture.ts';
 import {sheetToWorldRaw,type Point,type Calibration} from './calibration.ts';
 import {gridToleranceMm as tolerance} from './grid-alignment.ts';
 import {domesticRules} from './domestic.ts';
@@ -89,7 +89,7 @@ export function nativeFrame(controls:NonNullable<BuildingEvidence['controls']>,s
 }
 function finiteScale(scale:number){return Number.isFinite(scale)&&scale>0}
 
-const tradeCodes=['P','M','E','FP'] as const;
+
 function level(v:DrawingView){
   const g=v.geometry;
   const scale=g?.mmPerPoint??0;
@@ -130,6 +130,8 @@ function level(v:DrawingView){
     list.push(l);groups.set(key,list);
   }
   const boundaries=[...groups.values()];
+  const tagCount=new Map<string,number>();
+  for(const tag of labels.values())tagCount.set(tag.handle,(tagCount.get(tag.handle)??0)+1);
   const otherLabels=new Set(v.unknownLabels?.flatMap(l=>l.region?[JSON.stringify(l.region.rings)]:[]));
   const spaces=boundaries.flatMap((group,boundary)=>group.map(tag=>{
     const handles=[tag.handle];
@@ -137,6 +139,7 @@ function level(v:DrawingView){
     const region=tag.region;
     const envelope=tag.room;
     const flags:string[]=[];
+    if(!tag.handle||tagCount.get(tag.handle)!==1)flags.push('Ambiguous CAD room handle');
     if(group.length>1||tag.region&&otherLabels.has(JSON.stringify(tag.region.rings)))flags.push(tag.compartment?'Separate fixture zone · shared area':'Shared outline');
     if(tag.textPoint&&!tag.jambVerified)flags.push('Check outline recovered from tag alone');
     const owners=units.filter(u=>handles.some(h=>u.rooms.includes(h)));
@@ -247,7 +250,7 @@ function level(v:DrawingView){
     }
     const row=room?.requirements[index];
     const centered=!mark.strokeCenter||(room&&contains(room,mark.strokeCenter));
-    if(!room||!row||!centered||!checksOk||!floorTransform||!openContact&&(!room.region||room.region.supplemental||
+    if(!room||tagCount.get(room.handles[0]!)!==1||!row||!centered||!checksOk||!floorTransform||!openContact&&(!room.region||room.region.supplemental||
         room.region.doors.some(uncertainDoor)||!room.region.walls.length||!contains(room,room.labelPoint))){
       if(row)row.candidates.push(mark.code+' · '+mark.handle);
       unassigned.push(mark.handle);
@@ -322,8 +325,61 @@ function compare(a:Level,b:Level){
     const fits=modes.filter(([i,j])=>sameRing(x,y.map(p=>({x:c.x+i*(p.x-d.x),y:c.y+j*(p.y-d.y)}))));
     if(fits.length)repeats.push(u.handle+' ↔ '+v.handle+' · '+(fits.length>1?'orientation ambiguous':fits[0]![0]===1&&fits[0]![1]===1?'translated':'mirrored'));
   }
-  return {from:a.title,to:b.title,registered,candidate,pairs,repeats,
-    unmatched:left.length+right.length-2*pairs.length,checked:registered&&a.checksOk&&b.checksOk};
+  const checked=registered&&a.checksOk&&b.checksOk;
+  // Only compare like spaces with unique complete outlines on a common grid.
+  const eligible=(l:Level)=>l.spaces.filter(r=>!r.flags.length&&!r.kind&&r.region?.rings.length===1)
+    .map(r=>({room:r,points:r.outline.map(p=>world(l,p))}));
+  const roomsA=checked?eligible(a):[],roomsB=checked?eligible(b):[];
+  const matches=new Map<string,string[]>(),reverse=new Map<string,number>();
+  // Index the lower-left extent, then compare every vertex. Neighbor cells
+  // prevent a bucket edge from rejecting an otherwise valid 2 mm match.
+  function cell(r:typeof roomsA[number]){
+    const [x,y]=r.points.reduce(([x,y],p)=>[Math.min(x,p.x),Math.min(y,p.y)] as const,
+      [Infinity,Infinity] as readonly [number,number]);
+    return [Math.floor(x/tolerance),Math.floor(y/tolerance)] as const;
+  }
+  const buckets=new Map<string,typeof roomsB>();
+  for(const r of roomsB){
+    const key=cell(r).join(',');
+    const group=buckets.get(key)??[];
+    group.push(r);buckets.set(key,group);
+  }
+  function nearby(r:typeof roomsA[number]){
+    const [x,y]=cell(r);
+    return [-1,0,1].flatMap(dx=>[-1,0,1].flatMap(dy=>buckets.get([x+dx,y+dy].join(','))??[]));
+  }
+  for(const x of roomsA)for(const y of nearby(x)){
+    if(x.room.name.trim().toUpperCase()!==y.room.name.trim().toUpperCase()||
+      !sameRing(x.points,y.points))continue;
+    const l=x.room.handles[0]!,r=y.room.handles[0]!;
+    matches.set(l,[...(matches.get(l)??[]),r]);
+    reverse.set(r,(reverse.get(r)??0)+1);
+  }
+  function inventory(l:Level){
+    const result=new Map<string,Map<string,number>>();
+    for(const x of l.assignments){
+      if(x.held)continue;
+      const group=result.get(x.owner)??new Map<string,number>();
+      const code=x.trade+' / '+x.code;
+      group.set(code,(group.get(code)??0)+1);
+      result.set(x.owner,group);
+    }
+    return result;
+  }
+  const first=inventory(a),second=inventory(b);
+  const roomPairs=[...matches].flatMap(([from,targets])=>{
+    const to=targets[0]!;
+    if(targets.length!==1||reverse.get(to)!==1)return [];
+    const x=first.get(from),y=second.get(to);
+    const codes=new Set([...(x?.keys()??[]),...(y?.keys()??[])]);
+    const differences=[...codes].flatMap(code=>{
+      const left=x?.get(code)??0,right=y?.get(code)??0;
+      return left===right?[]:[{code,left,right}];
+    });
+    return [{from,to,differences}];
+  });
+  return {roomPairs,fromId:a.id,toId:b.id,from:a.title,to:b.title,registered,candidate,pairs,repeats,
+    unmatched:left.length+right.length-2*pairs.length,checked};
 }
 export function assemble(views:DrawingView[]){
   const levels=[...new Map(views.map(v=>{const l=level(v);return [l.id,l] as const})).values()];
@@ -341,7 +397,7 @@ export function assemble(views:DrawingView[]){
       matches.every(m=>m.length===1);
     const elevations=floors.map(v=>v.z);
     const hasLevels=elevations.every(z=>z!==undefined)&&new Set(elevations).size===floors.length;
-    return {floor:l.title,source:s.handles,aligned,hasLevels};
+    return {levelId:l.id,floor:l.title,source:s.handles,aligned,hasLevels};
   }));
   return {levels,floors,comparisons,questions,shafts,hold:true as const};
 }

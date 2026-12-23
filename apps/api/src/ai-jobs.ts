@@ -1,3 +1,4 @@
+import { floorBoundary } from '../../../src/domain/ai-drafting.ts';
 import {createCanvas,loadImage} from '@napi-rs/canvas';
 import { scanFixtures } from './plan-dwg.ts';
 import { insideFloor, scanFloor, fixturePosition, maxAutoFixtures, withinFixtureTolerance, overlapsFixture } from '../../../src/domain/auto-fixtures.ts';
@@ -72,7 +73,7 @@ export async function currentAiPin(db: Connection, floor: typeof floors.$inferSe
   const fingerprint = rules.length ? createHash('sha256').update(scope.fingerprint)
     .update(JSON.stringify(ruleVersions)).digest('hex') : scope.fingerprint;
   return {
-    sharedSheet:linked.length>1,
+    sharedSheet:linked.length>1, boundaryVersion:floorBoundary(floor).version,
     ...(plan.dwg ? {cad:{sha:plan.dwg,layout:plan.sheets?.[plan.page-1]?.layout??''}} : {}),
     ...source, mappingVersion: floor.mappingVersion, baseRevision: revision?.number ?? 0, calibrationId: verified?.id ?? null,
     calibration, widthPoints: plan.widthPoints, heightPoints: plan.heightPoints, model: runtime.provider.model, release: runtime.release,
@@ -81,7 +82,7 @@ export async function currentAiPin(db: Connection, floor: typeof floors.$inferSe
 }
 
 export function sameAiPin(a: DraftingPin, b: DraftingPin | null) {
-  return b !== null && (!a.auto || (Boolean(a.sharedSheet)===Boolean(b.sharedSheet) && (!b.sharedSheet || !!a.area) && a.cad?.sha===b.cad?.sha && a.cad?.layout===b.cad?.layout)) && a.baseRevision === b.baseRevision && a.mappingVersion === b.mappingVersion &&
+  return b !== null && (!a.auto || (Boolean(a.sharedSheet)===Boolean(b.sharedSheet) && (!b.sharedSheet || (!!a.area && (a.boundaryVersion??0)===(b.boundaryVersion??0))) && a.cad?.sha===b.cad?.sha && a.cad?.layout===b.cad?.layout)) && a.baseRevision === b.baseRevision && a.mappingVersion === b.mappingVersion &&
     a.calibrationId === b.calibrationId && a.sourcePageId === b.sourcePageId && a.sourceVersion === b.sourceVersion &&
     a.checksum === b.checksum && a.widthPoints === b.widthPoints && a.heightPoints === b.heightPoints &&
     a.model === b.model && a.release === b.release &&
@@ -231,7 +232,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
         const bytes=await storage.read(`plans/projects/${floor.projectId}/cad/${cad.sha}.dwg`);
         if(!bytes||createHash('sha256').update(bytes).digest('hex')!==cad.sha)
           throw new AiProviderError('DWG checksum mismatch. Verify the source before running detection.');
-        const native=await scanFixtures(bytes,cad.sha).catch((error:unknown)=>{
+        const native=await scanFixtures(bytes,cad.sha,plan.sheets?.[plan.page-1]).catch((error:unknown)=>{
           if(error instanceof RequestError)throw new AiProviderError(error.message,error.statusCode===503);
           if(error instanceof z.ZodError)throw new AiProviderError('DWG symbol data could not be validated. Check the exported symbol geometry.');
           throw new AiProviderError('DWG extraction was interrupted before AI analysis.',true);

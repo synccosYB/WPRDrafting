@@ -1,19 +1,22 @@
+import {connectionEvidence} from './building-intelligence.ts';
 import {sizeMains,type SizingInput} from './main-sizing.ts';
 import {demandReview} from './demand.ts';
 import {domesticPlan,domesticRules,type RoomLabel} from './domestic.ts';
 import {verticalPlan,type Envelope} from './vertical.ts';
 import type {Answers,PreviewPoints} from './trade-routing.ts';
 import {copperReview} from './fabrication.ts';
-import {proposeRoutes} from './trade-routing.ts';
+import {coordinateRoutes} from './route-coordination.ts';
+import type {proposeRoutes} from './trade-routing.ts';
 export type XY={x:number;y:number};
 export type Geometry={
   layout:string;mmPerPoint:number;wallHandles?:string[];walls:[XY,XY][];skipped:number;
   marks:{trade:string;code:string;point:XY;strokeCenter?:XY;handle:string;source:string;mode:'block'|'concept'}[];
 };
-export const trades=['P','M','E','FP'] as const;
-const names:Record<string,string>={WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
+import {trades} from './architecture.ts';
+export {trades};
+export const names:Record<string,string>={SS:'Sanitary stack',VS:'Vent stack',ST:'Storm leader',RD:'Roof drain',SW:'Lighting switch',FS:'Fire service',FR:'Fire riser',DW:'Dishwasher',WM:'Washing machine',WH:'Water heater',RA:'Return air',FC:'Fan coil',EF:'Exhaust fan',XF:'Transformer',WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[],supply?:XY,sizing:SizingInput={sheet:'',groups:{}}){
+export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[],supply?:XY,sizing:SizingInput={sheet:'',groups:{}},coordinated?:ReturnType<typeof coordinateRoutes>){
   const trade=trades[index];
   if(!trade||sheet.layout!==g.layout||!Number.isFinite(g.mmPerPoint)||g.mmPerPoint<=0)throw Error('Invalid drawing frame');
   const marks=g.marks.filter(m=>m.trade===trade);
@@ -33,7 +36,21 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   note({x:left,y:top-35},header,8,'QA');
   note({x:left,y:top-22},sheet.sha+' / '+sheet.layout,6,'QA');
   const base=g.walls.map(([a,b])=>line(a,b,'A-WALL-REF')).join('');
-  const routing=proposeRoutes(g,trade,answers,preview);
+  const floor=coordinated??coordinateRoutes(g,answers,preview);
+  const networks=floor.sheets[index]!.networks;
+  const clashes=floor.summary.contacts.filter(c=>c.pair.includes(trade));
+  const primary=networks[0]!.route;
+  const routing={
+    ...primary,
+    name:networks.map(n=>n.route.name).join(' / '),
+    branches:networks.flatMap(({id,route})=>route.branches.map(b=>({...b,service:id}))),
+    skipped:primary.skipped.filter(h=>networks.every(n=>n.route.skipped.includes(h))),
+    omitted:networks.flatMap(({id,route})=>route.omitted.map(h=>id+' '+h)),
+    holds:networks.flatMap(({route})=>route.holds.map(h=>route.name+' · '+h)),
+    conflicts:networks.reduce((sum,n)=>sum+n.route.conflicts,0),
+    applied:networks.flatMap(n=>n.route.applied),
+    suggested:networks.flatMap(n=>n.route.suggested)
+  };
   const annotations=routing.applied.map((key,i)=>{
     const answer=answers[key]!;
     const point={x:answer.xMm/g.mmPerPoint,y:-answer.yMm/g.mmPerPoint};
@@ -44,13 +61,13 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
     note(point,text,5,trade+'-REVIEW');
     return '<g><title>'+escapeXml(text)+'</title><circle cx="'+point.x+'" cy="'+point.y+'" r="8" fill="none" stroke="#6b28ad" stroke-width="2"/><text x="'+(point.x+9)+'" y="'+(point.y+9)+'" font-size="6">'+escapeXml(text)+'</text></g>';
   }).join('');
-  const fabrication=trade==='P'?copperReview(routing,g.mmPerPoint,marks):null;
+  const fabrication=trade==='P'?copperReview(primary,g.mmPerPoint,marks):null;
   const vertical=fabrication?verticalPlan(fabrication,g.mmPerPoint,envelope):[];
   const domestic=fabrication?domesticPlan(fabrication,vertical,g.layout,labels,envelope.slab):null;
-  const demand=fabrication&&domestic?demandReview(domestic,fabrication,marks,routing.suggested.length?{
-    terminals:routing.branches.flatMap(b=>[b.points[0]!,b.points.at(-1)!]),...(supply?{point:supply}:{})
+  const demand=fabrication&&domestic?demandReview(domestic,fabrication,marks,primary.suggested.length?{
+    terminals:primary.branches.flatMap(b=>[b.points[0]!,b.points.at(-1)!]),...(supply?{point:supply}:{})
   }:undefined):null;
-  const mains=demand&&domestic?sizeMains(demand,domestic,routing,marks,sizing):null;
+  const mains=demand&&domestic?sizeMains(demand,domestic,primary,marks,sizing):null;
   const mainRows=new Map(mains?.spans.map(row=>[row.id,row]));
   let teeSymbols="";
   if(mains){
@@ -124,18 +141,47 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
       teeSymbols+='<circle cx="'+m.point.x+'" cy="'+m.point.y+'" r="8" fill="none" stroke="#16796d" stroke-width="1.6"><title>'+escapeXml(label)+'</title></circle>';
     }
   }
-  const checks=connectionChecks(g,routing);
-  const routeTitle=routing.name+' / schematic only / '+routing.holds.join(' ');
+  const checks=networks.flatMap(({id,route})=>connectionChecks(g,route).map(c=>({...c,service:id})));
+  const routeTitle=routing.name+' / schematic only / '+checks.length+' path holds';
   note({x:left,y:top-10},routeTitle,6,'QA');
-  const routes=routing.branches.map(b=>{
-    const layer=trade+(b.approvedOpening?'-ROUTE-OPENING-REVIEW':b.crossings.length?'-ROUTE-CONFLICT':b.nearWallMm!==undefined?'-ROUTE-HOLD':'-ROUTE-QA');
-    const path=b.points.slice(1).map((p,i)=>line(b.points[i]!,p,layer)).join('');
+  // Emit shared trunks once per service in both SVG and DXF. Draw the
+  // most restrictive status first so an overlapping run cannot clear it.
+  const spans=new Map<string,[number,number][]>();
+  const diagonals=new Set<string>();
+  function segment(a:XY,b:XY,id:string,layer:string){
+    const horizontal=a.y===b.y;
+    if(!horizontal&&a.x!==b.x){
+      const key=id+JSON.stringify([a,b].map(p=>[p.x,p.y]).sort());
+      if(diagonals.has(key))return '';
+      diagonals.add(key);
+      return line(a,b,layer);
+    }
+    const key=id+(horizontal?' H '+a.y:' V '+a.x);
+    const parts=spans.get(key)??[];
+    const x=horizontal?a.x:a.y,y=horizontal?b.x:b.y;
+    const lo=Math.min(x,y),hi=Math.max(x,y);
+    const point=(v:number)=>horizontal?{x:v,y:a.y}:{x:a.x,y:v};
+    let cursor=lo,path='';
+    for(const [start,end] of parts){
+      if(cursor>=hi)break;
+      if(start>cursor)path+=line(point(cursor),point(Math.min(start,hi)),layer);
+      cursor=Math.max(cursor,end);
+    }
+    if(cursor<hi)path+=line(point(cursor),point(hi),layer);
+    parts.push([lo,hi]);
+    spans.set(key,parts.sort((u,v)=>u[0]-v[0]));
+    return path;
+  }
+  const severity=(b:typeof routing.branches[number])=>b.crossings.length?2:b.nearWallMm!==undefined?1:0;
+  const routes=[...routing.branches].sort((a,b)=>severity(b)-severity(a)).map(b=>{
+    const layer=b.service+(b.approvedOpening?'-ROUTE-OPENING-REVIEW':b.crossings.length?'-ROUTE-CONFLICT':b.nearWallMm!==undefined?'-ROUTE-HOLD':'-ROUTE-QA');
+    const path=b.points.slice(1).map((p,i)=>segment(b.points[i]!,p,b.service,layer)).join('');
     const flags=b.crossings.map(p=>{
-      const x=line({x:p.x-3,y:p.y-3},{x:p.x+3,y:p.y+3},trade+'-CHECK')+
-        line({x:p.x-3,y:p.y+3},{x:p.x+3,y:p.y-3},trade+'-CHECK');
+      const x=line({x:p.x-3,y:p.y-3},{x:p.x+3,y:p.y+3},b.service+'-CHECK')+
+        line({x:p.x-3,y:p.y+3},{x:p.x+3,y:p.y-3},b.service+'-CHECK');
       return '<path d="'+x+'" stroke="#bc1635" stroke-width="1.6"/>';
     }).join('');
-    return '<g><title>'+escapeXml(b.from+' to '+b.to)+'</title><path fill="none" stroke="'+(b.crossings.length?'#bc1635':b.nearWallMm!==undefined?'#962eba':'#007367')+'" stroke-width="1.7" stroke-dasharray="6 3" d="'+path+'"/>'+flags+'</g>';
+    return '<g><title>'+escapeXml(b.service+' '+b.from+' to '+b.to)+'</title><path fill="none" stroke="'+(b.crossings.length?'#bc1635':b.nearWallMm!==undefined?'#962eba':'#007367')+'" stroke-width="1.7" stroke-dasharray="6 3" d="'+path+'"/>'+flags+'</g>';
   }).join('');
   const symbols=marks.map(m=>{
     const {x,y}=m.point,layer=trade+'-'+m.mode.toUpperCase()+'-'+m.code;
@@ -158,11 +204,24 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
     cad.push('999',m.handle.replace(/[^a-zA-Z0-9]/g,''));
     return '<g fill="'+pen+'"><title>'+escapeXml([names[m.code],m.mode,m.handle,m.source].join(' / '))+'</title><path d="'+d+'" fill="white" stroke="'+pen+'" stroke-width="1.3"/><text x="'+(x+7)+'" y="'+(y-4)+'" font-size="6" font-weight="bold">'+escapeXml(m.code)+'</text></g>';
   }).join('');
+  const markers=clashes.map(({point:p,key,paths})=>{
+    const layer=trade+'-COORDINATION-HOLD';
+    const vertices=[{x:p.x-7,y:p.y},{x:p.x,y:p.y-7},{x:p.x+7,y:p.y},{x:p.x,y:p.y+7}];
+    const d=vertices.map((v,i)=>line(v,vertices[(i+1)%4]!,layer)).join('');
+    note({x:p.x+8,y:p.y+8},key,7,layer);
+    return '<g><title>'+escapeXml(paths.join(' / '))+'</title><path d="'+d+'" stroke="#b24200" stroke-width="2" fill="none"/><text x="'+(p.x+8)+'" y="'+(p.y+8)+'" font-size="7" fill="#94341d">'+key+'</text></g>';
+  }).join('');
   cad.push('0','ENDSEC','0','EOF');
   const legend=[...new Set(marks.map(m=>m.code+' '+names[m.code]))].join('   /   ');
-  const frame=[left-20,top-55,width,height+55] as const;
-  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+frame.join(' ')+'" font-family="sans-serif"><rect x="'+(left-20)+'" y="'+(top-55)+'" width="'+width+'" height="'+(height+55)+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+teeSymbols+annotations+'</svg>';
-  return {checks,...(fabrication?{vertical,domestic,demand,mains,frame}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
+  const extent=routing.branches.flatMap(b=>b.points);
+  let x0=left-20,y0=top-55,x1=x0+width,y1=y0+height+55;
+  for(const p of extent){
+    x0=Math.min(x0,p.x-20);x1=Math.max(x1,p.x+36);
+    y0=Math.min(y0,p.y-20);y1=Math.max(y1,p.y+20);
+  }
+  const frame=[x0,y0,x1-x0,y1-y0] as const;
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+frame.join(' ')+'" font-family="sans-serif"><rect x="'+x0+'" y="'+y0+'" width="'+frame[2]+'" height="'+frame[3]+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+teeSymbols+annotations+markers+'</svg>';
+  return {networks,checks,...(fabrication?{vertical,domestic,demand,mains,frame}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
 }
 
 // Every hold references the selected drawing's handles and local sheet frame.
@@ -188,7 +247,7 @@ function connectionChecks(g:Geometry,r:ReturnType<typeof proposeRoutes>){
 }
 
 type Floor=ReturnType<typeof import('./dwg-building.ts').assemble>['levels'][number];
-function drawable(g:Floor['source']['geometry']):g is NonNullable<Floor['source']['geometry']>&Geometry{
+export function drawable(g:Floor['source']['geometry']):g is NonNullable<Floor['source']['geometry']>&Geometry{
   if(!g||!('layout' in g)||typeof g.layout!=='string'||!('skipped' in g)||typeof g.skipped!=='number')return false;
   const valid=(p:XY)=>Number.isFinite(p.x)&&Number.isFinite(p.y);
   return !!g.marks&&g.marks.every(m=>('source' in m)&&typeof m.source==='string'&&
@@ -197,41 +256,87 @@ function drawable(g:Floor['source']['geometry']):g is NonNullable<Floor['source'
 
 // Only the current scanned view and saved answers enter this batch. Local
 // simulations and proposed equipment choices stay in the interactive editor.
-export function preliminarySet(level:Floor,answers:Answers={},revision=0){
+export function prepareDraft(level:Floor,answers:Answers={},revision=0){
   const {sheet,geometry:g,areas}=level.source;
   if(!level.checksOk||!level.floorTransform||!drawable(g)||sheet.layout!==g.layout||
      !sheet.sha||!g.title||!g.viewport)return null;
   const labels=areas.flatMap(a=>a.evidence);
-  const drawings=trades.map((trade,i)=>{
-    const plan=drawTrade(g,i,sheet,answers,revision,{},{},labels);
+  const coordinated=coordinateRoutes(g,answers);
+  function stage(i:number){
+    const trade=trades[i]!;
+    if(!drawable(g))return null;
+    const plan=drawTrade(g,i,sheet,answers,revision,{},{},labels,undefined,undefined,coordinated);
     if(!plan)return null;
     const physical=plan.marks.filter(m=>m.mode==='block');
     const owners=level.assignments.filter(a=>a.trade===trade&&!a.held);
     const summary=physical.length+' CAD blocks · '+(plan.marks.length-physical.length)+' concepts · '+
       plan.routing.branches.length+' paths · '+plan.checks.length+' path holds';
-    return {plan,summary,assigned:owners.length,physical:physical.length};
-  });
+    const evidence=plan.networks.map(({id,route})=>({
+      id,name:route.name,paths:route.branches.length,
+      ...connectionEvidence(g,trade,answers,{...route,skipped:[]},id)
+    }));
+    const connections={
+      roots:evidence.flatMap(s=>s.roots.map(h=>s.id+' '+h)),
+      source:'service source',
+      terminals:evidence.flatMap(s=>s.terminals.map(t=>({...t,service:s.id,cad:t.handle,handle:s.id+' '+t.handle}))),
+      outside:plan.routing.skipped.filter(h=>physical.some(m=>m.handle===h))
+    };
+    const services=evidence.map(({id,name,paths,source,roots,terminals})=>({
+      id,name,paths,source,sources:roots.length,total:terminals.length,gaps:terminals.filter(t=>!t.linked).length
+    }));
+    return {plan,summary,assigned:owners.length,physical:physical.length,connections,services};
+  }
   const checks=g.building!.checks;
-  return {drawings,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
+  return {stage,coordination:coordinated.summary,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
     sha:sheet.sha,checked:checks.length,maxError:Math.max(...checks.map(c=>c.delta!)),
     heldRooms:level.spaces.filter(s=>s.flags.length).length,unassigned:level.unassigned.length,
     candidates:level.assignments.filter(a=>a.held).length,hold:true as const};
 }
 
-export function preliminaryHtml(set:NonNullable<ReturnType<typeof preliminarySet>>){
+export function preliminarySet(level:Floor,answers:Answers={},revision=0){
+  const prepared=prepareDraft(level,answers,revision);
+  if(!prepared)return null;
+  const {stage,...header}=prepared;
+  return {...header,drawings:trades.map((_,i)=>stage(i))};
+}
+type Generated=NonNullable<ReturnType<typeof preliminarySet>>;
+type Item=NonNullable<Generated['drawings'][number]>;
+export type DraftStage=Omit<Item,'plan'> & {plan:Pick<Item['plan'],'checks'|'trade'|'svg'|'dxf'|'legend'> & {
+  routing:Pick<Item['plan']['routing'],'name'|'holds'>}} | null;
+export type DraftPackage=Omit<Generated,'drawings'> & {drawings:DraftStage[];
+  studies?:import('./engineering.ts').Study[];
+  schedule?:ReturnType<typeof import('./route-engineering.ts').sizingSchedule>};
+export function compactStage(item:Item|null):DraftStage{
+  if(!item)return null;
+  const {plan,...metadata}=item;
+  const {checks,trade,svg,dxf,legend,routing}=plan;
+  return {...metadata,plan:{checks,trade,svg,dxf,legend,routing:{name:routing.name,holds:routing.holds}}};
+}
+
+export function preliminaryHtml(set:DraftPackage){
   const source=escapeXml(set.source);
   const pages=set.drawings.map((item,i)=>{
-    if(!item)return '<article><h1>'+trades[i]+' · No supported symbols</h1><p>'+source+' · Held</p></article>';
-    const {plan,summary,assigned,physical}=item;
+    if(!item)return '<article><h1>'+trades[i]+' · Missing or ambiguous symbols</h1><p>'+source+' · Held</p></article>';
+    const {plan,summary,assigned,physical,connections}=item;
+    const unresolved=connections.terminals.filter(m=>!m.linked).map(m=>m.handle);
+    const links=connections.roots.length+' '+connections.source+' candidates · '+unresolved.length+' unresolved terminals · '+connections.outside.length+' devices outside routing scope';
     return '<article><header><b>WPR DRAFTING &nbsp; / &nbsp; '+plan.trade+'-01</b><strong>PRELIMINARY · NOT FOR CONSTRUCTION</strong></header>'+
       '<h1>'+escapeXml(plan.routing.name)+' <small> / '+source+' · R'+set.revision+'</small></h1>'+
-      '<p>'+summary+' · '+assigned+' of '+physical+' CAD blocks assigned to rooms</p>'+
+      '<p>'+summary+' · '+assigned+' of '+physical+' CAD blocks assigned to rooms</p><p>'+escapeXml(links)+'</p>'+
       '<p class="warning">'+escapeXml(plan.routing.holds.join(' '))+'</p><div class="plan">'+plan.svg+'</div><footer><b>Blue</b> CAD origin · <b>Orange</b> concept · Dashed paths unverified · Red wall contact · Purple within 2 mm<br>'+
       escapeXml(plan.legend)+'<br>'+set.checked+' dimensions · Maximum deviation '+set.maxError.toFixed(3)+' mm · '+set.heldRooms+' room holds · '+set.candidates+' candidates · '+set.unassigned+' unresolved blocks across this floor.'+
       '<br>Partial wall reference. Verify sizing, coverage, elevations, openings and independent coordinates. Do not scale from print.</footer>'+
+      (set.schedule?'<details><summary>Room sizing · preliminary plan lengths only</summary>'+
+        set.schedule.filter(row=>row.trade===plan.trade).map(row=>'<p><b>'+escapeXml(row.room+' · CAD '+row.handle+' · R'+row.revision+' · '+row.reference)+'</b><br>'+
+          escapeXml(row.checks.join(' · ')||'Review sizing proposal')+'<br>'+
+          Object.entries(row.values).map(([k,n])=>escapeXml(k)+' '+Number(n.toPrecision(7))).join('<br>')+'</p>').join('')+'</details>':'')+
+      '<details><summary>Plan coordination · check elevations and physical clearances</summary>'+
+      (set.coordination.incomplete?'<p>Incomplete coordination. Review all routes.</p>':'')+
+      set.coordination.contacts.filter(c=>c.pair.includes(plan.trade)).map(c=>'<p>'+c.key+' · '+escapeXml(c.paths.join(' / '))+' · '+c.gapMm.toFixed(3)+' mm</p>').join('')+
+      '</details>'+
       '<details><summary>Routing evidence and holds</summary><p>'+escapeXml(plan.routing.holds.join(' '))+'</p>'+
-      plan.checks.map(c=>'<p>'+escapeXml(c.from+' → '+c.to+' · '+c.need)+'</p>').join('')+
-      '<p>Outside routing scope · '+escapeXml(plan.routing.skipped.join(', ')||'None')+'</p><p>Source SHA-256 · '+escapeXml(set.sha)+'</p></details></article>';
+      plan.checks.map(c=>'<p>'+escapeXml(c.service+' '+c.from+' → '+c.to+' · '+c.need)+'</p>').join('')+
+      '<p>Outside routing scope · '+escapeXml(connections.outside.join(', ')||'None')+'</p><p>Source SHA-256 · '+escapeXml(set.sha)+'</p></details></article>';
   });
   return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WPR · '+source+'</title><style>'+
     '*{box-sizing:border-box}body{background:#eaf0f4;color:#122d42;font:15px/1.45 system-ui;margin:0}article{max-width:1450px;margin:18px auto;background:white;padding:2.4%;overflow-wrap:anywhere}header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;border-bottom:2px solid;padding-bottom:8px}strong,.warning{color:#962d24}small{font-size:14px;font-weight:400}h1{font-size:24px;margin:10px 0}p{margin:5px 0}.plan{overflow:auto;border:1px solid #cad5dd}svg{display:block;width:100%;min-width:880px}footer,details{font-size:13px;margin-top:12px}summary{cursor:pointer;color:#055968}'+

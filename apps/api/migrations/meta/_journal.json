@@ -232,6 +232,20 @@
       "when": 1797292800032,
       "tag": "0032_engineering",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797292800033,
+      "tag": "0033_fixture_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797292800034,
+      "tag": "0034_draft_runs",
+      "breakpoints": true
     }
   ]
 }

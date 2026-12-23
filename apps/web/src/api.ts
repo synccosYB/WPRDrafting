@@ -37,7 +37,7 @@ export function useWrite() {
   const active = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  async function run<T>(path: string, body: Record<string, unknown>, onSuccess: (data: T) => void) {
+  async function run<T>(path: string, body: Record<string, unknown>, onSuccess: (data: T) => void, keepalive=false) {
     if (active.current) return;
     const payload = JSON.stringify([path, body]);
     if (history.current?.payload !== payload) history.current = { payload, requestId: crypto.randomUUID() };
@@ -46,7 +46,7 @@ export function useWrite() {
     setError('');
     try {
       const result = await api<T>(path, {
-        method: 'POST',
+        method: 'POST', keepalive,
         headers: { 'X-WPR-Request': '1', 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...body, requestId: history.current.requestId }),
       });

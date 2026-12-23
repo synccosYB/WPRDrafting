@@ -12,7 +12,7 @@ const distance = (a:Point,b:Point) => Math.hypot(a.x-b.x,a.y-b.y);
 export function withinFixtureTolerance(a:Point,b:Point) {
   return distance(a,b) <= acceptanceToleranceMm;
 }
-export function fixturePosition(pin:DraftingPin,f:FixtureSuggestion) {
+export function fixturePosition(pin:Pick<DraftingPin,"widthPoints"|"heightPoints"|"calibration">,f:FixtureSuggestion) {
   return sheetToWorld({x:f.point.x*pin.widthPoints,y:f.point.y*pin.heightPoints},pin.calibration);
 }
 export function overlapsFixture(objects:readonly DrawingObject[],point:Point,except?:string) {

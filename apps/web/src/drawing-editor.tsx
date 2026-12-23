@@ -11,7 +11,7 @@ import { effectiveLayout } from '../../../src/domain/risers.ts';
 import { RiserWorkspace, useRiserWorkspace } from './riser-workspace.tsx';
 import { HeatingSystemControl } from './heating-system.tsx';
 import { AiDrafting } from './ai-drafting.tsx';
-import { useLoad, useWrite } from './api.ts';
+import { api, useLoad, useWrite } from './api.ts';
 import { DrawingCanvas } from './drawing-canvas.tsx';
 import { editablePoint } from './drawing-geometry.ts';
 import type { Mark, Tool } from './drawing-geometry.ts';
@@ -93,7 +93,8 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
   const [history, setHistory] = useState<History>(compatible ? { edits: reopened.edits, redo: reopened.redo } : emptyHistory);
   const [tool, setTool] = useState<Tool>('select');
   const [discipline, setDiscipline] = useState<DrawingObject['discipline']>('Plumbing');
-  const [anchor, setAnchor] = useState<Point | null>(null);
+  // A run follows the actual last segment, including inspector edits.
+  const [lineStart, setAnchor] = useState<Point | string | null>(null);
   const [cursor, setCursor] = useState<Point | null>(null);
   const [selected, setSelected] = useState('');
   const [inspectorWidth, setInspectorWidth] = useState(340);
@@ -158,12 +159,37 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
     });
   }
 
+  // Setup opens separately so local work stays mounted. Never edit risers
+  // against an old transform after a grid migration.
+  const gridChanged=!!gridFloor && (gridFloor.calibrationId!==session.calibrationId ||
+    gridFloor.mappingVersion!==session.mapping.version);
+  const [gridError,setGridError]=useState('');
+  useEffect(()=>{
+    if(!riserOpen || !gridChanged || packageDraft || unsynced || stale || write.busy || autosave.busy)return;
+    const controller=new AbortController();
+    setRiserPick(undefined);
+    setGridError('');
+    void api<DraftSession>(path+'/drawing',{signal:controller.signal}).then(next=>{
+      if(controller.signal.aborted)return;
+      if(next.workingPackage || next.calibrationId!==gridFloor?.calibrationId ||
+          next.mapping.version!==gridFloor?.mappingVersion){
+        setGridError('Drawing changed. Review the latest drawing before placing risers.');
+        return;
+      }
+      setPackageVersion(null);
+      setSession(next);
+      setFitRequest(n=>n+1);
+    }).catch(()=>{if(!controller.signal.aborted)setGridError('Unable to refresh the aligned drawing.');});
+    return ()=>controller.abort();
+  },[riserOpen,gridChanged,gridFloor,packageDraft,unsynced,stale,write.busy,autosave.busy,path]);
   const riserPending=Boolean(gridFloor?.aligned&&riserState?.id&&riserState.id!==base?.riserDraftId&&(riserState.draft.layouts.some(row=>row.floorId===floorId)||base?.riserDraftId));
   const count = history.edits.length + Number(session.pendingCalibration) + Number(Boolean(session.pendingPlot)) + Number(riserPending);
   const draft = useMemo(() => history.edits.length ? buildRevision(base, session.mapping, {
     baseRevision: base?.number ?? 0, mappingVersion: session.mapping.version, edits: history.edits,
   }) : base, [base, history.edits, session.mapping]);
   const objects = draft?.objects ?? emptyObjects;
+  const continuing = typeof lineStart === 'string';
+  const anchor = continuing ? objects.find(o=>o.id===lineStart)?.points.at(-1) ?? null : lineStart;
   const visible = useMemo(() => objects.filter((object) => !layers.hidden.has(object.discipline)), [objects, layers.hidden]);
   const active = objects.find((object) => object.id === selected);
   const underlay = draft?.underlay ?? defaultUnderlay;
@@ -221,6 +247,7 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
 
   function showTab(next: Tab) {
     if (next === tab) return;
+    if (next !== 'object' && tool==='pipe') chooseTool('select');
     if (next === 'risers') { measure(false); setAnchor(null); setTool('select'); riserWorkspace.reload(); }
     if (next === 'ai' && assist === 'fixtures') setAiVisited(true);
     setRiserPick(undefined);
@@ -286,15 +313,17 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
     append({ type: 'add', object });
     selectObject(object.id);
     side.current?.scrollTo(0, 0);
-    setAnchor(null);
+    setAnchor(kind==='pipe' ? object.id : null);
+    setCursor(null);
   }
 
   function place(point: Point, start?: Point) {
     if (write.busy || tool === 'select' || tool === 'pan') return;
     if (!isLine(tool)) draw(tool, [point]);
-    else if (anchor) draw(tool, [start ?? anchor, point]);
+    else if (anchor) draw(tool, [continuing ? anchor : start ?? anchor, point]);
     else {
       setAnchor(point);
+      setCursor(null);
       setFeedback('');
     }
   }
@@ -306,6 +335,7 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
 
   function remove() {
     if (!active || write.busy) return;
+    if (active.id===lineStart) setAnchor(null);
     append({ type: 'delete', id: active.id });
     setSelected('');
   }
@@ -354,7 +384,7 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
   }
 
   function save() {
-    if (!count || write.busy || autosave.busy || riserWorkspace.busy || stale || anchor || riserPick) return;
+    if (!count || write.busy || autosave.busy || riserWorkspace.busy || stale || gridChanged || anchor || riserPick) return;
     const review = aiActive && aiStage ? {
       jobId: aiStage.jobId, review: {
         ...aiStage.review,
@@ -386,6 +416,7 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
     if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement ||
         (target instanceof HTMLElement && target.isContentEditable)) return;
     if (event.key === 'Escape') {
+      if (tool==='pipe') { chooseTool('select'); return; }
       setPickingRiser(false);
       setRiserPick(undefined);
       setAnchor(null);
@@ -402,8 +433,8 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
   const canvasProps = {
     sheetRequest,sharedAnchor,dock,target,picked,inspectFixture,session, objects: visible, marks, underlay, proposals: aiOpen ? aiPreview : undefined, lines: [], snap: layers.snap,
     sanitaryPreview: routingOpen ? sanitaryPreview : studyOpen&&!layers.hidden.has('Plumbing') ? studyPreview : undefined, riser: routingOpen ? riser : undefined,
-    tool: measuring || pickingRiser || riserPick ? 'fixture' as const : tool, frozen: write.busy || riserWorkspace.busy,
-    floorLocked:floorLocked||Boolean(riserPick),fitRequest,riserOverlay: layers.hidden.has('Plumbing')?undefined:riserLayout,
+    tool: measuring || pickingRiser || riserPick ? 'fixture' as const : tool, frozen: write.busy || riserWorkspace.busy || (riserOpen && gridChanged),
+    floorLocked:floorLocked||Boolean(riserPick),fitRequest,riserOverlay: gridChanged || layers.hidden.has('Plumbing')?undefined:riserLayout,
     riserDraft:riserState?.draft, inheritedRiserIds:riserState?.draft.rangeLinks.filter(link=>link.targetFloorId===floorId).map(link=>link.riserId), inheritedRisers: Boolean(riserLayout&&riserLayout.floorId!==floorId),
     selected, anchor:measuring?first:anchor, cursor, setCursor, select: selectObject, place: measuring&&!riserPick&&!pickingRiser?(p:Point,start?:Point)=>{
       if(first){const origin=start??first;readDistance(Math.hypot(p.x-origin.x,p.y-origin.y));startMeasure(null);}
@@ -414,7 +445,7 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
   const confirmed = scaleReady && base?.transform?.status === 'confirmed' && base.mappingVersion === session.mapping.version && !session.pendingCalibration;
   const here = floors.find((floor) => floor.id === floorId);
   const nextNumber = (base?.number ?? 0) + 1;
-  const cannotSave = !count || write.busy || autosave.busy || riserWorkspace.busy || stale || Boolean(anchor) || Boolean(riserPick);
+  const cannotSave = !count || write.busy || autosave.busy || riserWorkspace.busy || stale || gridChanged || Boolean(anchor) || Boolean(riserPick);
   const changes = count + (count === 1 ? ' change' : ' changes');
   const kept = !fingerprint ? count ? changes + ' to save' : base ? 'All changes saved' : 'Nothing drawn yet' :
     autosave.busy ? 'Keeping your draft…' : unsynced ? autosave.error ? 'Draft not kept, ' + changes : 'Keeping your draft…' :
@@ -424,7 +455,8 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
   const placement = !pickingRiser && !riserPick && !measuring && tool !== 'select' && tool !== 'pan';
   const toolName = tools.find(([value]) => value === tool)?.[1].toLowerCase();
   const instruction = placement && isLine(tool)
-    ? anchor ? '2 of 2 · Tap the end point on the plan.' : '1 of 2 · Tap the start point on the plan.'
+    ? tool==='pipe' ? continuing ? 'Tap next bend or finish.' : anchor ? 'Tap the first endpoint.' : 'Tap the pipe start.'
+    : anchor ? '2 of 2 · Tap the end point on the plan.' : '1 of 2 · Tap the start point on the plan.'
     : `Tap the plan to place ${active ? 'another' : 'a'} ${toolName}.`;
   const hint = riserPick ? '' : measuring ? distance !== null ? 'Measured ' + distance.toFixed(2) + ' mm, for reference only' : first ? 'Pick the end point' : 'Pick the start point' :
     tool === 'select' ? 'Click a line or symbol to edit it' : tool === 'pan' ? 'Drag to move the plan' :
@@ -490,9 +522,10 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
         <select className="floor-picker" aria-label="Current floor" value={floorId} onChange={(event) => { const target = event.target.value; event.target.value = floorId; window.location.assign(floorUrl(target)); }}>
           {floors.map((floor) => <option key={floor.id} value={floor.id}>{floor.id === floorId ? session.floorName : floor.name}</option>)}</select>
         <div ref={setDock} className="canvas-dock" />
-        <div className="drawing-status">
+        <div className="drawing-status" data-pipe={tool==="pipe" && Boolean(anchor)}>
           <span className="mono">{cursor ? `X ${cursor.x.toFixed(2)}  Y ${cursor.y.toFixed(2)} mm` : 'X –  Y – mm'}</span>
           <span aria-live="polite">{hint}</span>
+          {tool==='pipe' && anchor && <button type="button" className="text pipe-finish" onClick={()=>chooseTool('select')}>{continuing?'Finish':'Cancel'}</button>}
           {sharedAnchor&&<button className="text" disabled={floorLocked||Boolean(riserPick)} onClick={()=>showSheet(n=>n+1)}>Full sheet</button>}
           <span className="scale-state">{session.pendingPlot ? 'New DWG plot, not saved yet' : riserPending ? 'Riser changes are saved with the next revision' : session.pendingCalibration ? 'New scale, not saved yet' : scaleReady ? 'Scale confirmed' : <a href={path + '/setup?step=3'}>Set the scale</a>}</span>
         </div>
@@ -503,7 +536,7 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
         <div className="editor-panel-body" ref={side}>
           {tab === 'risers' && <>
             <HeatingSystemControl projectId={projectId} readOnly/>
-            {riserState ? <RiserWorkspace setupPath={path+"/setup?step=3&grid=1"} key={riserWorkspace.historyEpoch} state={riserState} floorId={floorId} objects={base?.objects??emptyObjects} apply={riserWorkspace.apply} busy={riserWorkspace.busy} error={riserWorkspace.error} reload={riserWorkspace.reload} locked={floorLocked} setLocked={setFloorLocked}
+            {gridChanged ? <p role="status">{gridError || (packageDraft||stale||unsynced?'Alignment changed. Review pending drawing changes before reloading.':'Refreshing aligned drawing…')}</p> : riserState ? <RiserWorkspace setupPath={path+"/setup?step=3&grid=1"} key={riserWorkspace.historyEpoch} state={riserState} floorId={floorId} objects={base?.objects??emptyObjects} apply={riserWorkspace.apply} busy={riserWorkspace.busy} error={riserWorkspace.error} reload={riserWorkspace.reload} locked={floorLocked} setLocked={setFloorLocked}
               pick={(message,apply)=>{setTool('select');setAnchor(null);setPickingRiser(false);setRiserPick({message,apply});}} /> : <p>{riserWorkspace.error||'Loading risers…'}</p>}
             {gridFloor?.aligned&&<details><summary>Floor actions</summary><div className="actions"><button disabled={floorLocked} onClick={()=>setFitRequest(n=>n+1)}>Fit plan to screen</button>
               <button disabled={riserWorkspace.busy} onClick={()=>{if(window.confirm('Clear this floor’s riser working draft only? Saved drawing revisions remain unchanged.'))riserWorkspace.apply({type:'reset',floorId});}}>Start over</button></div></details>}
@@ -511,16 +544,15 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
           {tab === 'object' && <>
             {placement && <div className="drawing-placement">
               <div className="actions"><h2>New {toolName}</h2>
-                <button type="button" className="text" onClick={() => chooseTool('select')}>{anchor ? 'Stop drawing' : 'Done'}</button>
+                <button type="button" className="text" onClick={() => chooseTool('select')}>{tool==='pipe' && continuing ? 'Finish run' : anchor ? 'Cancel line' : 'Done'}</button>
               </div>
               <div><strong>{instruction}</strong>
-                <div className="subtle">{anchor ? "Choose a different point to finish the line." : active ? `${objectName(active, objects.indexOf(active))} selected. Choose Done to stop drawing.` : 'The completed object will be selected here.'}</div>
+                <div className="subtle">{tool==='pipe' ? continuing ? 'Last segment selected. Each tap adds a connected segment. Escape finishes the run.' : 'Tap each bend in order. Drag to pan.' : anchor ? "Choose a different point to finish the line."  : active ? `${objectName(active, objects.indexOf(active))} selected. Choose Done to stop drawing.` : 'The completed object will be selected here.'}</div>
               </div>
               <label>Drawing discipline<select value={discipline}
                 onChange={(event) => setDiscipline(disciplines.find((item) => item === event.target.value) ?? 'Plumbing')}>
                 {disciplines.map((name) => <option key={name}>{name}</option>)}
               </select></label>
-              {anchor && <button type="button" onClick={() => setAnchor(null)}>Cancel line</button>}
               <details><summary>Enter coordinates</summary>
                 <form className="drawing-fields" onSubmit={(event) => {
                   event.preventDefault();

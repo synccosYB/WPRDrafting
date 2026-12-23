@@ -3,7 +3,7 @@ import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { RequestError } from './accounts.ts';
 import type { Database } from './db.ts';
 import { digest } from './password.ts';
-import { convertDwg } from './plan-dwg.ts';
+import { convertDwg, verifyCadPreview } from './plan-dwg.ts';
 import { indexPlanPdf } from './plan-pdf.ts';
 import type { PlanStorage } from './plan-storage.ts';
 import { planFiles, planPlotVersions, planSets, planSheets } from './schema.ts';
@@ -59,6 +59,7 @@ export async function regenerateDwgPlot(db: Database, storage: PlanStorage,
       indexPlanPdf(regenerated.bytes),
       tx.select().from(planSheets).where(eq(planSheets.planSetId, plan.id)).orderBy(asc(planSheets.page)),
     ]);
+    verifyCadPreview(regenerated.sheets,indexed);
     if (indexed.length !== plan.pageCount || indexed.length !== sheets.length || indexed.some((page, index) =>
       page.page !== sheets[index]!.page || Math.abs(page.widthPoints - sheets[index]!.widthPoints) > 0.001 ||
       Math.abs(page.heightPoints - sheets[index]!.heightPoints) > 0.001)) {

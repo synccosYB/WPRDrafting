@@ -17,6 +17,10 @@ export const inputs={
   supply:'Available pressure at demand · bar',
   ductSpeed:'Design duct velocity limit · m/s',
   circuits:'Usable circuits reserved for this room',
+  sanitarySlope:'Sanitary grade · %',stormSlope:'Storm grade · %',
+  returnAir:'Room return · L/s',exhaustAir:'Room exhaust · L/s',
+  dropRate:'Cable drop including phase and power factor · mV/A/m',dropLimit:'Voltage drop limit · %',
+  fireSpeed:'Fire pipe velocity limit · m/s',
   spacing:'Maximum sprinkler spacing · mm',wallDistance:'Maximum head to wall · mm'
 };
 export type Field=keyof typeof inputs;
@@ -29,9 +33,15 @@ const core:Field[][]=[
   ['coverage','density','remote','coefficient','loss','lift','supply']
 ];
 const decisions:Field[][]=[[],['ductSpeed'],['circuits'],['spacing','wallDistance']];
-export const fields=core.map((keys,i)=>[...keys,...decisions[i]!]);
+export const routeFields:Field[][]=[['sanitarySlope','stormSlope'],['returnAir','exhaustAir'],['dropRate','dropLimit'],['fireSpeed']];
+export const fields=core.map((keys,i)=>[...keys,...decisions[i]!,...routeFields[i]!]);
+export const operatingFlowLabel="Operating flow · L/min";
+export function boreMm(lps:number,speed:number){
+  return 1000*Math.sqrt(4*lps/1000/(Math.PI*speed));
+}
 export function acceptable(k:Field,n:number){
   if(!Object.hasOwn(inputs,k)||!Number.isFinite(n)||n>1e9||n<0)return false;
+  if(k==='dropLimit'||k==='sanitarySlope'||k==='stormSlope')return n>0&&n<100;
   if(k==='circuits')return Number.isSafeInteger(n)&&n>0;
   if(k==='phases')return n===1||n===3;
   if(k==='factor'||k==='pf')return n>0&&n<=1;
@@ -92,7 +102,7 @@ export function engineering(level:Level,room:Room,basis:Basis){
         if(Math.abs(fu-x.row)>1e-9)reasons.push('Provide an exact matching WPR demand row');
         else{
           output['Demand · L/s']=x.flow;
-          output['Minimum bore by velocity · mm']=1000*Math.sqrt(4*x.flow/1000/(Math.PI*x.velocity));
+          output['Minimum bore by velocity · mm']=boreMm(x.flow,x.velocity);
           const speed=4*x.flow*1000/(Math.PI*x.bore**2);
           output['Pipe velocity · m/s']=speed;
           if(speed>x.velocity)reasons.push('Proposed bore exceeds the velocity limit');
@@ -106,7 +116,7 @@ export function engineering(level:Level,room:Room,basis:Basis){
         const supply=Math.max(air,x.outside);
         output['Minimum supply with outdoor air floor · L/s']=supply;
         if(acceptable('ductSpeed',x.ductSpeed))
-          output['Minimum round duct inside diameter · mm']=Math.ceil(1000*Math.sqrt(4*supply/1000/(Math.PI*x.ductSpeed)));
+          output['Minimum round duct inside diameter · mm']=Math.ceil(boreMm(supply,x.ductSpeed));
       }
       if(i===2){
         const load=x.watts*x.factor;
@@ -126,7 +136,7 @@ export function engineering(level:Level,room:Room,basis:Basis){
         const pressure=(flow/x.coefficient)**2;
         if(area)output['Minimum heads by area only']=Math.ceil(area/x.coverage);
         output['Flow per head at area limit · L/min']=flow;
-        output['Operating flow · L/min']=flow*x.remote;
+        output[operatingFlowLabel]=flow*x.remote;
         output['Required head pressure · bar']=pressure;
         output['Supply margin · bar']=x.supply-pressure-x.loss-x.lift;
         if(area&&scale&&acceptable('spacing',x.spacing)&&acceptable('wallDistance',x.wallDistance)){

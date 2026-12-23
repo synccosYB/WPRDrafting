@@ -118,3 +118,4 @@
   .scale-state { overflow:hidden; text-overflow:ellipsis; }
   .compare-tools:not(:has(input)) button { padding:0 10px; }
 }
+.fixture-check-plan .drawing-stage { height:clamp(210px,48dvh,580px); margin:0; }

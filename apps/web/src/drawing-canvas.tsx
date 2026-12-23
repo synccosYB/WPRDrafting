@@ -16,6 +16,7 @@ import type { Mark, Size, Tool, View } from './drawing-geometry.ts';
 
 type ShapeMark = { object: DrawingObject; kind: Mark };
 type CanvasProps = {
+  fixtureReview?: {proposal:Point; measured?:Point};
   snapHint?: { point: Point; label: string } | null;
   sheetRequest?:number;sharedAnchor?:Point|null; picked?:string;inspectFixture?:(id:string)=>void;
   dock?:HTMLDivElement|null; target?:Point|null;
@@ -200,6 +201,24 @@ function render(canvas: HTMLCanvasElement, size: Size, view: View, props: Canvas
     ctx.font = '12px Inter Variable, system-ui, sans-serif';
     ctx.fillText(`${Math.hypot(props.cursor.x - props.anchor.x, props.cursor.y - props.anchor.y).toFixed(2)} mm`, b.x + 10, b.y - 10);
   }
+  if (props.fixtureReview) {
+    ctx.save();
+    const a=toScreen(props.fixtureReview.proposal,view);
+    ctx.strokeStyle='#b45309';
+    ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.arc(a.x,a.y,12,0,Math.PI*2);
+    ctx.stroke();
+    if(props.fixtureReview.measured){
+      const b=toScreen(props.fixtureReview.measured,view);
+      ctx.strokeStyle='#005ec5';
+      ctx.beginPath();
+      ctx.moveTo(b.x-9,b.y);ctx.lineTo(b.x+9,b.y);
+      ctx.moveTo(b.x,b.y-9);ctx.lineTo(b.x,b.y+9);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   if (split === null && props.snapHint) {
     const {point,label}=props.snapHint;
     const {x,y}=toScreen(point,view);
@@ -244,7 +263,7 @@ export function DrawingCanvas(props: CanvasProps) {
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [imageError, setImageError] = useState(false);
   const [comparison, setComparison] = useState<number | null>(null);
-  const canCompare = Boolean(image && !imageError && props.session.calibration && props.underlay.visible && props.underlay.opacity > 0);
+  const canCompare = Boolean(!props.fixtureReview && image && !imageError && props.session.calibration && props.underlay.visible && props.underlay.opacity > 0);
   const split = canCompare ? comparison : null;
   useEffect(()=>{setHint(null)},[props.tool,props.snap,props.frozen,props.underlay.visible,split]);
   const sourceUrl = props.session.source?.imageUrl;
@@ -270,9 +289,9 @@ export function DrawingCanvas(props: CanvasProps) {
   useEffect(()=>{
     if(!props.target||props.floorLocked)return;
     const {x,y}=props.target;
-    const scale=Math.min(size.width/3200,size.height/2200);
+    const scale=props.fixtureReview ? Math.min(size.width,size.height)/600 : Math.min(size.width/3200,size.height/2200);
     if(scale>0)setCamera({scale,x:size.width/2-x*scale,y:size.height/2+y*scale});
-  },[props.target]);
+  },[props.target,size.width,size.height]);
   const wheelView = useRef(view);
   const lockRef=useRef(props.floorLocked);lockRef.current=props.floorLocked;
   useEffect(()=>{
@@ -393,6 +412,7 @@ export function DrawingCanvas(props: CanvasProps) {
   }
 
   function start(event: PointerEvent<HTMLCanvasElement>) {
+    if (props.fixtureReview && (!image || imageError)) return;
     if ((event.button !== 0 && event.button !== 1) || activeDrag.current || props.frozen) return;
     event.preventDefault();
     event.currentTarget.focus({ preventScroll: true });

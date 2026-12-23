@@ -1,12 +1,18 @@
-import { overlapsFixture, withinFixtureTolerance } from '../../../src/domain/auto-fixtures.ts';
+import { DrawingCanvas } from './drawing-canvas.tsx';
+import { useLoad } from './api.ts';
+import { createPortal } from 'react-dom';
+import type { PlanLine } from '../../../src/domain/plan-lines.ts';
+import type { Point } from '../../../src/domain/calibration.ts';
+import { acceptanceToleranceMm } from '../../../src/domain/plan-acceptance.ts';
+import { fixturePosition, overlapsFixture, withinFixtureTolerance } from '../../../src/domain/auto-fixtures.ts';
 import { AlignmentEditor,AlignmentReport } from './sheet-alignment.tsx';
 import type { FixtureArea, Registration } from '../../../src/domain/ai-drafting.ts';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {agentNames,effectiveDraftingAgent} from '../../../src/domain/synccos-agents.ts';
 import type { DraftingAgentChoice } from '../../../src/domain/synccos-agents.ts';
 import { fixtureTypes, referenceReviewNote } from '../../../src/domain/ai-drafting.ts';
 import type { AiJobView, AiReferenceOptions, FixtureReview, FixtureSuggestion, FixtureType, ReferenceMode } from '../../../src/domain/ai-drafting.ts';
-import { sheetToWorld } from '../../../src/domain/calibration.ts';
+
 import type { DraftSession, StagedFixtures } from '../../../src/domain/drawing.ts';
 import type { DrawingObject, Edit } from '../../../src/domain/revisions.ts';
 import { formatAiCharge } from './ai-usage.tsx';
@@ -47,6 +53,14 @@ export function AiDrafting({ existing, path, session, busy, staged, onStage, set
     return () => { controller.abort(); clearTimeout(timer); };
   }, [url, refresh, session.revision?.number]);
   const current = data?.jobs.find((item) => item.id === selected) ?? data?.jobs[0];
+  const results=useRef<HTMLParagraphElement>(null);
+  const awaiting=useRef('');
+  useEffect(()=>{
+    if(current && current.id===awaiting.current && (current.status==='succeeded'||current.status==='failed')){
+      results.current?.scrollIntoView({block:'start'});
+      awaiting.current='';
+    }
+  },[current?.id,current?.status]);
   const active = data?.jobs.some(({ status, stale }) => !stale && (status === 'running' || status === 'queued'));
   const recommended = data?.references.sheets.filter(({ relevance }) => relevance === 'recommended') ?? [];
   const uncertain = data?.references.sheets.filter(({ relevance }) => relevance === 'review') ?? [];
@@ -57,7 +71,7 @@ export function AiDrafting({ existing, path, session, busy, staged, onStage, set
     void write.run<{ id: string }>(url, {
       area:auto&&data?.sharedSheet?area:undefined,auto:auto||undefined, prompt: text, baseRevision: session.revision?.number ?? 0, mappingVersion: session.mapping.version, calibrationId: session.calibrationId,
       referenceMode: mode,agent:selectedAgent,alignment:mode==='source'?undefined:pair??undefined,
-    }, ({ id }) => { setSelected(id); reload(); });
+    }, ({ id }) => { awaiting.current=id;setSelected(id); reload(); });
   }
   return <section className="ai-drafting form-stack" aria-label="AI drafting">
     <h2>SyncCOS Agents · Fixture detection</h2>
@@ -90,7 +104,7 @@ export function AiDrafting({ existing, path, session, busy, staged, onStage, set
         Auto-Detect Fixtures</button>
       <small>{data.dwg?'DWG symbols first, then AI for missed fixtures.':'No DWG linked. AI will scan the calibrated plan.'} Current floor only. AI usage is billable. Review before applying.</small>
     </div>}
-    {data?.enabled && data.ready && <form className="form-stack" onSubmit={(event) => { event.preventDefault(); run(prompt, referenceMode); }}>
+    {data?.enabled && data.ready && <details><summary>Advanced · custom prompts and reference sheets</summary><form className="form-stack" onSubmit={(event) => { event.preventDefault(); run(prompt, referenceMode); }}>
       <label className="form-field">Choose SyncCOS Agent<select value={agent} onChange={e=>setAgent(e.target.value as DraftingAgentChoice)}>
         <option value="automatic">Automatic — {agentNames.drafting}</option>
         <option value="drafting">{agentNames.drafting}</option>
@@ -120,14 +134,14 @@ export function AiDrafting({ existing, path, session, busy, staged, onStage, set
         AI will check {referenceCount} reference pages in {Math.ceil(referenceCount / data.references.perBatch)} batches.
       </small>}
       <small>Your charge appears in AI Usage as an estimate until reconciliation. Verified usage is billable even when an analysis is partial or fails.</small>
-      <button type="submit" disabled={alignment===null || Boolean(alignment && (alignment.fingerprint!==data.references.fingerprint || alignment.sourceId!==data.references.sourceId)) || write.busy || busy || active || Boolean(staged) || !prompt.trim()}>{effectiveDraftingAgent(agent)==='plan-analyst'?'Analyze plan evidence':'Detect plumbing fixtures'}</button>
-    </form>}
+      <button type="submit" disabled={alignment===null || Boolean(alignment && (alignment.fingerprint!==data.references.fingerprint || alignment.sourceId!==data.references.sourceId)) || write.busy || busy || active || Boolean(staged) || !prompt.trim()}>{effectiveDraftingAgent(agent)==='plan-analyst'?'Analyze plan evidence':'Run custom analysis'}</button>
+    </form></details>}
     {data && data.jobs.length > 1 && <label>Analysis history<select value={current?.id} onChange={(event) => setSelected(event.target.value)}>
       {data.jobs.map((job, i) => <option key={job.id} value={job.id}>{data.jobs.length - i}. {job.decision ?? job.status} · {job.prompt.slice(0, 60)}</option>)}
     </select></label>}
     {(error || write.error) && <p className="error" role="alert">{error || write.error}</p>}
     {current && <>
-      <p role="status">{current.decision === 'applied' ? 'Saved with drawing' : current.decision === 'discarded' ? 'Discarded' :
+      <p ref={results} role="status">{current.decision === 'applied' ? 'Saved with drawing' : current.decision === 'discarded' ? 'Discarded' :
         current.stale && (current.status === 'queued' || current.status === 'running') ? 'Analysis is outdated. Start a fresh analysis.' :
         current.status === 'queued' ? 'Queued' : current.status === 'running' ? 'Analyzing plan…' :
           current.status === 'failed' ? current.error ?? 'Analysis failed.' : 'Analysis ready to review'}</p>
@@ -174,14 +188,19 @@ function FixtureChoices({ existing, job, url, session, blocked, answerBusy, setP
   const clean = saved && JSON.stringify(saved.checks??{})===JSON.stringify(checks) && saved.note === note &&
     Object.keys({...choices,...saved.choices}).every(k=>choices[+k]===saved.choices[+k]) &&
     Object.keys({...resolutions,...saved.resolutions}).every(k=>resolutions[+k]===saved.resolutions[+k]);
+  const [reviewing,review]=useState<number>();
   const [shown, setShown] = useState<number>();
   const write = useWrite();
   const { fixtures, questions, references } = job.result!;
   const calibration = session.calibration;
   const source = session.source;
   const summary=job.result!.auto;
-  const positions=fixtures.map(f=>calibration&&source?sheetToWorld({x:f.point.x*source.widthPoints,y:f.point.y*source.heightPoints},calibration):null);
-  const duplicate=(i:number)=>Boolean(summary && positions[i] && overlapsFixture(existing,positions[i]));
+  const positions=fixtures.map(f=>calibration&&source?fixturePosition({...source,calibration},f):null);
+  const duplicate=(i:number)=>{
+    const p=positions[i];
+    return !!summary && !!p && (overlapsFixture(existing,p) ||
+      positions.some((other,j)=>j<i && choices[j]!=='exclude' && !!other && withinFixtureTolerance(p,other)));
+  };
   const measured=(i:number)=>{
     const c=checks[i];
     return c?.x.trim() && c.y.trim()?{x:Number(c.x),y:Number(c.y)}:undefined;
@@ -197,9 +216,9 @@ function FixtureChoices({ existing, job, url, session, blocked, answerBusy, setP
     }
     const objects: DrawingObject[] = [];
     for (const [index, fixture] of fixtures.entries()) {
-      if (choices[index] === 'exclude') continue;
-      const point = sheetToWorld({ x: fixture.point.x * source.widthPoints, y: fixture.point.y * source.heightPoints }, calibration);
-      if (Math.hypot(point.x, point.y) > 200_000 || (summary && overlapsFixture(existing,point))) continue;
+      if (choices[index] === 'exclude' || duplicate(index)) continue;
+      const point = positions[index]!;
+      if (Math.hypot(point.x, point.y) > 200_000) continue;
       objects.push({ id: `${job.id}-${index}`, kind: 'fixture', discipline: 'Plumbing', points: [point],
         label: choices[index] || fixture.type });
     }
@@ -208,6 +227,7 @@ function FixtureChoices({ existing, job, url, session, blocked, answerBusy, setP
   }, [blocked, calibration, choices, fixtures, job.id, job.agent, setPreview, source, summary, existing]);
   const answersSaved=!!saved && questions.every((_,i)=>!!resolutions[i]?.trim() && resolutions[i]===saved.resolutions[i]);
   const advisory=job.agent==='plan-analyst';
+  const pending=fixtures.flatMap((_,i)=>choices[i]!=='exclude'&&!duplicate(i)&&!passed(i)?[i]:[]);
   const canApply = !advisory && fixtures.length > 0 && fixtures.every((f, i) => Boolean(choices[i]) &&
       (!summary || choices[i]==='exclude' || (!duplicate(i)&&passed(i))) &&
       (f.plumbingSymbol===undefined || choices[i]==='exclude' || confirmed[i])) &&
@@ -216,7 +236,19 @@ function FixtureChoices({ existing, job, url, session, blocked, answerBusy, setP
   return <div className="form-stack">
     {summary && <section className="form-stack" aria-label="Detection results">
       <strong>{fixtures.filter(f=>f.origin==='DWG').length} DWG · {fixtures.filter(f=>f.origin==='AI').length} AI · {summary.skipped} duplicates skipped</strong>
-      <small>Verified symbols are preselected. Check the remaining locations against independent plan coordinates within 2 mm, or exclude them. Symbol centers do not confirm outlet positions.</small>
+      <small>Verified symbols are preselected. Check each remaining symbol on the plan within {acceptanceToleranceMm} mm. Symbol centers do not confirm outlet positions.</small>
+      <strong role="status">{pending.length} locations to check · {fixtures.filter((_,i)=>choices[i]==='exclude').length} excluded</strong>
+      {!!pending.length&&<button type="button" disabled={blocked} onClick={()=>review(pending[0])}>Check next on drawing</button>}
+      {reviewing!==undefined && positions[reviewing] && !blocked && <LocationCheck key={reviewing}
+        path={url.slice(0,-'/ai/jobs'.length)} session={session} proposal={positions[reviewing]!}
+        title={session.floorName+' · '+(reviewing+1)+'. '+fixtures[reviewing]!.type}
+        remaining={pending.filter(i=>i!==reviewing).length} duplicate={duplicate(reviewing)}
+        cancel={()=>review(undefined)} decide={point=>{
+          const i=reviewing;
+          if(point)setChecks(prev=>({...prev,[i]:{x:String(point.x),y:String(point.y)}}));
+          setChoices(prev=>({...prev,[i]:point?(prev[i]||fixtures[i]!.type):'exclude'}));
+          review(pending.find(j=>j!==i));
+        }}/>}
       {summary.partial && <p role="alert">AI coverage is incomplete. Review the floor for missing fixtures.</p>}
       {fixtures.some((_,i)=>duplicate(i)||!passed(i)) && <button type="button" disabled={blocked}
         onClick={()=>setChoices({...choices,...Object.fromEntries(fixtures.flatMap((_,i)=>duplicate(i)||!passed(i)?[[i,'exclude']]:[]))})}>Exclude unchecked locations and duplicates</button>}
@@ -256,12 +288,14 @@ function FixtureChoices({ existing, job, url, session, blocked, answerBusy, setP
       const panel=<fieldset key={i}>
       <legend>{i + 1}. {fixture.type}{fixture.room ? ` · ${fixture.room}` : ''}</legend>
       {summary && <>
-        <strong>{fixture.origin} · {duplicate(i)?'Already in drawing':fixture.verified?'Geometry checked within 2 mm':passed(i)?'Independent check passed':'Location check required'}</strong>
+        <strong>{fixture.origin} · {duplicate(i)?'Duplicate · exclude this location':fixture.verified?'Geometry checked within 2 mm':passed(i)?'Independent check passed':'Location check required'}</strong>
         {!fixture.verified && !duplicate(i) && choices[i]!=='exclude' && <div className="form-stack">
-          <small>Enter independently measured world coordinates in mm.</small>
+          <button type="button" disabled={blocked||!positions[i]} onClick={()=>review(i)}>{passed(i)?'Recheck':'Confirm'} on drawing</button>
+          <details><summary>Enter measured coordinates manually</summary>
           {(['x','y'] as const).map(axis=><label key={axis}>Check {axis.toUpperCase()} (mm)
             <input type="number" step="0.01" disabled={blocked} value={checks[i]?.[axis]??''}
               onChange={e=>setChecks({...checks,[i]:{x:checks[i]?.x??'',y:checks[i]?.y??'',[axis]:e.target.value}})}/></label>)}
+          </details>
           {measured(i)&&!passed(i)&&<p role="alert">Outside tolerance. Exclude this location or verify the source.</p>}
         </div>}
       </>}
@@ -321,4 +355,49 @@ function EvidenceCrop({ fixture, job }: { fixture: FixtureSuggestion; job: AiJob
       width: `${100 / width}%`, left: `${-100 * x / width}%`, top: `${-100 * y / height}%`,
     }} />
   </div>;
+}
+
+
+function LocationCheck({path,session,proposal,title,remaining,duplicate,cancel,decide}:{
+  path:string; session:DraftSession; proposal:Point; title:string; remaining:number; duplicate:boolean;
+  cancel:()=>void; decide:(point?:Point)=>void;
+}){
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [target,focus]=useState(proposal);
+  const [point,pick]=useState<Point>();
+  const [snap,setSnap]=useState(true);
+  const lines=useLoad<PlanLine[]>(path+'/calibration-lines?mappingVersion='+session.mapping.version);
+  useEffect(()=>{
+    const el=dialog.current!;
+    el.showModal();
+    return ()=>el.close();
+  },[]);
+  const ok=point && Math.hypot(proposal.x,proposal.y)<=200000 && withinFixtureTolerance(proposal,point);
+  const noop=()=>{};
+  return createPortal(<dialog ref={dialog} aria-label="Check fixture on drawing" onCancel={cancel}
+    onKeyDown={e=>e.stopPropagation()} style={{width:'min(96vw,940px)',maxHeight:'96dvh',padding:12,border:0,borderRadius:12}}>
+    <div className="form-stack">
+      <strong>{title} · {remaining} more to check</strong>
+      <small>Orange ring = proposed location. Zoom and tap the actual symbol center on the plan. The blue cross marks your pick. Drag to pan.</small>
+      <div className="fixture-check-plan">
+        <DrawingCanvas session={session} target={target} fixtureReview={{proposal,measured:point}}
+          objects={[]} marks={[]} underlay={{visible:true,opacity:1}} lines={lines.data??[]}
+          tool="fixture" snap={snap} frozen={false} selected="" anchor={null} cursor={null}
+          setCursor={noop} select={noop} move={noop} place={pick}/>
+      </div>
+      <div className="actions" style={{flexWrap:'wrap'}}>
+        <button type="button" onClick={()=>focus({...proposal})}>Recenter</button>
+        <label className="inline"><input type="checkbox" checked={snap&&!!lines.data?.length} disabled={!lines.data?.length}
+          onChange={e=>setSnap(e.target.checked)}/>{lines.data?.length?'Snap to plan lines':'Free pick · no lines loaded'}</label>
+      </div>
+      <strong role="status">{duplicate?'Duplicate location. Exclude this fixture.':point?
+        Math.hypot(point.x-proposal.x,point.y-proposal.y).toFixed(3)+' mm difference · '+(ok?'Within tolerance':'Outside tolerance. Pick again or exclude.'):'Waiting for a plan point · '+acceptanceToleranceMm+' mm maximum'}</strong>
+      <div className="actions" style={{flexWrap:'wrap'}}>
+        <button type="button" disabled={!ok||duplicate} onClick={()=>point&&decide(point)}>{remaining?'Confirm and continue':'Confirm location'}</button>
+        <button type="button" className="secondary" onClick={()=>decide()}>Exclude</button>
+        <button type="button" className="secondary" onClick={cancel}>Cancel</button>
+      </div>
+      <small>Updates this review only. Apply pending edits and save a revision to change the drawing.</small>
+    </div>
+  </dialog>,document.body);
 }

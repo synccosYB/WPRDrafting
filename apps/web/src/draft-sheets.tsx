@@ -1,3 +1,4 @@
+import {coordinationStatus} from '../../../src/domain/route-coordination.ts';
 import {SymbolReview} from './symbol-review.tsx';
 import {TradeProgress} from './building-run.tsx';
 import {generateView} from './generate-view.ts';
@@ -230,7 +231,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
     </div>}
     {running&&<BuildingIntelligence model={model} level={level} progress={progress} failed={scanFailures} retry={retryScan} set={set}/>}
     {coordination&&<details className="panel" style={{overflowWrap:'anywhere'}}>
-      <summary>Plan coordination · {coordination.moved.length} rerouted · {coordination.contacts.length} conflicts{coordination.incomplete?' · Incomplete':''}</summary>
+      <summary>Plan coordination · {coordinationStatus(coordination)}</summary>
       {coordination.incomplete&&<p role="alert">Coordination stopped. {coordination.reason} Counts are partial. All paths remain held.</p>}
       <p>Orange diamonds mark centerlines crossing or within 2 mm. Check actual sizes, elevations and clearance before approval.</p>
       {total>size&&<div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
@@ -240,6 +241,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
       </div>}
       {coordination.contacts.slice(startRow,startRow+size).map(c=><div key={c.key} style={{marginBlock:10}}>
         <strong>{c.key} · {c.gapMm.toFixed(3)} mm</strong> · {c.paths.join(' / ')}
+        <p>{c.review}</p>
         <div style={{display:'flex',flexWrap:'wrap',gap:6}}>
           {c.pair.map(t=>{
             const i=trades.indexOf(t);

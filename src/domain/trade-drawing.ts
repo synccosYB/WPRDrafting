@@ -7,10 +7,11 @@ import {domesticPlan,domesticRules,type RoomLabel} from './domestic.ts';
 import {verticalPlan,type Envelope} from './vertical.ts';
 import {atPoint,inletKey,type Answers,type PreviewPoints} from './trade-routing.ts';
 import {copperReview} from './fabrication.ts';
-import {coordinateRoutes} from './route-coordination.ts';
+import {coordinateRoutes,coordinationStatus} from './route-coordination.ts';
 import type {proposeRoutes} from './trade-routing.ts';
 export type XY={x:number;y:number};
 export type Geometry={
+  building?:{restrictions:{start:XY;end:XY}[]};
   layout:string;mmPerPoint:number;wallHandles?:string[];walls:[XY,XY][];skipped:number;
   marks:{trade:string;code:string;point:XY;strokeCenter?:XY;handle:string;source:string;mode:'block'|'concept';design?:true}[];
 };
@@ -381,9 +382,9 @@ export function preliminaryPages(set:DraftPackage){
         set.schedule.filter(row=>row.trade===plan.trade).map(row=>'<p><b>'+escapeXml(row.room+' · CAD '+row.handle+' · R'+row.revision+' · '+row.reference)+'</b><br>'+
           escapeXml(row.checks.join(' · ')||'Review sizing proposal')+'<br>'+
           Object.entries(row.values).map(([k,n])=>escapeXml(k)+' '+Number(n.toPrecision(7))).join('<br>')+'</p>').join('')+'</details>':'')+
-      '<details><summary>Plan coordination · check elevations and physical clearances</summary>'+
+      '<details><summary>Floor coordination · '+escapeXml(coordinationStatus(set.coordination))+'</summary><p>Check elevations and physical clearances.</p>'+
       (set.coordination.incomplete?'<p>Incomplete coordination. Review all routes.</p>':'')+
-      set.coordination.contacts.filter(c=>c.pair.includes(plan.trade)).map(c=>'<p>'+c.key+' · '+escapeXml(c.paths.join(' / '))+' · '+c.gapMm.toFixed(3)+' mm</p>').join('')+
+      set.coordination.contacts.filter(c=>c.pair.includes(plan.trade)).map(c=>'<p>'+c.key+' · '+escapeXml(c.paths.join(' / '))+' · '+c.gapMm.toFixed(3)+' mm · '+escapeXml(c.review??'')+'</p>').join('')+
       '</details>'+
       '<details><summary>Routing evidence and holds</summary><p>'+escapeXml(plan.routing.holds.join(' '))+'</p>'+
       plan.checks.map(c=>'<p>'+escapeXml(c.service+' '+c.from+' → '+c.to+' · '+c.need)+'</p>').join('')+

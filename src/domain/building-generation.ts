@@ -1,3 +1,4 @@
+import {coordinationStatus} from './route-coordination.ts';
 import {disciplines,type Grid,type Sheet} from './architecture.ts';
 import type {DraftPackage} from './trade-drawing.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
@@ -44,7 +45,7 @@ export function describeDraft(set:DraftPackage){
      set.maxError>gridToleranceMm)throw Error('Recheck three dimensions within '+gridToleranceMm+' mm.');
   const missing=disciplines.filter((_,i)=>!set.drawings[i]);
   return {design:set.design?.message,count:disciplines.length-missing.length,missing,revision:set.revision,
-    conflicts:set.coordination.contacts.length,incomplete:set.coordination.incomplete,
+    coordinationStatus:coordinationStatus(set.coordination),conflicts:set.coordination.contacts.length,incomplete:set.coordination.incomplete,
     paths:set.drawings.reduce((n,d)=>n+(d?.plan.checks.length??0),0),
     engineering:set.schedule?.filter(s=>s.checks.length).length??0};
 }

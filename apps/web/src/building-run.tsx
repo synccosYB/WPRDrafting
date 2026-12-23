@@ -162,7 +162,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
         {reason&&<p>{reason}</p>}
         {result&&<><TradeProgress stages={disciplines.map(d=>!result.missing.includes(d))}/>
           {result.design&&<p>{result.design}</p>}
-          <p>{symbols} symbols to check · {questions} questions · {waiting} awaiting review · {result.incomplete?'Check coordination · ':''}{result.conflicts} conflicts · {result.paths} path holds · {result.engineering} sizing holds</p></>}
+          <p>{symbols} symbols to check · {questions} questions · {waiting} awaiting review · {result.coordinationStatus} · {result.paths} path holds · {result.engineering} sizing holds</p></>}
         {sheet&&viewport&&<button type="button" className="secondary" disabled={!!progress} onClick={()=>{dialog.current?.close();review(sheet,viewport)}}>{reason?'Inspect view':questions?'Answer questions':'Review floor'}</button>}
       </div>)}
       {!!holds&&<a className="button-link" href={path.replace(/\/architecture$/,'?tab=drafting#pdf-symbols')}>Review PDF symbols</a>}

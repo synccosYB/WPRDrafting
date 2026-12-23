@@ -3,7 +3,7 @@ import {SymbolReview} from './symbol-review.tsx';
 import {TradeProgress} from './building-run.tsx';
 import {generateView} from './generate-view.ts';
 import {Engineering} from './engineering.tsx';
-import type {Study} from '../../../src/domain/engineering.ts';
+import {resolveStudies,type Study} from '../../../src/domain/engineering.ts';
 import {BuildingIntelligence} from './building-intelligence.tsx';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
@@ -255,14 +255,14 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
       </details>}
     </details>}
     {set&&<details className="panel"  style={{overflowWrap:'anywhere'}}>
-      <summary>Engineering · {set.schedule?.length?pending+' room and discipline checks held':'Confirm room assignments'}</summary>
+      <summary>Engineering · {set.schedule?.length?(set.schedule.filter(r=>r.calculated).length+' calculated · '+pending+' need review'):'Confirm room assignments'}</summary>
       <p>Choose a room to enter its design basis. Saving recalculates all four sheets. Plan lengths exclude vertical runs and allowances.</p>
       <label>Room <select style={{maxWidth:'100%'}} value={selected} onChange={e=>selectRoom(e.target.value)}>
         <option value="">Select a room</option>
         {level.spaces.filter(r=>!r.kind&&r.handles[0]&&level.spaces.filter(x=>x.handles[0]===r.handles[0]).length===1)
           .map(r=><option key={r.handles[0]} value={r.handles[0]}>{r.number} {r.name} · {r.handles[0]}</option>)}
       </select></label>
-      {room&&<div onChangeCapture={()=>{editing.current=true}}><Engineering key={selected} level={level} room={room} path={path} source={answers.source}
+      {room&&<div onChangeCapture={()=>{editing.current=true}}><Engineering resolve={resolveStudies(level,set.studies??[])} key={selected} level={level} room={room} path={path} source={answers.source}
         canEdit={answers.canEdit} saved={set.studies?.find(s=>s.handle===selected)}
         onSave={s=>{editing.current=false;onStudy(s);finish(undefined);fail('');retry(n=>n+1)}}/></div>}
     </details>}
@@ -281,11 +281,13 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
               return <p key={s.id}><strong>{s.name}</strong> · {s.paths} paths · {total-gaps}/{total} CAD terminals traced
                 <br/>{!s.sources?'Locate the '+s.source:s.sources>1&&gaps?'Confirm which '+s.source+' serves each terminal':gaps?'Review route gaps':'Verify assignments and sizing'}</p>;
             })}
-            <details style={{overflowWrap:'anywhere'}}><summary>Room sizing · {set.schedule?.filter(r=>r.trade===item.plan.trade&&!r.checks.length).length??0} proposals for review</summary>
+            <details style={{overflowWrap:'anywhere'}}><summary>Room sizing · {set.schedule?.filter(r=>r.trade===item.plan.trade&&r.calculated).length??0} calculated · {set.schedule?.filter(r=>r.trade===item.plan.trade&&r.checks.length).length??0} need review</summary>
               <p>Room estimates only. Verify actual routing, elevations and shared mains.</p>
               {set.schedule?.filter(r=>r.trade===item.plan.trade).map(r=><details key={r.handle}>
                 <summary>{r.room} · {r.handle} · {r.checks.length?'Held':'Review'} · R{r.revision}</summary>
                 <p>{r.reference||'Enter a design basis'}</p>
+                {!!r.automatic.length&&<p>Calculated inputs · {r.automatic.join(' · ')}</p>}
+                {!!r.shared.length&&<p>Shared criteria · {r.shared.join(' · ')}</p>}
                 {!!r.checks.length&&<p>{r.checks.join(' · ')}</p>}
                 {Object.entries(r.values).map(([k,n])=><div key={k}>{k} <strong>{Number(n.toPrecision(7))}</strong></div>)}
               </details>)}

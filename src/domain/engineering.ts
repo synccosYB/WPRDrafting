@@ -8,6 +8,7 @@ type Room=Level['spaces'][number];
 export const inputs={
   baths:'Bathroom groups',kitchens:'Kitchen groups',other:'Other combined FU',row:'WPR table row · combined FU',
   flow:'Flow at that row · L/s',velocity:'Velocity limit · m/s',bore:'Proposed inside diameter · mm',
+  outsideRate:'Outdoor air per area · L/s/m²',powerDensity:'Connected load density · W/m²',
   heat:'Heating intensity · W/m²',cool:'Sensible cooling intensity · W/m²',delta:'Supply temperature difference · K',
   capacity:'Volumetric heat capacity · J/(m³·K)',outside:'Outdoor air requirement · L/s',
   watts:'Connected load · W',factor:'Demand factor (0–1]',pf:'Power factor (0–1]',volts:'Supply voltage · V',
@@ -24,7 +25,7 @@ export const inputs={
   spacing:'Maximum sprinkler spacing · mm',wallDistance:'Maximum head to wall · mm'
 };
 export type Field=keyof typeof inputs;
-export type Basis={reference:string;values:Partial<Record<Field,number>>};
+export type Basis={reuse?:boolean;reference:string;values:Partial<Record<Field,number>>};
 export type Study={version:number;basis:Basis;viewport:string;handle:string};
 const core:Field[][]=[
   ['baths','kitchens','other','row','flow','velocity','bore'],
@@ -34,7 +35,9 @@ const core:Field[][]=[
 ];
 const decisions:Field[][]=[[],['ductSpeed'],['circuits'],['spacing','wallDistance']];
 export const routeFields:Field[][]=[['sanitarySlope','stormSlope'],['returnAir','exhaustAir'],['dropRate','dropLimit'],['fireSpeed']];
-export const fields=core.map((keys,i)=>[...keys,...decisions[i]!,...routeFields[i]!]);
+export const fields=core.map((keys,i):Field[]=>[...keys,...decisions[i]!,...routeFields[i]!]);
+fields[1]!.push('outsideRate');
+fields[2]!.push('powerDensity');
 export const operatingFlowLabel="Operating flow · L/min";
 export function boreMm(lps:number,speed:number){
   return 1000*Math.sqrt(4*lps/1000/(Math.PI*speed));
@@ -49,8 +52,67 @@ export function acceptable(k:Field,n:number){
   return n>0||['other','outside','loss','lift'].includes(k);
 }
 
+// Only opt-in design criteria can follow a room use. Never transfer
+// equipment, reservations, measured supply, route losses or room totals.
+const reusable:Field[]=['velocity','sanitarySlope','stormSlope','heat','cool','capacity','delta','ductSpeed',
+  'outsideRate','powerDensity','factor','pf','volts','phases','rating','dropLimit',
+  'coverage','density','coefficient','fireSpeed','spacing','wallDistance'];
+export function resolveStudies(level:Level,studies:Study[]){
+  const viewport=level.source.geometry?.viewport;
+  const latest=new Map<string,Study>();
+  for(const s of studies)if(viewport&&s.viewport===viewport&&s.version>(latest.get(s.handle)?.version??0))
+    latest.set(s.handle,s);
+  const use=(room:Room)=>room.name.trim().toUpperCase().replace(/\s+/g,' ');
+  const templates=new Map<string,Study[]>();
+  const usable=(r:Room)=>!r.kind&&!r.recovered&&!r.flags.length&&!!r.region&&!!r.handles[0]&&
+    !!use(r)&&level.spaces.filter(s=>s.handles[0]===r.handles[0]).length===1;
+  for(const room of level.spaces){
+    const s=latest.get(room.handles[0]!);
+    if(!s?.basis.reuse||!s.basis.reference.trim()||!usable(room))continue;
+    const list=templates.get(use(room))??[];
+    list.push(s);templates.set(use(room),list);
+  }
+  return (room:Room,override?:Basis)=>{
+    const handle=room.handles[0]!;
+    const own=latest.get(handle);
+    const base=override??own?.basis;
+    const values={...base?.values};
+    const shared:Field[]=[],conflicts:Field[]=[];
+    const sources=new Set<string>();
+    const peers=usable(room)?(templates.get(use(room))??[]).filter(s=>s.handle!==handle):[];
+    for(const k of reusable){
+      if(values[k]!==undefined)continue;
+      const candidates=peers.filter(s=>acceptable(k,s.basis.values[k]??NaN));
+      if(!candidates.length)continue;
+      if(new Set(candidates.map(s=>s.basis.values[k])).size>1){conflicts.push(k);continue}
+      const selected=candidates[0]!;
+      values[k]=selected.basis.values[k]!;
+      shared.push(k);
+      sources.add(selected.handle+' R'+selected.version+' · '+selected.basis.reference);
+    }
+    // A flow is inseparable from its exact referenced FU row.
+    if(values.flow===undefined&&values.row===undefined){
+      const target=room.water?.fixtureUnits;
+      const rows=peers.filter(p=>target!==undefined&&p.basis.values.row===target&&
+        acceptable('flow',p.basis.values.flow??NaN));
+      if(rows.length&&new Set(rows.map(p=>p.basis.values.flow)).size===1){
+        const peer=rows[0]!;
+        values.row=peer.basis.values.row!;values.flow=peer.basis.values.flow!;
+        shared.push('row','flow');
+        sources.add(peer.handle+' R'+peer.version+' · '+peer.basis.reference);
+      }else if(rows.length)conflicts.push('flow');
+    }
+    const reference=[base?.reference,...sources].filter(Boolean).join(' / ');
+    const basis:Basis={reference,values};
+    // Inherited inputs are computed on read. The originating revision stays
+    // visible in the reference and is never saved as a target-room revision.
+    const study=own||shared.length?{handle,viewport:viewport!,version:own?.version??0,basis}:undefined;
+    return {basis,study,shared,conflicts,own};
+  };
+}
+
 export function engineering(level:Level,room:Room,basis:Basis){
-  const v=basis.values;
+  const v={...basis.values};
   // Never infer an individual area from a shared footprint, unverified
   // dimension, unregistered grid or geometry that fails the physical scale.
   const ring=room.outline;
@@ -84,106 +146,158 @@ export function engineering(level:Level,room:Room,basis:Basis){
   if(room.kind)geometry.push('Vertical opening requires coordination');
   geometry.push(...room.flags);
   if(!area)geometry.push('Verified individual area unavailable');
+  const automatic:Field[]=[];
+  function derive(key:Field,n:number){
+    if(v[key]===undefined&&acceptable(key,n)){v[key]=n;automatic.push(key)}
+  }
+  const group=room.water;
+  if(!geometry.length&&area){
+    const fixtures=level.assignments.filter(a=>a.owner===room.handles[0]&&a.trade==='P');
+    const codes=fixtures.map(a=>a.code);
+    if(group&&!fixtures.some(a=>a.held)&&codes.length===new Set(codes).size&&
+      v.baths===undefined&&v.kitchens===undefined){
+      derive('baths',group===domesticRules.bathroom?1:0);
+      derive('kitchens',group===domesticRules.kitchen?1:0);
+    }
+    if(acceptable('outsideRate',v.outsideRate??NaN))derive('outside',area*v.outsideRate!);
+    if(acceptable('powerDensity',v.powerDensity??NaN))derive('watts',area*v.powerDensity!);
+    const demand=(v.baths??NaN)*domesticRules.bathroom.fixtureUnits+
+      (v.kitchens??NaN)*domesticRules.kitchen.fixtureUnits+(v.other??0);
+    if(acceptable('flow',v.flow??NaN)&&acceptable('velocity',v.velocity??NaN)&&
+      acceptable('row',v.row??NaN)&&Math.abs(demand-v.row!)<=1e-9)
+      derive('bore',Math.ceil(boreMm(v.flow!,v.velocity!)));
+  }
   const reviews=disciplines.map((discipline,i)=>{
     const missing=core[i]!.filter(k=>!acceptable(k,v[k]??NaN)).map(k=>inputs[k]);
     if(!basis.reference.trim())missing.unshift('Design basis or reference');
     const reasons:string[]=[];
     const output:Record<string,number>={};
     const requirement=room.requirements[i]!;
+    if(room.recovered)reasons.push('Confirm use of reconstructed enclosure');
     if(requirement.candidates.length)reasons.push('Confirm candidate symbols for this room');
     const points:{x:number;y:number}[]=[];
-    if(!missing.length){
-      // All branch-specific values have passed the same validation used on save.
-      const x=v as Record<Field,number>;
-      if(i===0){
-        const fu=x.baths*domesticRules.bathroom.fixtureUnits+x.kitchens*domesticRules.kitchen.fixtureUnits+x.other;
-        output['Combined FU']=fu;
+    if(!geometry.length&&area){
+      if(i===0&&automatic.includes('baths'))
+        reasons.push('Confirm the room fixture group and any additional fixture units');
+      if(i===0&&group){
+        output['WPR room group reference · FU']=group.fixtureUnits;
+        output['WPR nominal group reference · in']=group.nominalInches;
+      }
+      if(i===1){
+        if(acceptable('heat',v.heat??NaN))output['Heating · W']=area*v.heat!;
+        if(acceptable('cool',v.cool??NaN))output['Sensible cooling · W']=area*v.cool!;
+        if(acceptable('outside',v.outside??NaN))output['Outdoor air · L/s']=v.outside!;
+      }
+      if(i===2&&acceptable('watts',v.watts??NaN))output['Connected load · W']=v.watts!;
+      if(i===3&&acceptable('coverage',v.coverage??NaN))output['Minimum heads by area only']=Math.ceil(area/v.coverage!);
+    }
+    const x=v as Record<Field,number>;
+    const has=(...keys:Field[])=>keys.every(k=>acceptable(k,x[k]));
+    if(basis.reference.trim()){
+      if(i===0&&has('baths','kitchens')){
+        const groups=x.baths*domesticRules.bathroom.fixtureUnits+x.kitchens*domesticRules.kitchen.fixtureUnits;
+        const fu=groups+(has('other')?x.other:0);
+        output[has('other')?'Combined FU':'Group subtotal · FU']=fu;
         if(fu<=0)reasons.push('Confirm fixture demand before sizing');
-        if(Math.abs(fu-x.row)>1e-9)reasons.push('Provide an exact matching WPR demand row');
-        else{
+        else if(has('row')&&Math.abs(fu-x.row)>1e-9)reasons.push('Provide an exact matching WPR demand row');
+        else if(has('row','flow')&&has('other')){
           output['Demand · L/s']=x.flow;
-          output['Minimum bore by velocity · mm']=boreMm(x.flow,x.velocity);
-          const speed=4*x.flow*1000/(Math.PI*x.bore**2);
-          output['Pipe velocity · m/s']=speed;
-          if(speed>x.velocity)reasons.push('Proposed bore exceeds the velocity limit');
+          if(has('velocity'))output['Minimum bore by velocity · mm']=boreMm(x.flow,x.velocity);
+          if(has('bore')){
+            const speed=4*x.flow*1000/(Math.PI*x.bore**2);
+            output['Proposed inside diameter · mm']=x.bore;
+            output['Pipe velocity · m/s']=speed;
+            if(has('velocity')&&speed>x.velocity)reasons.push('Proposed bore exceeds the velocity limit');
+          }
         }
       }
-      if(i===1&&area){
-        output['Heating · W']=area*x.heat;
-        output['Sensible cooling · W']=area*x.cool;
-        const air=1000*area*x.cool/(x.capacity*x.delta);
+      if(i===1&&area&&!geometry.length&&has('cool','capacity','delta')){
+        const air=1000*output['Sensible cooling · W']!/(x.capacity*x.delta);
         output['Sensible supply · L/s']=air;
-        const supply=Math.max(air,x.outside);
-        output['Minimum supply with outdoor air floor · L/s']=supply;
-        if(acceptable('ductSpeed',x.ductSpeed))
-          output['Minimum round duct inside diameter · mm']=Math.ceil(boreMm(supply,x.ductSpeed));
+        if(has('outside')){
+          const supply=Math.max(air,x.outside);
+          output['Minimum supply with outdoor air floor · L/s']=supply;
+          if(has('ductSpeed'))output['Minimum round duct inside diameter · mm']=Math.ceil(boreMm(supply,x.ductSpeed));
+        }
       }
-      if(i===2){
+      if(i===2&&has('watts','factor','volts','pf','phases')){
         const load=x.watts*x.factor;
         const current=load/(x.volts*x.pf*Math.sqrt(x.phases));
         output['Demand · W']=load;
         output['Apparent demand · VA']=load/x.pf;
         output['Balanced current · A']=current;
-        const count=Math.ceil(current/x.rating);
-        output['Minimum circuits by usable capacity']=count;
-        if(acceptable('circuits',x.circuits)){
-          output['Reserved circuits remaining']=x.circuits-count;
-          if(count>x.circuits)reasons.push('Insufficient reserved circuits');
-        }
-      }
-      if(i===3){
-        const flow=x.density*x.coverage;
-        const pressure=(flow/x.coefficient)**2;
-        if(area)output['Minimum heads by area only']=Math.ceil(area/x.coverage);
-        output['Flow per head at area limit · L/min']=flow;
-        output[operatingFlowLabel]=flow*x.remote;
-        output['Required head pressure · bar']=pressure;
-        output['Supply margin · bar']=x.supply-pressure-x.loss-x.lift;
-        if(area&&scale&&acceptable('spacing',x.spacing)&&acceptable('wallDistance',x.wallDistance)){
-          const limit=Math.min(x.spacing,2*x.wallDistance,1000*Math.sqrt(x.coverage));
-          const [a,b,c,d]=ring;
-          const length=(u:typeof ring[number],w:typeof ring[number])=>Math.hypot(u.x-w.x,u.y-w.y)*scale;
-          const width=a&&b?length(a,b):0,depth=a&&d?length(a,d):0;
-          if(holes.length||!a||!b||!c||!d||!checkedRectangle({points:ring,width,depth,gap:0,edgeGaps:[0,0,0,0],walls:[]},p=>level.mm(p)))
-            reasons.push('Review nonrectangular sprinkler coverage');
-          else {
-            const nx=Math.ceil(Math.max(width,length(c,d))/limit),ny=Math.ceil(Math.max(depth,length(b,c))/limit);
-            if(nx*ny>2000)reasons.push('Review sprinkler layout density');
-            else {
-              output['Proposed head count']=nx*ny;
-              output['Grid columns']=nx;
-              output['Grid rows']=ny;
-              for(let j=0;j<ny;j++)for(let k=0;k<nx;k++){
-                const u=(k+.5)/nx,v=(j+.5)/ny;
-                points.push({x:a.x+(b.x-a.x)*u+(d.x-a.x)*v,y:a.y+(b.y-a.y)*u+(d.y-a.y)*v});
-              }
-            }
+        if(has('rating')){
+          const count=Math.ceil(current/x.rating);
+          output['Minimum circuits by usable capacity']=count;
+          if(has('circuits')){
+            output['Reserved circuits remaining']=x.circuits-count;
+            if(count>x.circuits)reasons.push('Insufficient reserved circuits');
           }
         }
-        if(x.supply<pressure+x.loss+x.lift)reasons.push('Insufficient pressure for entered demand');
       }
-      if(Object.values(output).some(n=>!Number.isFinite(n)||Math.abs(n)>Number.MAX_SAFE_INTEGER)){
+      if(i===3&&has('density','coverage')){
+        const flow=x.density*x.coverage;
+        output['Flow per head at area limit · L/min']=flow;
+        if(has('remote')){
+          output[operatingFlowLabel]=flow*x.remote;
+          if(has('fireSpeed'))output['Operating group minimum bore by velocity · mm']=Math.ceil(boreMm(flow*x.remote/60,x.fireSpeed));
+        }
+        if(has('coefficient')){
+          const pressure=(flow/x.coefficient)**2;
+          output['Required head pressure · bar']=pressure;
+          if(has('supply','loss','lift','remote')){
+            output['Supply margin · bar']=x.supply-pressure-x.loss-x.lift;
+            if(x.supply<pressure+x.loss+x.lift)reasons.push('Insufficient pressure for entered demand');
+          }
+        }
+      }
+    }
+    // Layout can proceed from sourced spacing limits while hydraulic
+    // inputs remain open. Only a complete review releases proposal points.
+    if(i===3&&!geometry.length&&basis.reference.trim()&&area&&scale&&has('coverage','spacing','wallDistance')){
+      const limit=Math.min(x.spacing,2*x.wallDistance,1000*Math.sqrt(x.coverage));
+      const [a,b,c,d]=ring;
+      const length=(u:typeof ring[number],w:typeof ring[number])=>Math.hypot(u.x-w.x,u.y-w.y)*scale;
+      const width=a&&b?length(a,b):0,depth=a&&d?length(a,d):0;
+      if(holes.length||!a||!b||!c||!d||!checkedRectangle({points:ring,width,depth,gap:0,edgeGaps:[0,0,0,0],walls:[]},p=>level.mm(p)))
+        reasons.push('Review nonrectangular sprinkler coverage');
+      else {
+        const nx=Math.ceil(Math.max(width,length(c,d))/limit),ny=Math.ceil(Math.max(depth,length(b,c))/limit);
+        if(nx*ny>2000)reasons.push('Review sprinkler layout density');
+        else {
+          output['Proposed head count']=nx*ny;
+          output['Grid columns']=nx;
+          output['Grid rows']=ny;
+          for(let j=0;j<ny;j++)for(let k=0;k<nx;k++){
+            const u=(k+.5)/nx,v=(j+.5)/ny;
+            points.push({x:a.x+(b.x-a.x)*u+(d.x-a.x)*v,y:a.y+(b.y-a.y)*u+(d.y-a.y)*v});
+          }
+        }
+      }
+    }
+    if(Object.values(output).some(n=>!Number.isFinite(n)||Math.abs(n)>Number.MAX_SAFE_INTEGER)){
         for(const key of Object.keys(output))delete output[key];
         reasons.push('Result outside numerical range');
-      }
     }
     for(const k of decisions[i]!)if(!acceptable(k,v[k]??NaN))missing.push(inputs[k]);
     reasons.unshift(...geometry);
     const hold=!!(missing.length||reasons.length||!Object.keys(output).length);
-    return {discipline,missing,reasons,output,hold,geometryHeld:geometry.length>0,points:hold?[]:points,marks:requirement.marks};
+    const calculated=geometry.length===0&&Object.keys(output).some(key=>
+      !key.startsWith('WPR ')&&key!=='Connected load · W'&&key!=='Outdoor air · L/s');
+    return {discipline,missing,reasons,output,hold,calculated,automatic:automatic.filter(k=>fields[i]!.includes(k)),geometryHeld:geometry.length>0,layoutPoints:reasons.length?[]:points,points:hold?[]:points,marks:requirement.marks};
 
   });
-  return {area,reviews,hold:reviews.some(r=>r.hold),geometry};
+  return {area,automatic,values:v,reviews,hold:reviews.some(r=>r.hold),geometry};
 }
 
 // Only persisted, source-scoped studies may supply a downstream sizing proposal.
 // Recompute against the current geometry on each read. Never store a second verdict.
-export function roomDecision(level:Level,room:Room,study?:Study){
+export function roomDecision(level:Level,room:Room,study?:Study,shared:Field[]=[]){
   const handle=room.handles[0];
   const viewport=level.source.geometry?.viewport;
-  const valid=study&&study.version>0&&viewport&&study.viewport===viewport&&handle&&study.handle===handle;
+  const valid=study&&(study.version>0||study.version===0&&shared.length>0)&&viewport&&study.viewport===viewport&&handle&&study.handle===handle;
   const result=engineering(level,room,valid?study.basis:{reference:'',values:{}});
-  return result.reviews.map(r=>({...r,proposal:!valid||r.hold?null:{
+  return result.reviews.map((r,i)=>({...r,shared:shared.filter(k=>fields[i]!.includes(k)),effective:result.values,proposal:!valid||r.hold?null:{
     source:level.source.sheet.sha,viewport,handle,revision:study.version,reference:study.basis.reference,
     discipline:r.discipline,values:r.output,points:r.points,marks:r.marks
   }}));

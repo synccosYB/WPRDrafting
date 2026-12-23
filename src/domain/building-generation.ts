@@ -47,7 +47,7 @@ export function describeDraft(set:DraftPackage){
   return {design:set.design?.message,count:disciplines.length-missing.length,missing,revision:set.revision,
     coordinationStatus:coordinationStatus(set.coordination),conflicts:set.coordination.contacts.length,incomplete:set.coordination.incomplete,
     paths:set.drawings.reduce((n,d)=>n+(d?.plan.checks.length??0),0),
-    engineering:set.schedule?.filter(s=>s.checks.length).length??0};
+    calculated:set.schedule?.filter(s=>s.calculated).length??0,engineering:set.schedule?.filter(s=>s.checks.length).length??0};
 }
 
 // Keep secondary details available for inspection, but do not count them as floors.

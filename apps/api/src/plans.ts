@@ -296,7 +296,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const {scope,source,projectId,sheetId}=context;
     const {view,prepared,level,revision,grids,primary,proposal,studies}=await prepareView(context,input,true);
     const {stage,...header}=prepared;
-    const fingerprint=hashText(JSON.stringify(['four-trades-v10',source,view,revision,studies,proposal]));
+    const fingerprint=hashText(JSON.stringify(['four-trades-v11',source,view,revision,studies,proposal]));
     const key={sheetId,viewport:input.viewport};
     const where=and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,input.viewport));
     const report=context.reports.get(input.viewport);
@@ -440,7 +440,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const input=writeInput(requestSchema.extend({
       source:z.string().length(64),version:z.number().int().min(0).max(2147483646),
       viewport:z.string().min(1).max(128),handle:z.string().min(1).max(128),
-      basis:z.object({reference:z.string().trim().min(1).max(500),
+      basis:z.object({reuse:z.boolean().optional(),reference:z.string().trim().min(1).max(500),
         values:z.record(z.string(),z.number().finite())}).strict()
     }).strict(),request);
     const {actor,canEdit,projectId,sheetId,source,hits,geometry,additional}=await loadArchitecture(request);

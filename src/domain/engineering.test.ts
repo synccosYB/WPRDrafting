@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assemble,type DrawingView} from './dwg-building.ts';
 import {assess} from './architecture.ts';
-import {engineering,roomDecision,acceptable,type Basis} from './engineering.ts';
+import {engineering,roomDecision,resolveStudies,acceptable,type Basis} from './engineering.ts';
 
 const basis:Basis={reference:'Synthetic QA only',values:{
   baths:1,kitchens:1,other:0,row:5,flow:1,velocity:2,bore:30,
@@ -88,4 +88,42 @@ test('failed geometry blocks proposals for all trades even with complete inputs'
   room.flags.length=0;
   l.source.geometry!.mmPerPoint=1.001;
   assert.ok(engineering(l,room,complete).reviews.every(r=>r.hold));
+});
+
+test('recalculate room loads from shared criteria without copying equipment or measurements',()=>{
+  const level=example().floors[0]!;
+  const room=level.spaces[0]!;
+  const peer={...room,handles:['OTHER']};
+  level.spaces.push(peer);
+  const source={handle:'OTHER',viewport:'A',version:1,basis:{reference:'QA rates',reuse:true,
+    values:{...complete.values,powerDensity:12,outsideRate:0.5}}};
+  const before=structuredClone(source);
+  const resolved=resolveStudies(level,[source])(room);
+  const result=engineering(level,room,resolved.basis);
+  assert.equal(result.values.watts,240);
+  assert.equal(result.values.outside,10);
+  assert.equal(result.values.circuits,undefined);
+  assert.equal(result.values.supply,undefined);
+  assert.equal(result.reviews[3]!.layoutPoints.length,4);
+  assert.equal(result.reviews[3]!.points.length,0);
+  assert.deepEqual(source,before);
+  assert.deepEqual(resolveStudies(level,[{...source,viewport:'B'}])(room).shared,[]);
+  const third={...room,handles:['THIRD']};
+  level.spaces.push(third);
+  const competing={...source,handle:'THIRD',basis:{...source.basis,values:{powerDensity:20}}};
+  const conflict=resolveStudies(level,[source,competing])(room);
+  assert.ok(conflict.conflicts.includes('powerDensity'));
+  assert.equal(conflict.basis.values.powerDensity,undefined);
+});
+test('derive a preliminary bore only for a matching demand row and checked geometry',()=>{
+  for(const delta of [2,2.001]){
+    const level=example(delta).levels[0]!;
+    const values={...complete.values};
+    delete values.bore;
+    const result=engineering(level,level.spaces[0]!,{...complete,values});
+    assert.equal(result.automatic.includes('bore'),delta===2);
+    assert.equal(complete.values.bore,30);
+    values.row=6;
+    assert.equal(engineering(level,level.spaces[0]!,{...complete,values}).values.bore,undefined);
+  }
 });

@@ -380,6 +380,8 @@ export function preliminaryPages(set:DraftPackage){
       '<br>Partial wall reference. Verify sizing, coverage, elevations, openings and independent coordinates. Do not scale from print.</footer>'+
       (set.schedule?'<details><summary>Room sizing · preliminary plan lengths only</summary>'+
         set.schedule.filter(row=>row.trade===plan.trade).map(row=>'<p><b>'+escapeXml(row.room+' · CAD '+row.handle+' · R'+row.revision+' · '+row.reference)+'</b><br>'+
+          (row.automatic.length?'Calculated inputs · '+escapeXml(row.automatic.join(' · '))+'<br>':'')+
+          (row.shared.length?'Shared criteria · '+escapeXml(row.shared.join(' · '))+'<br>':'')+
           escapeXml(row.checks.join(' · ')||'Review sizing proposal')+'<br>'+
           Object.entries(row.values).map(([k,n])=>escapeXml(k)+' '+Number(n.toPrecision(7))).join('<br>')+'</p>').join('')+'</details>':'')+
       '<details><summary>Floor coordination · '+escapeXml(coordinationStatus(set.coordination))+'</summary><p>Check elevations and physical clearances.</p>'+

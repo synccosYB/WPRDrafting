@@ -1,5 +1,5 @@
 import {inside,type assemble} from './dwg-building.ts';
-import {engineering,type Study} from './engineering.ts';
+import {engineering,resolveStudies,type Study} from './engineering.ts';
 import {trades} from './architecture.ts';
 import {systems} from './trade-routing.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
@@ -41,6 +41,7 @@ function bays(g:Geometry):Zone[]{
 }
 
 export function designFloor(level:Level,g:Geometry,studies:Study[]){
+  const resolve=resolveStudies(level,studies);
   const s=g.mmPerPoint;
   const zones:Zone[]=[],seen=new Set<string>();
   let held=level.coverage.skipped;
@@ -118,8 +119,8 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
     const need=(trade:string,code:string,options=perimeter)=>{
       if(!local.some(m=>m.trade===trade&&m.code===code))place(trade,code,z,options);
     };
-    const study=studies.find(t=>t.viewport===level.source.geometry?.viewport&&t.handle===z.room?.handles[0]);
-    const heads=study&&z.room?engineering(level,z.room,study.basis).reviews[3]?.points:undefined;
+    const study=z.room?resolve(z.room).study:undefined;
+    const heads=study&&z.room?engineering(level,z.room,study.basis).reviews[3]?.layoutPoints:undefined;
     if(!local.some(m=>m.trade==='FP'&&m.code==='SP')){
       if(heads?.length)for(const p of heads)place('FP','SP',z,clear(p)?[p]:[]);
       else need('FP','SP',center);
@@ -151,6 +152,6 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
   const c=level.coverage;
   const message=rooms+' spaces processed · '+c.recovered+' reconstructed · '+c.open+' open outlines · '+
     c.owned+' CAD objects assigned · '+(c.review+c.unassigned)+' need ownership review · Proposed '+trades.map((t,i)=>t+' '+counts[i]).join(' · ')+
-    ' · '+held+' skipped areas or placements. Verify room use, equipment, connections and coverage. Without a checked study, a head is a placeholder only.';
+    ' · '+held+' skipped areas or placements. Verify room use, equipment, connections and coverage. Head grids require verified spacing criteria. Confirm hydraulic demand separately.';
   return {marks,design:{counts,rooms,held,message}};
 }

@@ -1,9 +1,9 @@
 import {PassThrough} from 'node:stream';
-import {viewGrids} from '../../../src/domain/building-generation.ts';
+import {viewGrids,resolvePlanViews} from '../../../src/domain/building-generation.ts';
 import {sizingSchedule} from '../../../src/domain/route-engineering.ts';
 import { draftRuns } from './schema.ts';
 import { assemble } from '../../../src/domain/dwg-building.ts';
-import { prepareDraft,compactStage,trades,type DraftStage } from '../../../src/domain/trade-drawing.ts';
+import { draftBlockers,prepareDraft,compactStage,trades,type DraftStage } from '../../../src/domain/trade-drawing.ts';
 import { gridToleranceMm } from '../../../src/domain/grid-alignment.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {acceptable,type Field} from '../../../src/domain/engineering.ts';
@@ -105,6 +105,8 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     return architectureSheets(projectId);
   });
 
+  // Cache only immutable decoded geometry, never answers, floor links or grids.
+  let decoded:{key:string;until:number;scan:ReturnType<typeof scanArchitecture>}|undefined;
   async function loadArchitecture(request:FastifyRequest,writing=false){
     const {projectId,sheetId}=readInput(projectParams.extend({sheetId:uuid}),request.params);
     const actor=await requireProject(request,projectId);
@@ -114,7 +116,13 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     if(!sheet)throw new RequestError(404,'Architectural DWG floor sheet not found.');
     const bytes=await requireStorage().read(`plans/projects/${projectId}/cad/${sheet.sha}.dwg`);
     if(!bytes||digest(bytes)!==sheet.sha)throw new RequestError(409,'DWG checksum mismatch.');
-    const {hits,drawings}=await scanArchitecture(bytes,sheet.sha,sheet.frame);
+    const key=JSON.stringify([projectId,sheet.sha,sheet.frame]);
+    if(!decoded||decoded.key!==key||decoded.until<Date.now()){
+      const scan=scanArchitecture(bytes,sheet.sha,sheet.frame);
+      decoded={key,until:Date.now()+180000,scan};
+      void scan.catch(()=>{if(decoded?.scan===scan)decoded=undefined});
+    }
+    const {hits,drawings}=structuredClone(await decoded.scan);
     const views=(drawings??[]).filter(g=>g.layout===sheet.layout);
     // One geometry feeds the question register, room assignments and all exports.
     // Retain a physical CAD insert ahead of a coincident concept of the same kind.
@@ -138,6 +146,9 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
         view.marks=view.marks.filter(m=>keep.has(m));
       }
     }
+    const linked=await db.select({name:floors.name}).from(floors)
+      .where(and(eq(floors.projectId,projectId),eq(floors.sourcePageId,sheetId)));
+    const plans=resolvePlanViews(views,linked.map(f=>f.name),sheet.floor);
     const geometry=views[0];
     const primary=hits.filter(h=>h.viewport===geometry?.viewport);
     const additional=views.slice(1).map(g=>({
@@ -147,7 +158,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     // Preserve the original register identity. New services use distinct keys under the same DWG revision.
     const source=hashText(JSON.stringify([sheet.sha,sheet.layout,sheet.page,sheet.floor,prompts.filter(q=>!q.sources&&q.key.startsWith(q.trade+'/'))]));
     const scope=and(eq(clarifications.projectId,projectId),eq(clarifications.sheetId,sheetId),eq(clarifications.source,source));
-    return {actor,canEdit,sheet,geometry,hits:primary,additional,source,scope,prompts,projectId,sheetId};
+    return {plans,actor,canEdit,sheet,geometry,hits:primary,additional,source,scope,prompts,projectId,sheetId};
   }
   function register(rows:(typeof clarifications.$inferSelect)[],canEdit:boolean,source:string,actorId:string){
     const answers:Answers={};
@@ -166,13 +177,12 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       .orderBy(t.viewport,t.handle,desc(t.version));
   }
   app.get('/api/projects/:projectId/architecture/:sheetId',async request=>{
-    const {actor,sheet,hits,geometry,additional,prompts,scope,source,canEdit,projectId,sheetId}=await loadArchitecture(request);
+    const {plans,actor,sheet,hits,geometry,additional,prompts,scope,source,canEdit,projectId,sheetId}=await loadArchitecture(request);
     const rows=await db.select().from(clarifications).where(scope).orderBy(asc(clarifications.version));
     const {manifest}=readInput(z.object({manifest:z.literal('1').optional()}),request.query);
     if(manifest){
       const current=register(rows,canEdit,source,actor.id);
-      return {sheet,source,version:current.version,register:current,views:[geometry,...additional.map(v=>v.geometry)]
-        .map(g=>({viewport:g?.viewport,title:g?.title}))};
+      return {sheet,source,version:current.version,register:current,views:plans.map(g=>({viewport:g.viewport,title:g.title,primary:g===geometry,dimensions:g.building?.checks.length??0,walls:g.walls.length}))};
     }
     const studies=await savedStudies(projectId,sheetId,source);
     const grids=await db.transaction(tx=>roomGrids(tx,projectId,sheetId));
@@ -197,14 +207,26 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
   app.post('/api/projects/:projectId/architecture/:sheetId/generate',async (request,reply)=>{
     const input=writeInput(requestSchema.extend({source:z.string().length(64),viewport:z.string().min(1).max(256),
       version:z.number().int().nonnegative()}).strict(),request);
-    const context=await loadArchitecture(request);
-    if(request.headers.accept!=='application/x-ndjson')return generate(context,input);
+    if(request.headers.accept!=='application/x-ndjson')return generate(await loadArchitecture(request),input);
     const stream=new PassThrough();
     const send=(value:unknown)=>{if(!stream.destroyed)stream.write(JSON.stringify(value)+'\n')};
-    void generate(context,input,stages=>send({stages})).then(result=>send({result})).catch(error=>{
-      send(error instanceof RequestError?{error:error.message,status:error.statusCode}:
-        {error:'Generation interrupted. Resume from the last saved discipline.',status:500});
-    }).finally(()=>stream.end());
+    let phase='Reading DWG geometry';
+    const started=Date.now();
+    const pulse=()=>send({phase,seconds:Math.floor((Date.now()-started)/1000)});
+    const timer=setInterval(pulse,8000);
+    pulse();
+    void loadArchitecture(request).then(context=>{
+      phase='Checking floor alignment and dimensions within 2 mm';
+      pulse();
+      return generate(context,input,stages=>{
+        phase=stages.length===trades.length?'Preparing drawings and engineering schedule':stages.length+' of '+trades.length+' stages saved';
+        send({stages,phase});
+      });
+    }).then(result=>send({result})).catch(error=>{
+      const status=error instanceof RequestError?error.statusCode:500;
+      request.log.warn({status,phase,viewport:input.viewport,reason:error instanceof RequestError?error.message:'Internal error'},'Generation stopped');
+      send({status,error:error instanceof RequestError?error.message:'Generation interrupted. Saved stages will be reused.'});
+    }).finally(()=>{clearInterval(timer);stream.end()});
     return reply.header('Cache-Control','no-store').type('application/x-ndjson').send(stream);
   });
   async function generate(context:Awaited<ReturnType<typeof loadArchitecture>>,input:{source:string;viewport:string;version:number},progress?:(stages:boolean[])=>void){
@@ -221,9 +243,11 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const current=register(rows,canEdit,source,actor.id);
     const revision=view===primary?current.version:0;
     if(revision!==input.version)throw new RequestError(409,'Answers changed. Reload to continue.');
+    const issues=draftBlockers(level);
+    if(issues.length)throw new RequestError(422,issues.join(' '));
     const prepared=prepareDraft(level,view===primary?current.answers:{},revision);
     if(!prepared || !(prepared.maxError<=gridToleranceMm))
-      throw new RequestError(422,'Check the grid, walls and three independent dimensions within 2 mm.');
+      throw new RequestError(422,'Final geometry exceeds the 2 mm tolerance. Check the floor scale and grid.');
     const {stage,...header}=prepared;
     const fingerprint=hashText(JSON.stringify(['four-trades-v5',source,view,revision]));
     const key={sheetId,viewport:input.viewport};

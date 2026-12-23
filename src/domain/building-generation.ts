@@ -19,7 +19,7 @@ export function viewGrids(grids:Grid[],titles:string[],index:number){
 }
 
 export type BuildingFloor={id:string;name:string;linkedSheet:string|null};
-export type ViewInfo={viewport?:string;title?:string};
+export type ViewInfo={primary?:boolean;dimensions?:number;walls?:number;viewport?:string;title?:string};
 export const sourceKey=(s:Sheet)=>JSON.stringify([s.sha,s.layout]);
 
 // Prefer a linked copy over a repeated upload. Keep independent mappings
@@ -47,4 +47,19 @@ export function describeDraft(set:DraftPackage){
     conflicts:set.coordination.contacts.length,incomplete:set.coordination.incomplete,
     paths:set.drawings.reduce((n,d)=>n+(d?.plan.checks.length??0),0),
     engineering:set.schedule?.filter(s=>s.checks.length).length??0};
+}
+
+// Keep secondary details available for inspection, but do not count them as floors.
+export function resolvePlanViews<T extends {title?:string;viewport?:string;walls:unknown[];building?:{checks:unknown[]}}>(
+  views:T[],linked:string[],sheetFloor:string){
+  const candidates=views.filter(v=>v.viewport&&v.walls.length&&(v.building?.checks.length??0)>=3);
+  const primary=candidates[0];
+  const name=linked[0]?.trim();
+  if(!primary||candidates.length!==1||linked.length!==1||!name||
+     views.some(v=>v.title&&v!==primary)||views.some(v=>v!==primary&&v.building?.checks.length)||
+     views.filter(v=>v.viewport===primary.viewport).length!==1||
+     (sheetFloor!=='Floor unresolved'&&floorLabel(sheetFloor)!==floorLabel(name)))return views;
+  if(primary.title&&floorLabel(primary.title)!==floorLabel(name))return views;
+  if(!primary.title)primary.title=name;
+  return [primary];
 }

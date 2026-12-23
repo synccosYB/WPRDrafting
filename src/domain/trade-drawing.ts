@@ -258,6 +258,19 @@ export function drawable(g:Floor['source']['geometry']):g is NonNullable<Floor['
 
 // Only the current scanned view and saved answers enter this batch. Local
 // simulations and proposed equipment choices stay in the interactive editor.
+export function draftBlockers(level:Floor){
+  const g=level.source.geometry;
+  const {failed,unknown}=level.review;
+  const reasons:string[]=[];
+  if(!g?.title)reasons.push('Link a single floor or identify the correct DWG viewport in Plans.');
+  if(!drawable(g))reasons.push('Check the visible DWG wall layers and scale.');
+  if(!level.checksOk){
+    if(failed.length)reasons.push(failed.length+' dimensions exceed 2 mm. Check CAD '+failed.slice(0,3).map(c=>c.handle).join(', ')+'.');
+    if(unknown.length)reasons.push(unknown.length+' unreadable dimensions. Check CAD '+unknown.slice(0,3).map(c=>c.handle).join(', ')+'.');
+    if(!failed.length&&!unknown.length)reasons.push('Provide three distinct readable DWG dimensions within 2 mm.');
+  }else if(!level.floorTransform)reasons.push('Confirm the floor grid and scale in floor setup.');
+  return reasons;
+}
 export function prepareDraft(level:Floor,answers:Answers={},revision=0){
   const {sheet,geometry:g,areas}=level.source;
   if(!level.checksOk||!level.floorTransform||!drawable(g)||sheet.layout!==g.layout||

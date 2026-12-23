@@ -61,13 +61,13 @@ function Coordination({g}:{g:ViewGeometry}){
 }
 
 function Review({path,sheets,guided}:{path:string;sheets:Sheet[];guided:boolean}){
-  const state=useLoad<ModelView & {additional?:ModelView[];register:Register}>(path);
+  const state=useLoad<ModelView & {additional?:ModelView[];register:Register;runs:{viewport:string}[]}>(path);
   const [other,setOther]=useState('');
   const [view,setView]=useState(0);
   const [updated,save]=useState<Register>();
   const [trade,choose]=useState(0);
   if(state.error)return <div role="alert">{state.error.message} <button onClick={state.reload}>Retry</button></div>;
-  if(!state.data)return <p role="status">{guided?'Reading the walls and symbols and making four sheets. Keep this page open…':'Scanning original DWG labels…'}</p>;
+  if(!state.data)return <p role="status">{guided?'Reading walls, symbols and dimensions…':'Scanning original DWG labels…'}</p>;
   if(guided)return <Requirements guided source={state.data} sheets={sheets} path={path.slice(0,path.lastIndexOf("/"))}/>;
   const views=[state.data,...(state.data.additional??[])];
   const data=views[view]??state.data;

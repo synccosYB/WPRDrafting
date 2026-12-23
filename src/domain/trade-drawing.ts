@@ -188,7 +188,7 @@ function connectionChecks(g:Geometry,r:ReturnType<typeof proposeRoutes>){
 }
 
 type Floor=ReturnType<typeof import('./dwg-building.ts').assemble>['levels'][number];
-function drawable(g:Floor['source']['geometry']):g is NonNullable<Floor['source']['geometry']>&Geometry{
+export function drawable(g:Floor['source']['geometry']):g is NonNullable<Floor['source']['geometry']>&Geometry{
   if(!g||!('layout' in g)||typeof g.layout!=='string'||!('skipped' in g)||typeof g.skipped!=='number')return false;
   const valid=(p:XY)=>Number.isFinite(p.x)&&Number.isFinite(p.y);
   return !!g.marks&&g.marks.every(m=>('source' in m)&&typeof m.source==='string'&&
@@ -197,12 +197,14 @@ function drawable(g:Floor['source']['geometry']):g is NonNullable<Floor['source'
 
 // Only the current scanned view and saved answers enter this batch. Local
 // simulations and proposed equipment choices stay in the interactive editor.
-export function preliminarySet(level:Floor,answers:Answers={},revision=0){
+export function prepareDraft(level:Floor,answers:Answers={},revision=0){
   const {sheet,geometry:g,areas}=level.source;
   if(!level.checksOk||!level.floorTransform||!drawable(g)||sheet.layout!==g.layout||
      !sheet.sha||!g.title||!g.viewport)return null;
   const labels=areas.flatMap(a=>a.evidence);
-  const drawings=trades.map((trade,i)=>{
+  function stage(i:number){
+    const trade=trades[i]!;
+    if(!drawable(g))return null;
     const plan=drawTrade(g,i,sheet,answers,revision,{},{},labels);
     if(!plan)return null;
     const physical=plan.marks.filter(m=>m.mode==='block');
@@ -210,18 +212,36 @@ export function preliminarySet(level:Floor,answers:Answers={},revision=0){
     const summary=physical.length+' CAD blocks · '+(plan.marks.length-physical.length)+' concepts · '+
       plan.routing.branches.length+' paths · '+plan.checks.length+' path holds';
     return {plan,summary,assigned:owners.length,physical:physical.length};
-  });
+  }
   const checks=g.building!.checks;
-  return {drawings,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
+  return {stage,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
     sha:sheet.sha,checked:checks.length,maxError:Math.max(...checks.map(c=>c.delta!)),
     heldRooms:level.spaces.filter(s=>s.flags.length).length,unassigned:level.unassigned.length,
     candidates:level.assignments.filter(a=>a.held).length,hold:true as const};
 }
 
-export function preliminaryHtml(set:NonNullable<ReturnType<typeof preliminarySet>>){
+export function preliminarySet(level:Floor,answers:Answers={},revision=0){
+  const prepared=prepareDraft(level,answers,revision);
+  if(!prepared)return null;
+  const {stage,...header}=prepared;
+  return {...header,drawings:trades.map((_,i)=>stage(i))};
+}
+type Generated=NonNullable<ReturnType<typeof preliminarySet>>;
+type Item=NonNullable<Generated['drawings'][number]>;
+export type DraftStage=Omit<Item,'plan'> & {plan:Pick<Item['plan'],'checks'|'trade'|'svg'|'dxf'|'legend'> & {
+  routing:Pick<Item['plan']['routing'],'name'|'holds'>}} | null;
+export type DraftPackage=Omit<Generated,'drawings'> & {drawings:DraftStage[]};
+export function compactStage(item:Item|null):DraftStage{
+  if(!item)return null;
+  const {plan,...metadata}=item;
+  const {checks,trade,svg,dxf,legend,routing}=plan;
+  return {...metadata,plan:{checks,trade,svg,dxf,legend,routing:{name:routing.name,holds:routing.holds}}};
+}
+
+export function preliminaryHtml(set:DraftPackage){
   const source=escapeXml(set.source);
   const pages=set.drawings.map((item,i)=>{
-    if(!item)return '<article><h1>'+trades[i]+' · No supported symbols</h1><p>'+source+' · Held</p></article>';
+    if(!item)return '<article><h1>'+trades[i]+' · Missing or ambiguous symbols</h1><p>'+source+' · Held</p></article>';
     const {plan,summary,assigned,physical}=item;
     return '<article><header><b>WPR DRAFTING &nbsp; / &nbsp; '+plan.trade+'-01</b><strong>PRELIMINARY · NOT FOR CONSTRUCTION</strong></header>'+
       '<h1>'+escapeXml(plan.routing.name)+' <small> / '+source+' · R'+set.revision+'</small></h1>'+

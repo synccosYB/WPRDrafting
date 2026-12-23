@@ -9,7 +9,7 @@ import {roomDecision,type Study} from '../../../src/domain/engineering.ts';
 
 import {preliminarySet,preliminaryHtml} from '../../../src/domain/trade-drawing.ts';
 import type {Register} from '../../../src/domain/clarifications.ts';
-type Scan=DrawingView & {additional?:DrawingView[];studies?:Study[];register:Register};
+type Scan=DrawingView & {runs?:{viewport:string}[];prompts?:import('../../../src/domain/clarifications.ts').Question[];additional?:DrawingView[];studies?:Study[];register:Register};
 function Perimeter({parts,name}:{parts:{x:number;y:number}[][][];name:string}){
   const points=parts.flat(2);
   const [x,y,X,Y]=points.reduce(([a,b,c,d],p)=>[Math.min(a,p.x),Math.min(b,p.y),Math.max(c,p.x),Math.max(d,p.y)] as const,
@@ -110,7 +110,8 @@ export function Requirements({source,sheets,path,updated,guided=false}:{guided?:
   const rooms=level.spaces.filter(s=>[s.name,...s.handles,s.unit?.handle,s.unit?.label,s.number,s.apartment].join(' ').toLowerCase().includes(filter.trim().toLowerCase()));
   const checks=model.levels.reduce((n,l)=>n+l.review.failed.length,0);
   const unknown=model.levels.reduce((n,l)=>n+l.review.unknown.length,0);
-  if(guided)return <DraftSheets key={level.id} level={level} register={level.source===owner?owner.register:undefined} project={path.slice(0,path.lastIndexOf('/architecture'))}
+  if(guided)return <DraftSheets key={level.id} level={level} register={owner.register} primary={level.source===owner}
+    path={path+'/'+owner.sheet.id} prompts={owner.prompts??[]} resume={!!owner.runs?.some(r=>r.viewport===level.source.geometry?.viewport)} project={path.slice(0,path.lastIndexOf('/architecture'))}
     picker={views.length>1&&<select aria-label="Floor view" value={index} onChange={e=>select(Number(e.target.value))}>
       {views.map((v,i)=><option key={v.id} value={i}>{v.title} · {v.source.geometry?.viewport}</option>)}
     </select>}/>;

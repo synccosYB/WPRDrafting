@@ -1,3 +1,7 @@
+import { draftRuns } from './schema.ts';
+import { assemble } from '../../../src/domain/dwg-building.ts';
+import { prepareDraft,compactStage,trades,type DraftStage } from '../../../src/domain/trade-drawing.ts';
+import { gridToleranceMm } from '../../../src/domain/grid-alignment.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {acceptable,type Field} from '../../../src/domain/engineering.ts';
 import {roomEngineering} from './schema.ts';
@@ -107,6 +111,27 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     if(!bytes||digest(bytes)!==sheet.sha)throw new RequestError(409,'DWG checksum mismatch.');
     const {hits,drawings}=await scanArchitecture(bytes,sheet.sha);
     const views=(drawings??[]).filter(g=>g.layout===sheet.layout);
+    // One geometry feeds the question register, room assignments and all exports.
+    // Retain a physical CAD insert ahead of a coincident concept of the same kind.
+    for(const view of views){
+      const retained:typeof view.marks=[];
+      const byCode=new Map<string,typeof view.marks>();
+      for(const m of [...view.marks].sort((a,b)=>Number(a.mode==='concept')-Number(b.mode==='concept'))){
+        const key=m.trade+'/'+m.code;
+        const group=byCode.get(key)??[];
+        if(group.some(n=>Math.hypot(n.point.x-m.point.x,n.point.y-m.point.y)*view.mmPerPoint<=gridToleranceMm)){
+          view.skipped++;
+          continue;
+        }
+        group.push(m);
+        byCode.set(key,group);
+        retained.push(m);
+      }
+      if(retained.length!==view.marks.length){
+        const keep=new Set(retained);
+        view.marks=view.marks.filter(m=>keep.has(m));
+      }
+    }
     const geometry=views[0];
     const primary=hits.filter(h=>h.viewport===geometry?.viewport);
     const additional=writing?[]:views.slice(1).map(g=>({
@@ -132,8 +157,62 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const studies=await db.selectDistinctOn([t.viewport,t.handle],{viewport:t.viewport,handle:t.handle,basis:t.basis,version:t.version})
       .from(t).where(and(eq(t.projectId,projectId),eq(t.sheetId,sheetId),eq(t.source,source)))
       .orderBy(t.viewport,t.handle,desc(t.version));
-    return {...assess(sheet,hits),geometry,additional,prompts,studies,register:register(rows,canEdit,source,actor.id),
+    const runs=await db.select({viewport:draftRuns.viewport}).from(draftRuns).where(eq(draftRuns.sheetId,sheetId));
+    return {runs,...assess(sheet,hits),geometry,additional,prompts,studies,register:register(rows,canEdit,source,actor.id),
       grids:await db.transaction(tx=>roomGrids(tx,projectId,sheetId))};
+  });
+  // Each trade commits independently. Retry after interruption reuses the
+  // completed prefix, including a deliberately withheld (null) sheet.
+  app.post('/api/projects/:projectId/architecture/:sheetId/generate',async request=>{
+    const input=writeInput(requestSchema.extend({source:z.string().length(64),viewport:z.string().min(1).max(256),
+      version:z.number().int().nonnegative()}).strict(),request);
+    const {actor,sheet,hits,geometry,additional,scope,source,canEdit,projectId,sheetId}=await loadArchitecture(request);
+    if(source!==input.source)throw new RequestError(409,'DWG changed. Reload the source floor.');
+    const grids=await db.transaction(tx=>roomGrids(tx,projectId,sheetId));
+    const primary={...assess(sheet,hits),geometry,grids};
+    const views=[primary,...additional].filter(v=>v.geometry?.viewport===input.viewport);
+    if(views.length!==1)throw new RequestError(409,'Choose a unique floor view.');
+    const view=views[0]!;
+    const level=assemble([view]).levels[0]!;
+    const rows=await db.select().from(clarifications).where(scope).orderBy(asc(clarifications.version));
+    const current=register(rows,canEdit,source,actor.id);
+    const revision=view===primary?current.version:0;
+    if(revision!==input.version)throw new RequestError(409,'Answers changed. Reload to continue.');
+    const prepared=prepareDraft(level,view===primary?current.answers:{},revision);
+    if(!prepared || !(prepared.maxError<=gridToleranceMm))
+      throw new RequestError(422,'Check the grid, walls and three independent dimensions within 2 mm.');
+    const {stage,...header}=prepared;
+    const fingerprint=hashText(JSON.stringify(['four-trades-v1',source,view,revision]));
+    const key={sheetId,viewport:input.viewport};
+    const where=and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,input.viewport));
+    let drawings:DraftStage[]=[];
+    for(let i=0;i<trades.length;i++){
+      drawings=await db.transaction(async tx=>{
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify(key)},0))`);
+        const [last]=await tx.select({version:clarifications.version}).from(clarifications).where(scope).orderBy(desc(clarifications.version)).limit(1);
+        if(view===primary && ((last?.version??0)!==revision ||
+           !isDeepStrictEqual(grids,await roomGrids(tx,projectId,sheetId))))
+          throw new RequestError(409,'Alignment or answers changed. Reload to resume.');
+        const [run]=await tx.select().from(draftRuns).where(where);
+        const stages=run?.fingerprint===fingerprint?run.stages:[];
+        if(stages.length>i)return stages;
+        if(stages.length!==i)throw new RequestError(409,'Source changed. Resume generation.');
+        const marks=view.geometry!.marks.filter(m=>m.trade===trades[i]);
+        const ids=new Set<string>();
+        for(const mark of marks)ids.add(mark.handle);
+        // Ambiguous handles cannot safely act as routing keys. Hold only this trade.
+        stages.push(ids.size===marks.length?compactStage(stage(i)):null);
+        await tx.insert(draftRuns).values({...key,fingerprint,stages}).onConflictDoUpdate({
+          target:[draftRuns.sheetId,draftRuns.viewport],set:{fingerprint,stages}});
+        return stages;
+      });
+      if(drawings.length===trades.length)break;
+    }
+    const [latest]=await db.select({version:clarifications.version}).from(clarifications).where(scope)
+      .orderBy(desc(clarifications.version)).limit(1);
+    if(view===primary && (latest?.version??0)!==revision)
+      throw new RequestError(409,'Routing decisions changed. Reload this view.');
+    return {...header,drawings};
   });
   app.post('/api/projects/:projectId/architecture/:sheetId/engineering',async request=>{
     const input=writeInput(requestSchema.extend({

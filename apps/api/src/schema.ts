@@ -499,3 +499,10 @@ export const roomEngineering=pgTable('room_engineering',{
   actorId:uuid('actor_id').notNull().references(()=>users.id),
   requestId:uuid('request_id').notNull(),createdAt:timestamp('created_at',{withTimezone:true}).notNull().defaultNow(),
 },t=>[primaryKey({columns:[t.projectId,t.sheetId,t.source,t.viewport,t.handle,t.version]}),unique().on(t.actorId,t.requestId)]);
+
+export const draftRuns=pgTable('draft_runs',{
+  sheetId:uuid('sheet_id').notNull().references(()=>planSheets.id,{onDelete:'cascade'}),
+  viewport:text().notNull(),
+  fingerprint:text().notNull(),
+  stages:jsonb().notNull().$type<import('../../../src/domain/trade-drawing.ts').DraftStage[]>(),
+},t=>[primaryKey({columns:[t.sheetId,t.viewport]})]);

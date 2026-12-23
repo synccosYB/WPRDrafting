@@ -292,7 +292,7 @@ function FixtureChoices({ pending,refresh,existing, job, url, session, blocked, 
   },[]);
   const answered=questions.filter((_,i)=>resolutions[i]?.trim()).length;
   const advisory=job.agent==='plan-analyst';
-  const pending=fixtures.flatMap((_,i)=>choices[i]!=='exclude'&&!duplicate(i)&&!passed(i)?[i]:[]);
+  const uncheckedLocations=fixtures.flatMap((_,i)=>choices[i]!=='exclude'&&!duplicate(i)&&!passed(i)?[i]:[]);
   const canApply = !advisory && fixtures.length > 0 && fixtures.every((f, i) => Boolean(choices[i]) &&
       (!summary || choices[i]==='exclude' || (!duplicate(i)&&passed(i))) &&
       (f.plumbingSymbol===undefined || choices[i]==='exclude' || confirmed[i])) &&
@@ -302,17 +302,17 @@ function FixtureChoices({ pending,refresh,existing, job, url, session, blocked, 
     {summary && <section className="form-stack" aria-label="Detection results">
       <strong>{fixtures.filter(f=>f.origin==='DWG').length} DWG · {fixtures.filter(f=>f.origin==='AI').length} AI · {summary.skipped} duplicates skipped</strong>
       <small>Verified symbols are preselected. Check each remaining symbol on the plan within {acceptanceToleranceMm} mm. Symbol centers do not confirm outlet positions.</small>
-      <strong role="status">{pending.length} locations to check · {fixtures.filter((_,i)=>choices[i]==='exclude').length} excluded</strong>
-      {!!pending.length&&<button type="button" disabled={blocked} onClick={()=>review(pending[0])}>Check next on drawing</button>}
+      <strong role="status">{uncheckedLocations.length} locations to check · {fixtures.filter((_,i)=>choices[i]==='exclude').length} excluded</strong>
+      {!!uncheckedLocations.length&&<button type="button" disabled={blocked} onClick={()=>review(uncheckedLocations[0])}>Check next on drawing</button>}
       {reviewing!==undefined && positions[reviewing] && !blocked && <LocationCheck key={reviewing}
         path={url.slice(0,-'/ai/jobs'.length)} session={session} proposal={positions[reviewing]!}
         title={session.floorName+' · '+(reviewing+1)+'. '+fixtures[reviewing]!.type}
-        remaining={pending.filter(i=>i!==reviewing).length} duplicate={duplicate(reviewing)}
+        remaining={uncheckedLocations.filter(i=>i!==reviewing).length} duplicate={duplicate(reviewing)}
         cancel={()=>review(undefined)} decide={point=>{
           const i=reviewing;
           if(point)setChecks(prev=>({...prev,[i]:{x:String(point.x),y:String(point.y)}}));
           setChoices(prev=>({...prev,[i]:point?(prev[i]||fixtures[i]!.type):'exclude'}));
-          review(pending.find(j=>j!==i));
+          review(uncheckedLocations.find(j=>j!==i));
         }}/>}
       {summary.partial && <p role="alert">AI coverage is incomplete. Review the floor for missing fixtures.</p>}
       {fixtures.some((_,i)=>duplicate(i)||!passed(i)) && <button type="button" disabled={blocked}

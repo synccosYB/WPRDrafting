@@ -1185,6 +1185,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         ("P", "WS", r"^\s*(?:P )?(?:DOMESTIC (?:COLD )?WATER (?:SERVICE (?:ENTRY|INLET)|SUPPLY INLET)|DCW (?:SERVICE ENTRY|SUPPLY INLET))\s*$"),
         ("P", "DW", r"\bDISH ?WASHER\b"),
         ("P", "WM", r"\bWASHING MACHINE\b"),
+        ("P", "HR", r"^(?:P )?(?:HWR|(?:DOMESTIC )?HOT WATER RETURN) (?:CONNECTION|RISER|TAKEOFF)$"),
         ("P", "WH", r"\b(?:DOMESTIC )?(?:HOT )?WATER HEATER\b"),
         ("P", "HY", r"\bWALL HYDRANT\b"),
         ("P", "SG", r"\bSTEAM GENERATOR\b"),

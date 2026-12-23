@@ -279,12 +279,12 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     if(revision!==input.version)throw new RequestError(409,'Answers changed. Reload to continue.');
     const issues=draftBlockers(level);
     if(issues.length)throw new RequestError(422,issues.join(' '));
-    const prepare=()=>prepareDraft(level,view===primary?current.answers:{},revision);
+    const studies=designing?(await savedStudies(projectId,sheetId,source)).filter(s=>s.viewport===input.viewport):[];
+    const prepare=()=>prepareDraft(level,view===primary?current.answers:{},revision,studies);
     if(context.classify&&prepare()){
       await context.classify();
       level=assemble([view]).levels[0]!;
     }
-    const studies=designing?(await savedStudies(projectId,sheetId,source)).filter(s=>s.viewport===input.viewport):[];
     const proposal=designing?designFloor(level,view.geometry!,studies):undefined;
     if(proposal)level=assemble([{...view,geometry:{...view.geometry!,marks:proposal.marks}}]).levels[0]!;
     const prepared=prepare();
@@ -296,7 +296,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const {scope,source,projectId,sheetId}=context;
     const {view,prepared,level,revision,grids,primary,proposal,studies}=await prepareView(context,input,true);
     const {stage,...header}=prepared;
-    const fingerprint=hashText(JSON.stringify(['four-trades-v11',source,view,revision,studies,proposal]));
+    const fingerprint=hashText(JSON.stringify(['four-trades-v12',source,view,revision,studies,proposal]));
     const key={sheetId,viewport:input.viewport};
     const where=and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,input.viewport));
     const report=context.reports.get(input.viewport);

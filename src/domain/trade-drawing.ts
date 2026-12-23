@@ -1,3 +1,6 @@
+import {plumbingColors,plumbingLine,plumbingPlan} from './plumbing-design.ts';
+import {systems} from './trade-routing.ts';
+import type {Study} from './engineering.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
 import {questions} from './clarifications.ts';
 import {connectionEvidence} from './building-intelligence.ts';
@@ -17,7 +20,7 @@ export type Geometry={
 };
 import {trades} from './architecture.ts';
 export {trades};
-export const names:Record<string,string>={PTAC:'PTAC provision',REFR:'Refrigerator load review',COOK:'Cooktop service review',SS:'Sanitary stack',VS:'Vent stack',ST:'Storm leader',RD:'Roof drain',SW:'Lighting switch',FS:'Fire service',FR:'Fire riser',DW:'Dishwasher',WM:'Washing machine',WH:'Water heater',RA:'Return air',FC:'Fan coil',EF:'Exhaust fan',XF:'Transformer',WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
+export const names:Record<string,string>={PTAC:'PTAC provision',REFR:'Refrigerator load review',COOK:'Cooktop service review',SS:'Sanitary stack',VS:'Vent stack',ST:'Storm leader',RD:'Roof drain',SW:'Lighting switch',FS:'Fire service',FR:'Fire riser',DW:'Dishwasher',WM:'Washing machine',HR:'Hot water return connection',WH:'Water heater',RA:'Return air',FC:'Fan coil',EF:'Exhaust fan',XF:'Transformer',WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[],supply?:XY,sizing:SizingInput={sheet:'',groups:{}},coordinated?:ReturnType<typeof coordinateRoutes>){
   const trade=trades[index];
@@ -154,15 +157,20 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   note({x:left,y:top-10},routeTitle,6,'QA');
   // Emit shared trunks once per service in both SVG and DXF. Draw the
   // most restrictive status first so an overlapping run cannot clear it.
+  const lengths=new Map<string,number>();
   const spans=new Map<string,[number,number][]>();
   const diagonals=new Set<string>();
   function segment(a:XY,b:XY,id:string,layer:string){
+    const emit=(p:XY,q:XY)=>{
+      lengths.set(id,(lengths.get(id)??0)+Math.hypot(p.x-q.x,p.y-q.y)*g.mmPerPoint);
+      return line(p,q,layer);
+    };
     const horizontal=a.y===b.y;
     if(!horizontal&&a.x!==b.x){
       const key=id+JSON.stringify([a,b].map(p=>[p.x,p.y]).sort());
       if(diagonals.has(key))return '';
       diagonals.add(key);
-      return line(a,b,layer);
+      return emit(a,b);
     }
     const key=id+(horizontal?' H '+a.y:' V '+a.x);
     const parts=spans.get(key)??[];
@@ -172,24 +180,39 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
     let cursor=lo,path='';
     for(const [start,end] of parts){
       if(cursor>=hi)break;
-      if(start>cursor)path+=line(point(cursor),point(Math.min(start,hi)),layer);
+      if(start>cursor)path+=emit(point(cursor),point(Math.min(start,hi)));
       cursor=Math.max(cursor,end);
     }
-    if(cursor<hi)path+=line(point(cursor),point(hi),layer);
+    if(cursor<hi)path+=emit(point(cursor),point(hi));
     parts.push([lo,hi]);
     spans.set(key,parts.sort((u,v)=>u[0]-v[0]));
     return path;
   }
   const severity=(b:typeof routing.branches[number])=>b.crossings.length?2:b.nearWallMm!==undefined?1:0;
+  const arrows=new Set<string>();
   const routes=[...routing.branches].sort((a,b)=>severity(b)-severity(a)).map(b=>{
     const layer=b.service+(b.approvedOpening?'-ROUTE-OPENING-REVIEW':b.crossings.length?'-ROUTE-CONFLICT':b.nearWallMm!==undefined?'-ROUTE-HOLD':'-ROUTE-QA');
     const path=b.points.slice(1).map((p,i)=>segment(b.points[i]!,p,b.service,layer)).join('');
+    let arrow='';
+    if(trade==='P'&&path){
+      const reverse=systems[b.service]?.reverse;
+      const [a,z]=reverse?[b.points[1]!,b.points[0]!]:[b.points.at(-2)!,b.points.at(-1)!];
+      const dx=z.x-a.x,dy=z.y-a.y,n=Math.hypot(dx,dy);
+      const key=JSON.stringify([b.service,z.x,z.y,Math.sign(dx),Math.sign(dy)]);
+      if(n>0&&!arrows.has(key)){
+        arrows.add(key);
+        const t=Math.min(.15,3/n);
+        const tip={x:z.x-dx*t,y:z.y-dy*t};
+        const d=[-1,1].map(sign=>line({x:tip.x-t*(dx+sign*dy*.5),y:tip.y-t*(dy-sign*dx*.5)},tip,b.service+'-DIRECTION')).join('');
+        arrow='<path d="'+d+'" fill="none" stroke="'+plumbingColors[b.service]+'" stroke-width="1.2"/>';
+      }
+    }
     const flags=b.crossings.map(p=>{
       const x=line({x:p.x-3,y:p.y-3},{x:p.x+3,y:p.y+3},b.service+'-CHECK')+
         line({x:p.x-3,y:p.y+3},{x:p.x+3,y:p.y-3},b.service+'-CHECK');
       return '<path d="'+x+'" stroke="#bc1635" stroke-width="1.6"/>';
     }).join('');
-    return '<g><title>'+escapeXml(b.service+' '+b.from+' to '+b.to)+'</title><path fill="none" stroke="'+(b.crossings.length?'#bc1635':b.nearWallMm!==undefined?'#962eba':'#007367')+'" stroke-width="1.7" stroke-dasharray="6 3" d="'+path+'"/>'+flags+'</g>';
+    return '<g><title>'+escapeXml(b.service+' '+b.from+' to '+b.to)+'</title><path fill="none" stroke="'+(b.crossings.length?'#bc1635':b.nearWallMm!==undefined?'#962eba':plumbingColors[b.service]??'#007367')+'" stroke-width="1.7" stroke-dasharray="6 3" d="'+path+'"/>'+arrow+flags+'</g>';
   }).join('');
   const symbols=marks.map(m=>{
     const {x,y}=m.point,layer=trade+'-'+m.mode.toUpperCase()+'-'+m.code;
@@ -229,7 +252,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   }
   const frame=[x0,y0,x1-x0,y1-y0] as const;
   const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+frame.join(' ')+'" font-family="sans-serif"><rect x="'+x0+'" y="'+y0+'" width="'+frame[2]+'" height="'+frame[3]+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+teeSymbols+annotations+markers+'</svg>';
-  return {networks,checks,...(fabrication?{vertical,domestic,demand,mains,frame}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
+  return {networks,lengths,checks,...(fabrication?{vertical,domestic,demand,mains,frame}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
 }
 
 // Every hold references the selected drawing's handles and local sheet frame.
@@ -277,7 +300,7 @@ export function draftBlockers(level:Floor){
   }else if(!level.floorTransform)reasons.push('Confirm the floor grid and scale in floor setup.');
   return reasons;
 }
-export function prepareDraft(level:Floor,answers:Answers={},revision=0){
+export function prepareDraft(level:Floor,answers:Answers={},revision=0,studies:Study[]=[]){
   const {sheet,geometry:g,areas}=level.source;
   if(!level.checksOk||!level.floorTransform||!drawable(g)||sheet.layout!==g.layout||
      !sheet.sha||!g.title||!g.viewport)return null;
@@ -322,6 +345,21 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0){
       id,name:route.name,paths:route.branches.length,
       ...connectionEvidence(g,trade,answers,{...route,skipped:[]},id)
     }));
+    if(trade==='P'){
+      // An outlet reached through equipment still depends on its upstream service.
+      for(const row of evidence){
+        const dependencies=systems[row.id]?.upstream;
+        if(!dependencies)continue;
+        const route=plan.networks.find(n=>n.id===row.id)!.route;
+        for(const terminal of row.terminals){
+          const source=route.branches.find(b=>b.to===terminal.handle)?.from;
+          if(!source||!dependencies.every(id=>evidence.find(n=>n.id===id)?.terminals.some(t=>t.handle===source&&t.linked))){
+            terminal.linked=false;terminal.lengthMm=null;
+          }
+        }
+      }
+    }
+    const plumbing=trade==='P'?plumbingPlan(level,g,plan.networks,answers,studies,evidence,plan.lengths):undefined;
     const connections={
       roots:evidence.flatMap(s=>s.roots.map(h=>s.id+' '+h)),
       source:'service source',
@@ -331,7 +369,7 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0){
     const services=evidence.map(({id,name,paths,source,roots,terminals})=>({
       id,name,paths,source,sources:roots.length,total:terminals.length,gaps:terminals.filter(t=>!t.linked).length
     }));
-    return {plan,summary,assigned:owners.length,physical:physical.length,connections,services};
+    return {plan,plumbing,summary,assigned:owners.length,physical:physical.length,connections,services};
   }
   const checks=g.building!.checks;
   return {stage,activeQuestions:questions(g,answers,coordinated.sheets),coordination:coordinated.summary,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
@@ -378,6 +416,11 @@ export function preliminaryPages(set:DraftPackage){
       '<p class="warning">'+escapeXml(plan.routing.holds.join(' '))+'</p><div class="plan">'+plan.svg+'</div><footer><b>Blue</b> CAD origin · <b>Orange</b> concept · Dashed paths unverified · Red wall contact · Purple within 2 mm<br>'+
       escapeXml(plan.legend)+'<br>'+set.checked+' dimensions · Maximum deviation '+set.maxError.toFixed(3)+' mm · '+set.heldRooms+' room holds · '+set.candidates+' candidates · '+set.unassigned+' unresolved blocks across this floor.'+
       '<br>Partial wall reference. Verify sizing, coverage, elevations, openings and independent coordinates. Do not scale from print.</footer>'+
+      (item.plumbing?'<details><summary>Plumbing · '+item.plumbing.terminals+' service connections · '+item.plumbing.held+' to check</summary>'+
+        item.plumbing.groups.map(group=>'<h3>'+escapeXml(group.name)+' · '+(group.uniqueMm/1000).toFixed(3)+' m plan length</h3>'+
+          group.stacks.map(stack=>'<p>'+escapeXml(stack)+'</p>').join('')+
+          group.rows.map(row=>'<p>'+escapeXml(plumbingLine(group,row))+'<br>'+escapeXml(row.checks.join(' · ')||'Review sizing')+
+            '<br>'+escapeXml(row.reference??'')+'</p>').join('')).join('')+'</details>':'')+
       (set.schedule?'<details><summary>Room sizing · preliminary plan lengths only</summary>'+
         set.schedule.filter(row=>row.trade===plan.trade).map(row=>'<p><b>'+escapeXml(row.room+' · CAD '+row.handle+' · R'+row.revision+' · '+row.reference)+'</b><br>'+
           (row.automatic.length?'Calculated inputs · '+escapeXml(row.automatic.join(' · '))+'<br>':'')+

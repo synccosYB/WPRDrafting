@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {acceptable,engineering,resolveStudies,roomDecision,routeFields,fields,inputs,type Basis,type Field,type Study} from '../../../src/domain/engineering.ts';
+import {acceptable,engineering,resolveStudies,roomDecision,plumbingFields,routeFields,fields,inputs,type Basis,type Field,type Study} from '../../../src/domain/engineering.ts';
 import type {assemble} from '../../../src/domain/dwg-building.ts';
 import {useWrite} from './api.ts';
 
@@ -15,6 +15,7 @@ const notes=[
 export function Engineering({level,room,path,source,canEdit,saved,onSave,resolve}:Worksheet){
   const [draft,edit]=useState<Basis>(()=>saved?.basis??{reference:'',values:{}});
   const [trade,choose]=useState(0);
+  const [service,selectService]=useState(()=>/\broof\b/i.test(room.name)?2:0);
   const [dirty,change]=useState(false);
   const write=useWrite();
   const effective=resolve(room,draft);
@@ -58,9 +59,14 @@ export function Engineering({level,room,path,source,canEdit,saved,onSave,resolve
     <label className="form-field">Design basis or reference
       <input maxLength={500} placeholder="Drawing, schedule or approved calculation" value={draft.reference} disabled={write.busy||!canEdit} onChange={e=>set({...draft,reference:e.target.value})}/>
     </label>
+    {trade===0&&<label className="form-field">Plumbing service
+      <select value={service} onChange={e=>selectService(Number(e.target.value))}>
+        {plumbingFields.map((group,i)=><option key={group.name} value={i}>{group.name}</option>)}
+      </select>
+    </label>}
     <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,210px),1fr))',gap:8}}>
-      {fields[trade]!.map(k=><label key={k} className="form-field" style={{minWidth:0}}>{inputs[k]}{routeFields[trade]!.includes(k)&&" · route check"}
-        <input type="number" min="0" step="any" inputMode="decimal" style={{minWidth:0,width:'100%'}}
+      {(trade===0?plumbingFields[service]!.keys:fields[trade]!).map(k=><label key={k} className="form-field" style={{minWidth:0}}>{inputs[k]}{routeFields[trade]!.includes(k)&&" · route check"}
+        <input type="number" min={k==='sanitaryInvert'||k==='stormInvert'?undefined:0} step="any" inputMode="decimal" style={{minWidth:0,width:'100%'}}
           disabled={write.busy||!canEdit} value={draft.values[k]??''}
           aria-invalid={draft.values[k]!==undefined&&!acceptable(k,draft.values[k]!)}
           placeholder={draft.values[k]===undefined&&result.values[k]!==undefined?String(result.values[k]):undefined}

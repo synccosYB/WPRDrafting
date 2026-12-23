@@ -18,6 +18,14 @@ export const inputs={
   supply:'Available pressure at demand · bar',
   ductSpeed:'Design duct velocity limit · m/s',
   circuits:'Usable circuits reserved for this room',
+  hotFlow:'Hot water design flow · L/s',returnFlow:'Recirculation flow · L/s',
+  drainageUnits:'Room drainage fixture units',wasteBore:'Sanitary trial diameter · mm',
+  wasteCapacity:'Sanitary capacity at selected grade · DFU',ventBore:'Vent trial diameter · mm',
+  ventCapacity:'Vent capacity at developed length · DFU',ventLimit:'Vent length limit · m',
+  sanitaryInvert:'Sanitary stack invert relative to floor · mm',
+  stormInvert:'Storm leader invert relative to floor · mm',
+  catchment:'Tributary roof area · m²',rain:'Design rainfall · mm/h',
+  stormBore:'Storm trial diameter · mm',stormCapacity:'Storm capacity at selected grade · L/s',
   sanitarySlope:'Sanitary grade · %',stormSlope:'Storm grade · %',
   returnAir:'Room return · L/s',exhaustAir:'Room exhaust · L/s',
   dropRate:'Cable drop including phase and power factor · mV/A/m',dropLimit:'Voltage drop limit · %',
@@ -34,7 +42,12 @@ const core:Field[][]=[
   ['coverage','density','remote','coefficient','loss','lift','supply']
 ];
 const decisions:Field[][]=[[],['ductSpeed'],['circuits'],['spacing','wallDistance']];
-export const routeFields:Field[][]=[['sanitarySlope','stormSlope'],['returnAir','exhaustAir'],['dropRate','dropLimit'],['fireSpeed']];
+export const plumbingFields:{name:string;keys:Field[]}[]=[
+  {name:'Water supply',keys:[...core[0]!,'hotFlow','returnFlow']},
+  {name:'Sanitary and vent',keys:['sanitarySlope','sanitaryInvert','drainageUnits','wasteBore','wasteCapacity','ventBore','ventCapacity','ventLimit']},
+  {name:'Storm drainage',keys:['stormSlope','stormInvert','catchment','rain','stormBore','stormCapacity']}
+];
+export const routeFields:Field[][]=[plumbingFields.flatMap(g=>g.keys).filter(k=>!core[0]!.includes(k)),['returnAir','exhaustAir'],['dropRate','dropLimit'],['fireSpeed']];
 export const fields=core.map((keys,i):Field[]=>[...keys,...decisions[i]!,...routeFields[i]!]);
 fields[1]!.push('outsideRate');
 fields[2]!.push('powerDensity');
@@ -43,7 +56,9 @@ export function boreMm(lps:number,speed:number){
   return 1000*Math.sqrt(4*lps/1000/(Math.PI*speed));
 }
 export function acceptable(k:Field,n:number){
-  if(!Object.hasOwn(inputs,k)||!Number.isFinite(n)||n>1e9||n<0)return false;
+  if(!Object.hasOwn(inputs,k)||!Number.isFinite(n)||Math.abs(n)>1e9)return false;
+  if(k==='sanitaryInvert'||k==='stormInvert')return true;
+  if(n<0)return false;
   if(k==='dropLimit'||k==='sanitarySlope'||k==='stormSlope')return n>0&&n<100;
   if(k==='circuits')return Number.isSafeInteger(n)&&n>0;
   if(k==='phases')return n===1||n===3;
@@ -54,7 +69,7 @@ export function acceptable(k:Field,n:number){
 
 // Only opt-in design criteria can follow a room use. Never transfer
 // equipment, reservations, measured supply, route losses or room totals.
-const reusable:Field[]=['velocity','sanitarySlope','stormSlope','heat','cool','capacity','delta','ductSpeed',
+const reusable:Field[]=['rain','velocity','sanitarySlope','stormSlope','heat','cool','capacity','delta','ductSpeed',
   'outsideRate','powerDensity','factor','pf','volts','phases','rating','dropLimit',
   'coverage','density','coefficient','fireSpeed','spacing','wallDistance'];
 export function resolveStudies(level:Level,studies:Study[]){
@@ -194,6 +209,26 @@ export function engineering(level:Level,room:Room,basis:Basis){
     const x=v as Record<Field,number>;
     const has=(...keys:Field[])=>keys.every(k=>acceptable(k,x[k]));
     if(basis.reference.trim()){
+      if(i===0&&area&&!geometry.length){
+        for(const [key,name] of [['hotFlow','Hot water'],['returnFlow','Return']] as const)
+          if(has(key,'velocity'))output[name+' minimum bore · mm']=Math.ceil(boreMm(x[key],x.velocity));
+        if(has('catchment','rain')){
+          const runoff=x.catchment*x.rain/3600;
+          output['Roof runoff at full collection · L/s']=runoff;
+          if(has('stormCapacity','stormSlope','stormBore')){
+            output['Storm capacity reserve · L/s']=x.stormCapacity-runoff;
+            if(runoff>x.stormCapacity)reasons.push('Storm flow exceeds the referenced pipe capacity');
+          }
+        }
+        if(has('drainageUnits','wasteCapacity','wasteBore','sanitarySlope')){
+          output['Sanitary capacity reserve · DFU']=x.wasteCapacity-x.drainageUnits;
+          if(x.wasteCapacity<x.drainageUnits)reasons.push('Sanitary load exceeds the referenced pipe capacity');
+        }
+        if(has('drainageUnits','ventCapacity','ventBore','ventLimit')){
+          output['Vent capacity reserve · DFU']=x.ventCapacity-x.drainageUnits;
+          if(x.ventCapacity<x.drainageUnits)reasons.push('Vent load exceeds the referenced pipe capacity');
+        }
+      }
       if(i===0&&has('baths','kitchens')){
         const groups=x.baths*domesticRules.bathroom.fixtureUnits+x.kitchens*domesticRules.kitchen.fixtureUnits;
         const fu=groups+(has('other')?x.other:0);

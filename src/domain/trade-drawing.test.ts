@@ -70,3 +70,19 @@ test('wall-band first handle remains a leaf, service holds do not double-count p
   assert.ok(plan.routing.missingServices.includes('P-HW 0'));
   assert.ok(plan.routing.holds.some(h=>h.includes('water heater')));
 });
+
+test('heater supply and return, appliance waste and gravity paths share one service schedule',()=>{
+  const codes=['WS','WH','HR','SK','DW','WM','SS','VS','RD','ST'];
+  const geometry:Geometry={...data,marks:codes.map((code,i)=>({
+    code,trade:'P',source:code,mode:'block',handle:code,point:{x:i*10+20,y:40}
+  }))};
+  const plan=drawTrade(geometry,0,sheet)!;
+  const paths=plan.routing.branches.map(b=>[b.service,b.from,b.to].join(' '));
+  for(const key of ['P-FEED WS WH','P-FEED WS WM','P-HWR WH HR','P-HW WH DW',
+    'P-DW SK DW','P-SAN SS WM','P-VENT VS WM','P-STORM ST RD']){
+    assert.equal(paths.filter(p=>p===key).length,1);
+  }
+  assert.equal(plan.lengths.get('P-FEED'),500);
+  assert.ok(plan.dxf.includes('P-STORM-DIRECTION'));
+  assert.equal(plan.routing.approved,false);
+});

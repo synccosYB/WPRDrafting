@@ -218,12 +218,19 @@ function level(v:DrawingView){
     // Reject points in a void or within its tolerance band.
     return rings.slice(1).every(r=>r.length>=3&&!inside(point,r,scale,true));
   };
+  const proposedOwners=new Map<string,string>();
   for(const mark of g?.marks??[]){
 
     const index=tradeCodes.findIndex(code=>code===mark.trade);
     if(mark.mode==='concept'){
       const owners=spaces.filter(s=>mark.design?contains(s,mark.point):s.handles.includes(mark.handle));
-      if(owners.length===1)owners[0]!.requirements[index]?.concepts.push(mark.code+' · '+mark.handle);
+      if(owners.length===1){
+        const owner=owners[0]!;
+        owner.requirements[index]?.concepts.push(mark.code+' · '+mark.handle);
+        const handle=owner.handles[0];
+        if(mark.design&&handle&&tagCount.get(handle)===1&&!owner.kind&&!owner.flags.length)
+          proposedOwners.set(mark.handle,handle);
+      }
       continue;
     }
     if(!mark.handle||duplicate.has(mark.handle)||mark.mode!=='block'){
@@ -329,7 +336,7 @@ function level(v:DrawingView){
     outlines:boundaries.map((group,i)=>({handles:group.map(t=>t.handle),
       points:spaces.find(s=>s.boundary===i)!.outline.map(projectPoint),
       voids:group[0]?.region?.rings.slice(1).map(r=>r.map(projectPoint))??[]}))};
-  return {id,title,coverage,geometry,apartments,unassigned,assignments,grid,registration,floorTransform,mm,columns,spaces,units,structural,holds:unique(holds),checksOk,review,elevations,z,source:v};
+  return {id,title,coverage,geometry,apartments,unassigned,assignments,proposedOwners,grid,registration,floorTransform,mm,columns,spaces,units,structural,holds:unique(holds),checksOk,review,elevations,z,source:v};
 }
 
 type Level=ReturnType<typeof level>;

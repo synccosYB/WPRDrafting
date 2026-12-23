@@ -18,16 +18,19 @@ export const entryKey=(trade:string,a:string,b:string)=>trade+'/entry/'+a+'/'+b;
 export type PreviewPoints=Record<string,Pick<Decision,'xMm'|'yMm'>>;
 export const atPoint=(d:Pick<Decision,'xMm'|'yMm'>,g:Geometry)=>({x:d.xMm/g.mmPerPoint,y:-d.yMm/g.mmPerPoint});
 type Terminal=Geometry['marks'][number];
-type Branch={coordinationHold?:boolean;approvedOpening?:{point:XY;wall:string};alternative?:string;from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number;wallEnds?:string[];interiorHold?:boolean};
-export const systems:Record<string,{name:string;codes:string[];supply:string;root?:string;review?:string}>={
+export type Branch={coordinationHold?:boolean;approvedOpening?:{point:XY;wall:string};alternative?:string;from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number;wallEnds?:string[];interiorHold?:boolean};
+export const systems:Record<string,{name:string;codes:string[];supply:string;root?:string;review?:string;reverse?:boolean;gravity?:boolean;upstream?:string[]}>={
   P:{name:'Cold water',root:'WS',codes:['SK','WC','TB','SH'],supply:'water service'},
   M:{name:'Supply air',codes:['SA'],root:'AH',supply:'air handler',review:'Verify supply airflow and duct sizes'},
   E:{name:'Lighting',codes:['LT'],root:'PN',supply:'panel',review:'Confirm lighting circuits and loads'},
   FP:{name:'Sprinkler branch',root:'FR',codes:['SP'],supply:'fire riser',review:'Check head coverage and hydraulic demand'},
-  'P-HW':{name:'Hot water',root:'WH',codes:['SK','TB','SH','WM','DW'],supply:'water heater',review:'Confirm hot water demand and pipe sizes'},
-  'P-SAN':{name:'Sanitary',root:'SS',codes:['WC','SK','TB','SH','DR','WM'],supply:'sanitary stack',review:'Verify trap connections, invert elevations and slope'},
-  'P-VENT':{name:'Vent',root:'VS',codes:['WC','SK','TB','SH','DR','WM'],supply:'vent stack',review:'Locate vent takeoffs and verify heights'},
-  'P-STORM':{name:'Storm',root:'ST',codes:['RD'],supply:'storm leader',review:'Confirm drainage area, inverts and slope'},
+  'P-HW':{upstream:['P-FEED'],name:'Hot water',root:'WH',codes:['SK','TB','SH','WM','DW','HS'],supply:'water heater',review:'Confirm hot water demand and pipe sizes'},
+  'P-HWR':{upstream:['P-FEED'],name:'Hot water return',reverse:true,root:'WH',codes:['HR'],supply:'water heater',review:'Verify circulation pump, balancing and temperature control'},
+  'P-FEED':{name:'Cold equipment feed',root:'WS',codes:['WH','WM','HY','SG','HS'],supply:'water service',review:'Verify isolation, backflow protection and appliance requirements'},
+  'P-SAN':{gravity:true,reverse:true,name:'Sanitary',root:'SS',codes:['WC','SK','TB','SH','DR','WM'],supply:'sanitary stack',review:'Verify trap connections, invert elevations and slope'},
+  'P-DW':{upstream:['P-SAN','P-VENT'],name:'Dishwasher waste',reverse:true,root:'SK',codes:['DW'],supply:'sink waste connection',review:'Confirm the receptor, air gap and trap arrangement'},
+  'P-VENT':{reverse:true,name:'Vent',root:'VS',codes:['WC','SK','TB','SH','DR','WM'],supply:'vent stack',review:'Locate vent takeoffs and verify heights'},
+  'P-STORM':{gravity:true,reverse:true,name:'Storm',root:'ST',codes:['RD'],supply:'storm leader',review:'Confirm drainage area, inverts and slope'},
   'M-RETURN':{name:'Return air',root:'AH',codes:['RA'],supply:'air handler',review:'Verify return airflow and duct sizes'},
   'M-EXHAUST':{name:'Exhaust',root:'EF',codes:['EX'],supply:'exhaust fan',review:'Verify fan duty and duct sizes'},
   'E-POWER':{name:'Receptacle circuits',root:'PN',codes:['RE'],supply:'panel',review:'Confirm circuit grouping, protection and loads'},
@@ -264,7 +267,7 @@ export function routeNetworks(g:Geometry,trade:string,answers:Answers={},preview
 
 export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview:PreviewPoints={},service=trade){
   const primary=service===trade;
-  const direct=!primary||trade==='E';
+  const direct=!primary||trade==='E'||trade==='P'&&g.marks.some(m=>m.trade==='P'&&m.design&&m.code===systems.P!.root);
   const applied=new Set<string>(),suggested=new Set<string>();
   let budget=12;
   function input(k:string){

@@ -31,6 +31,8 @@ export function sizingSchedule(level:Level,drawings:DraftStage[],studies:Study[]
       if(concepts.size)holds.add('Review proposed devices and connection points');
       if(concepts.size&&!r.geometryHeld)values['Concepts for review']=concepts.size;
       for(const k of conflicts)if(applicable.includes(k))holds.add('Resolve conflicting shared criteria · '+inputs[k]);
+      if(trade==='P'&&sheet?.plumbing?.groups.some(group=>group.rows.some(row=>row.owner===handle&&row.checks.length)))
+        holds.add('Review the plumbing connection schedule');
       if(!sheet)holds.add('Resolve missing or ambiguous sheet symbols');
       if(!terminals.length)holds.add('Confirm physical terminals and room ownership');
       if(sheet?.connections.outside.some(h=>owned.has(h)))holds.add('Review devices outside routing scope');

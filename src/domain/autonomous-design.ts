@@ -119,15 +119,23 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
     const need=(trade:string,code:string,options=perimeter)=>{
       if(!local.some(m=>m.trade===trade&&m.code===code))place(trade,code,z,options);
     };
+    if(/\bROOF\b/i.test(z.name)&&!/equipment|mechanical|stair|access|bulkhead/i.test(z.name)){
+      need('P','RD',center);
+      continue;
+    }
     const study=z.room?resolve(z.room).study:undefined;
     const heads=study&&z.room?engineering(level,z.room,study.basis).reviews[3]?.layoutPoints:undefined;
     if(!local.some(m=>m.trade==='FP'&&m.code==='SP')){
       if(heads?.length)for(const p of heads)place('FP','SP',z,clear(p)?[p]:[]);
       else need('FP','SP',center);
     }
+    if(study?.basis.values.returnFlow&&(wet||kitchen||local.some(m=>m.code==='WH')))
+      need('P','HR');
     if(wet)need('P','WC');
-    if(wet||kitchen)need('P','SK');
-    if(/laundry/i.test(z.name))need('P','WM');
+    if(wet||kitchen||/janitor|mop sink/i.test(z.name))need('P','SK');
+    if(/laundry|washer|\bW\/D\b/i.test(z.name))need('P','WM');
+    if(/dishwasher/i.test(z.name))need('P','DW');
+    if(/floor drain|shower room/i.test(z.name))need('P','DR');
     if(/bath/i.test(z.name)&&!local.some(m=>m.code==='TB'))need('P','SH');
     if(exhaust)need('M','EX',center);
     else if(!local.some(m=>['FC','PTAC'].includes(m.code))){
@@ -142,9 +150,14 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
   anchors.sort((a,b)=>Number(utility.test(b.zone.name))-Number(utility.test(a.zone.name)));
   for(const [id,system] of Object.entries(systems)){
     const trade=id.split('-')[0]!,root=system.root;
-    if(!root||marks.some(m=>m.trade===trade&&m.code===root)||
+    if(!root||id==='P-DW'||marks.some(m=>m.trade===trade&&m.code===root)||
       !marks.some(m=>m.trade===trade&&system.codes.includes(m.code)))continue;
-    const anchor=anchors.find(a=>a.points.some(free));
+    const candidates=anchors.filter(a=>a.points.some(free)&&
+      (!/\bROOF\b/i.test(a.zone.name)||root==='ST'));
+    const demand=marks.filter(m=>m.trade===trade&&system.codes.includes(m.code));
+    const near=(a:typeof anchors[number])=>demand.reduce((d,m)=>d+distance(m.point,a.points[0]!),0);
+    const anchor=trade==='P'?candidates.sort((a,b)=>Number(utility.test(b.zone.name))-Number(utility.test(a.zone.name))||
+      near(a)-near(b))[0]:candidates[0];
     if(anchor)place(trade,root,anchor.zone,anchor.points);
     else held++;
   }

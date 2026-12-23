@@ -1,6 +1,6 @@
 import {trades} from './architecture.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
-import {pathIsClear,clearPath,entryKey,routeNetworks,type Answers,type PreviewPoints} from './trade-routing.ts';
+import {systems,pathIsClear,clearPath,entryKey,routeNetworks,type Answers,type PreviewPoints} from './trade-routing.ts';
 import type {Geometry,XY} from './trade-drawing.ts';
 
 type Trade=typeof trades[number];
@@ -76,7 +76,7 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
     const {id,b}=run;
     const key=entryKey(id,b.from,b.to);
     const reason=answers[key]||preview[key]||b.approvedOpening?'Keep the reviewed entry fixed.':
-      ['P-SAN','P-STORM','P-VENT'].includes(id)?'Check drainage or vent elevations before changing this path.':
+      systems[id]?.gravity||id==='P-VENT'||id==='P-DW'?'Check drainage or vent elevations before changing this path.':
       b.crossings.length||b.nearWallMm!==undefined||b.interiorHold||b.wallEnds?.length?
         'Review wall contacts and terminal locations.':'';
     if(reason)fixedReasons.set(label(run),reason);

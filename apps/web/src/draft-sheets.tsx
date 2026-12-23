@@ -1,3 +1,4 @@
+import {plumbingColors,plumbingLine} from '../../../src/domain/plumbing-design.ts';
 import {coordinationStatus} from '../../../src/domain/route-coordination.ts';
 import {SymbolReview} from './symbol-review.tsx';
 import {TradeProgress} from './building-run.tsx';
@@ -165,7 +166,8 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
   const {failed,unknown,checked}=level.review;
   const generated=set?.drawings.filter(Boolean).length??0;
   const paths=set?.drawings.reduce((n,d)=>n+(d?.plan.checks.length??0),0)??0;
-  const connectionHolds=set?.drawings.some(d=>d&&(d.services.some(s=>!s.sources)||d.connections.outside.length||d.connections.terminals.some(t=>!t.linked)));
+  const connectionHolds=set?.drawings.some(d=>d&&(d.plumbing?.held||d.services.some(s=>!s.sources)||d.connections.outside.length||d.connections.terminals.some(t=>!t.linked)));
+  const engineeringPanel=useRef<HTMLDetailsElement>(null);
   const [selected,selectRoom]=useState('');
   const room=selected?level.spaces.find(r=>r.handles[0]===selected):undefined;
   const pending=set?.schedule?.filter(row=>row.checks.length).length??0;
@@ -254,7 +256,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
         {coordination.moved.map((path,i)=><p key={i}>{path}</p>)}
       </details>}
     </details>}
-    {set&&<details className="panel"  style={{overflowWrap:'anywhere'}}>
+    {set&&<details ref={engineeringPanel} className="panel"  style={{overflowWrap:'anywhere'}}>
       <summary>Engineering · {set.schedule?.length?(set.schedule.filter(r=>r.calculated).length+' calculated · '+pending+' need review'):'Confirm room assignments'}</summary>
       <p>Choose a room to enter its design basis. Saving recalculates all four sheets. Plan lengths exclude vertical runs and allowances.</p>
       <label>Room <select style={{maxWidth:'100%'}} value={selected} onChange={e=>selectRoom(e.target.value)}>
@@ -276,7 +278,26 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
           {item?<>
             <button className="draft-image" aria-label={'Enlarge the '+name+' sheet'} onClick={()=>{enlarge(i);dialog.current?.showModal()}}><img alt={item.plan.routing.name+' automatic sheet'} src={svgUrl(item.plan.svg)}/></button>
             <p>{item.summary}. {item.assigned} of {item.physical} CAD blocks matched to a room.</p>
-            {item.services.map(s=>{
+            {item.plumbing?<details style={{overflowWrap:'anywhere'}}>
+              <summary>Plumbing connections · {item.plumbing.terminals} required · {item.plumbing.held} to check</summary>
+              <p>Arrows show proposed direction. Lengths count shared segments once per service and exclude vertical runs. Check sizes and elevations in Engineering.</p>
+              {item.plumbing.groups.map(group=><details key={group.id}>
+                <summary><strong style={{color:plumbingColors[group.id]}}>{group.name}</strong> · {(group.uniqueMm/1000).toFixed(2)} m · {group.rows.filter(r=>r.traced).length}/{group.rows.length} traced</summary>
+                {group.stacks.map(stack=><p key={stack}>{stack}</p>)}
+                {group.rows.map(row=><details key={row.handle}>
+                  <summary>{plumbingLine(group,row)} · {row.checks.length?'Check':'Review'}</summary>
+                  {row.reference&&<p>{row.reference}</p>}
+                  {!!row.checks.length&&<ul>{row.checks.map(reason=><li key={reason}>{reason}</li>)}</ul>}
+                  {row.owner&&<button type="button" className="secondary" onClick={()=>{
+                    selectRoom(row.owner!);
+                    if(engineeringPanel.current){
+                      engineeringPanel.current.open=true;
+                      engineeringPanel.current.scrollIntoView({block:'start'});
+                    }
+                  }}>Review room inputs</button>}
+                </details>)}
+              </details>)}
+            </details>:item.services.map(s=>{
               const {gaps,total}=s;
               return <p key={s.id}><strong>{s.name}</strong> · {s.paths} paths · {total-gaps}/{total} CAD terminals traced
                 <br/>{!s.sources?'Locate the '+s.source:s.sources>1&&gaps?'Confirm which '+s.source+' serves each terminal':gaps?'Review route gaps':'Verify assignments and sizing'}</p>;

@@ -1,3 +1,10 @@
+import {floorBoundary,validFixtureArea} from '../../../src/domain/ai-drafting.ts';
+import {renderAiPages} from './ai-pdf-renderer.ts';
+import {lineSymbols,rasterSymbols,type Scan} from './line-symbols.ts';
+import {recognize} from './symbol-recognition.ts';
+import type {CoordinationAdvisor} from './coordination-advisor.ts';
+import {symbolCatalog,type Recognition} from '../../../src/domain/symbol-recognition.ts';
+import {symbolReviews} from './schema.ts';
 import {PassThrough} from 'node:stream';
 import {viewGrids,resolvePlanViews} from '../../../src/domain/building-generation.ts';
 import {sizingSchedule} from '../../../src/domain/route-engineering.ts';
@@ -67,7 +74,7 @@ const reviewInput = requestSchema.extend({
   createAdditionalFloor: z.boolean().optional(),
 });
 
-export async function registerPlans(app: FastifyInstance, db: Database, storage?: PlanStorage) {
+export async function registerPlans(app: FastifyInstance, db: Database, storage?: PlanStorage,advisor?:CoordinationAdvisor) {
   await app.register(multipart, { limits: { files: 1, fields: 4, parts: 6, fieldSize: 1024, fileSize: planChunkBytes + 1 } });
 
   async function requireProject(request: FastifyRequest, projectId: string) {
@@ -107,7 +114,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
 
   // Cache only immutable decoded geometry, never answers, floor links or grids.
   let decoded:{key:string;until:number;scan:ReturnType<typeof scanArchitecture>}|undefined;
-  async function loadArchitecture(request:FastifyRequest,writing=false){
+  async function loadArchitecture(request:FastifyRequest,writing=false,recognition?:{source:string;viewport:string}){
     const {projectId,sheetId}=readInput(projectParams.extend({sheetId:uuid}),request.params);
     const actor=await requireProject(request,projectId);
     const canEdit=actor.role==='admin'||actor.canReviewDrawings;
@@ -151,14 +158,32 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const plans=resolvePlanViews(views,linked.map(f=>f.name),sheet.floor);
     const geometry=views[0];
     const primary=hits.filter(h=>h.viewport===geometry?.viewport);
+    const original=geometry?questions(geometry):[];
+    // Preserve the original register identity. New services use distinct keys under the same DWG revision.
+    const source=hashText(JSON.stringify([sheet.sha,sheet.layout,sheet.page,sheet.floor,original.filter(q=>!q.sources&&q.key.startsWith(q.trade+'/'))]));
+    const reports=new Map<string,Recognition>();
+    let classify:(()=>Promise<void>)|undefined;
+    for(const view of views){
+      const allow=!!(canEdit&&recognition&&recognition.source===source&&view.viewport===recognition.viewport&&
+        views.filter(v=>v.viewport===view.viewport).length===1&&view.title);
+      const ctx={actorId:actor.id,projectId,sheetId,sha:sheet.sha,advisor,allow:false};
+      const native={...view};
+      const report=await recognize(db,view,ctx);
+      if(allow&&report?.state==='available')classify=async()=>{
+        const updated=await recognize(db,native,{...ctx,allow:true});
+        if(updated&&native.viewport){
+          view.marks=native.marks;
+          reports.set(native.viewport,updated);
+        }
+      };
+      if(report&&view.viewport)reports.set(view.viewport,report);
+    }
+    const prompts=geometry&&reports.size?questions(geometry):original;
     const additional=views.slice(1).map(g=>({
       ...assess(sheet,hits.filter(h=>h.viewport===g.viewport)),geometry:g,grids:[],prompts:questions(g)
     }));
-    const prompts=geometry?questions(geometry):[];
-    // Preserve the original register identity. New services use distinct keys under the same DWG revision.
-    const source=hashText(JSON.stringify([sheet.sha,sheet.layout,sheet.page,sheet.floor,prompts.filter(q=>!q.sources&&q.key.startsWith(q.trade+'/'))]));
     const scope=and(eq(clarifications.projectId,projectId),eq(clarifications.sheetId,sheetId),eq(clarifications.source,source));
-    return {plans,actor,canEdit,sheet,geometry,hits:primary,additional,source,scope,prompts,projectId,sheetId};
+    return {plans,classify,reports,actor,canEdit,sheet,geometry,hits:primary,additional,source,scope,prompts,projectId,sheetId};
   }
   function register(rows:(typeof clarifications.$inferSelect)[],canEdit:boolean,source:string,actorId:string){
     const answers:Answers={};
@@ -206,8 +231,9 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
   // completed prefix, including a deliberately withheld (null) sheet.
   app.post('/api/projects/:projectId/architecture/:sheetId/generate',async (request,reply)=>{
     const input=writeInput(requestSchema.extend({source:z.string().length(64),viewport:z.string().min(1).max(256),
-      version:z.number().int().nonnegative()}).strict(),request);
-    if(request.headers.accept!=='application/x-ndjson')return generate(await loadArchitecture(request),input);
+      version:z.number().int().nonnegative(),recognize:z.boolean().optional()}).strict(),request);
+    const load=()=>loadArchitecture(request,false,input.recognize?input:undefined);
+    if(request.headers.accept!=='application/x-ndjson')return generate(await load(),input);
     const stream=new PassThrough();
     const send=(value:unknown)=>{if(!stream.destroyed)stream.write(JSON.stringify(value)+'\n')};
     let phase='Reading DWG geometry';
@@ -215,7 +241,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const pulse=()=>send({phase,seconds:Math.floor((Date.now()-started)/1000)});
     const timer=setInterval(pulse,8000);
     pulse();
-    void loadArchitecture(request).then(context=>{
+    void load().then(context=>{
       phase='Checking floor alignment and dimensions within 2 mm';
       pulse();
       return generate(context,input,stages=>{
@@ -229,7 +255,14 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     }).finally(()=>{clearInterval(timer);stream.end()});
     return reply.header('Cache-Control','no-store').type('application/x-ndjson').send(stream);
   });
-  async function generate(context:Awaited<ReturnType<typeof loadArchitecture>>,input:{source:string;viewport:string;version:number},progress?:(stages:boolean[])=>void){
+  app.post('/api/projects/:projectId/architecture/:sheetId/recognition',async request=>{
+    const input=writeInput(requestSchema.extend({source:z.string().length(64),viewport:z.string().min(1).max(256),
+      version:z.number().int().nonnegative()}).strict(),request);
+    const context=await loadArchitecture(request,true,input);
+    const {view,prepared}=await prepareView(context,input);
+    return {report:context.reports.get(input.viewport),marks:view.geometry!.marks,maxError:prepared.maxError};
+  });
+  async function prepareView(context:Awaited<ReturnType<typeof loadArchitecture>>,input:{source:string;viewport:string;version:number}){
     const {actor,sheet,hits,geometry,additional,scope,source,canEdit,projectId,sheetId}=context;
     if(source!==input.source)throw new RequestError(409,'DWG changed. Reload the source floor.');
     const grids=await db.transaction(tx=>roomGrids(tx,projectId,sheetId));
@@ -238,24 +271,46 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const views=[primary,...additional.map((v,i)=>({...v,grids:viewGrids(grids,titles,i+1)}))].filter(v=>v.geometry?.viewport===input.viewport);
     if(views.length!==1)throw new RequestError(409,'Choose a unique floor view.');
     const view=views[0]!;
-    const level=assemble([view]).levels[0]!;
+    let level=assemble([view]).levels[0]!;
     const rows=await db.select().from(clarifications).where(scope).orderBy(asc(clarifications.version));
     const current=register(rows,canEdit,source,actor.id);
     const revision=view===primary?current.version:0;
     if(revision!==input.version)throw new RequestError(409,'Answers changed. Reload to continue.');
     const issues=draftBlockers(level);
     if(issues.length)throw new RequestError(422,issues.join(' '));
-    const prepared=prepareDraft(level,view===primary?current.answers:{},revision);
+    const prepare=()=>prepareDraft(level,view===primary?current.answers:{},revision);
+    let prepared=prepare();
+    if(context.classify&&prepared&&prepared.maxError<=gridToleranceMm){
+      await context.classify();
+      level=assemble([view]).levels[0]!;
+      prepared=prepare();
+    }
     if(!prepared || !(prepared.maxError<=gridToleranceMm))
       throw new RequestError(422,'Final geometry exceeds the 2 mm tolerance. Check the floor scale and grid.');
+    return {view,prepared,level,revision,grids,primary};
+  }
+  async function generate(context:Awaited<ReturnType<typeof loadArchitecture>>,input:{source:string;viewport:string;version:number},progress?:(stages:boolean[])=>void){
+    const {scope,source,projectId,sheetId}=context;
+    const {view,prepared,level,revision,grids,primary}=await prepareView(context,input);
     const {stage,...header}=prepared;
-    const fingerprint=hashText(JSON.stringify(['four-trades-v5',source,view,revision]));
+    const fingerprint=hashText(JSON.stringify(['four-trades-v6',source,view,revision]));
     const key={sheetId,viewport:input.viewport};
     const where=and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,input.viewport));
+    const report=context.reports.get(input.viewport);
+    const reviewCount=report?.rows.reduce((total,row)=>total+row.version,0);
+    async function checkReviews(reader:Pick<typeof db,'select'>){
+      if(!report)return;
+      const t=symbolReviews;
+      const [result]=await reader.select({n:sql<number>`count(*)::int`}).from(t)
+        .where(and(eq(t.sheetId,sheetId),eq(t.viewport,input.viewport),eq(t.source,report.pin),
+          inArray(t.handle,report.rows.map(r=>r.handle))));
+      if(result?.n!==reviewCount)throw new RequestError(409,'Symbol decisions changed. Refresh this view.');
+    }
     let drawings:DraftStage[]=[];
     for(let i=0;i<trades.length;i++){
       drawings=await db.transaction(async tx=>{
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify(key)},0))`);
+        await checkReviews(tx);
         const [last]=await tx.select({version:clarifications.version}).from(clarifications).where(scope).orderBy(desc(clarifications.version)).limit(1);
         if((view===primary && (last?.version??0)!==revision) ||
            !isDeepStrictEqual(grids,await roomGrids(tx,projectId,sheetId)))
@@ -283,8 +338,102 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     // Cached geometry contains no engineering verdict. Resolve the newest
     // worksheet revision even if all four routing stages were reused.
     const studies=(await savedStudies(projectId,sheetId,source)).filter(s=>s.viewport===input.viewport);
-    return {...header,drawings,studies,schedule:sizingSchedule(level,drawings,studies)};
+    await checkReviews(db);
+    return {...header,recognition:report,recognizedMarks:report?view.geometry!.marks:undefined,drawings,studies,schedule:sizingSchedule(level,drawings,studies)};
   }
+  async function pdfFloors(projectId:string){
+    return db.select({floor:floors,sheet:planSheets,file:planFiles,version:planSets.indexVersion}).from(floors)
+      .innerJoin(planSheets,eq(planSheets.id,floors.sourcePageId))
+      .innerJoin(planSets,eq(planSets.id,planSheets.planSetId))
+      .innerJoin(planFiles,eq(planFiles.id,planSets.fileId))
+      .where(and(eq(floors.projectId,projectId),eq(planSets.projectId,projectId),eq(planFiles.projectId,projectId),
+        eq(planSheets.excludedFromDrafting,false),eq(planSheets.purpose,'floor_plan'),sql`${planFiles.dwgSha256} is null`))
+      .orderBy(asc(floors.name));
+  }
+  app.get('/api/projects/:projectId/pdf-symbols',async request=>{
+    const {projectId}=readInput(projectParams,request.params);
+    await requireProject(request,projectId);
+    return (await pdfFloors(projectId)).map(({floor,sheet})=>({id:floor.id,name:floor.name,sheet:sheet.sheetNumber,page:sheet.page}));
+  });
+  async function scanPdf(request:FastifyRequest,allow:boolean,writing=false){
+    const {projectId,floorId}=readInput(projectParams.extend({floorId:uuid}),request.params);
+    const actor=await requireProject(request,projectId);
+    const canEdit=actor.role==='admin'||actor.canReviewDrawings;
+    if((allow||writing)&&!canEdit)throw new RequestError(403,'Ask a drawing reviewer to classify symbols.');
+    const mapped=await pdfFloors(projectId);
+    const target=mapped.find(r=>r.floor.id===floorId);
+    if(!target)throw new RequestError(409,'Refresh the linked floor plans.');
+    const {floor,sheet,file}=target,sheetId=sheet.id;
+    if(floor.sourceChecksum!==file.sha256||floor.sourceVersion!==target.version)
+      throw new RequestError(409,'The PDF source changed. Relink this floor before scanning.');
+    const [cal]=await db.select().from(floorCalibrations).where(and(eq(floorCalibrations.floorId,floorId),
+      eq(floorCalibrations.mappingVersion,floor.mappingVersion),eq(floorCalibrations.sourcePageId,sheetId)))
+      .orderBy(desc(floorCalibrations.id)).limit(1);
+    if(!cal||cal.transform.status!=='confirmed'||cal.transform.sourcePageId!==sheetId||
+      cal.transform.sourceVersion!==floor.sourceVersion||!cal.verification.passed||
+      !(cal.verification.errorMm<=gridToleranceMm)||!(cal.transform.scale>0&&Number.isFinite(cal.transform.scale)))
+      throw new RequestError(422,'Confirm the floor calibration within 2 mm before recognition.');
+    const boundary=floorBoundary(floor);
+    const area=boundary.area;
+    for(const other of mapped.filter(r=>r.sheet.id===sheetId&&r.floor.id!==floorId)){
+      const b=floorBoundary(other.floor).area;
+      if(!area||!b||!validFixtureArea(b)||area.left<b.right&&area.right>b.left&&area.top<b.bottom&&area.bottom>b.top)
+        throw new RequestError(422,'Mark separate, non-overlapping areas for each floor on this shared sheet.');
+    }
+    if(area&&!validFixtureArea(area))throw new RequestError(422,'Review the floor boundary.');
+    const bytes=await requireStorage().read(file.storageKey);
+    if(!bytes||digest(bytes)!==file.sha256)throw new RequestError(409,'PDF changed. Reload the floor.');
+    const width=3072,ratio=width/Math.max(sheet.widthPoints,sheet.heightPoints);
+    const [page]=await renderAiPages({bytes,pages:[sheet.page],width,vectors:true});
+    if(!page?.image||page.number!==sheet.page)throw new RequestError(422,'Unable to render this page.');
+    const left=(area?.left??0)*sheet.widthPoints,right=(area?.right??1)*sheet.widthPoints;
+    const top=(area?.top??0)*sheet.heightPoints,bottom=(area?.bottom??1)*sheet.heightPoints;
+    const inside=(x:number,y:number)=>x>=left&&x<=right&&y>=top&&y<=bottom;
+    const lines=(page.lines??[]).filter(([x,y,u,v])=>inside(x,y)&&inside(u,v));
+    const viewport='pdf-'+floorId;
+    const g:Scan & {viewport:string}={layout:'PDF '+sheet.page,viewport,mmPerPoint:cal.transform.scale,
+      marks:[],skipped:0,walls:[],unclassified:{symbols:[],types:[],overflow:0}};
+    lineSymbols(g,lines.map(l=>['PDF vector',...l]));
+    await rasterSymbols(g,page.image,ratio,[left,top,right,bottom].map(n=>n*ratio));
+    // Include calibration residual in the same physical error budget.
+    for(const s of g.unclassified.symbols)if(s.error!=null)s.error+=cal.verification.errorMm;
+    const sha=hashText(JSON.stringify([file.sha256,sheet.page,floor.mappingVersion,cal.id,boundary]));
+    const report=await recognize(db,g,{actorId:actor.id,projectId,sheetId,sha,allow,advisor});
+    return {actor,sheetId,canEdit,viewport,report,g,width:Math.ceil(sheet.widthPoints*ratio)/ratio,height:Math.ceil(sheet.heightPoints*ratio)/ratio,preview:writing?undefined:page.image.toString('base64'),
+      world:report?.rows.map(r=>sheetToWorldRaw(r.point,cal.transform))};
+  }
+  app.post('/api/projects/:projectId/pdf-symbols/:floorId/scan',async request=>{
+    const input=writeInput(requestSchema.extend({recognize:z.boolean()}).strict(),request);
+    const {canEdit,viewport,report,g,preview,width,height,world}=await scanPdf(request,input.recognize);
+    return {canEdit,viewport,report,g,preview,width,height,world};
+  });
+  async function reviewSymbol(request:FastifyRequest,pdf:boolean){
+    const input=writeInput(requestSchema.extend({pin:z.string().length(64),viewport:z.string().min(1).max(256),
+      handle:z.string().min(1).max(128),code:z.string().max(16),version:z.number().int().nonnegative()}).strict(),request);
+    const target=pdf?await scanPdf(request,false,true):await loadArchitecture(request,true);
+    const {actor,sheetId}=target;
+    const report='reports' in target?target.reports.get(input.viewport):target.report;
+    const unique='reports' in target?
+      [target.geometry,...target.additional.map(v=>v.geometry)].filter(v=>v?.viewport===input.viewport).length===1:
+      target.viewport===input.viewport;
+    const row=report?.rows.find(r=>r.handle===input.handle);
+    if(!unique||!report||report.pin!==input.pin||!row||row.status==='Invalid anchor')
+      throw new RequestError(409,'Source anchor changed. Refresh the floor.');
+    if(input.code!=='IGNORE'&&!Object.hasOwn(symbolCatalog,input.code))throw new RequestError(422,'Choose a supported symbol.');
+    const {handle,viewport,code,pin}=input;
+    return db.transaction(async tx=>{
+      const t=symbolReviews;
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify({sheetId,viewport})},0))`);
+      const [prior]=await tx.select().from(t).where(and(eq(t.sheetId,sheetId),eq(t.viewport,viewport),eq(t.source,pin),eq(t.handle,handle)))
+        .orderBy(desc(t.version)).limit(1);
+      if(prior?.code===code)return {version:prior.version};
+      if((prior?.version??0)!==input.version)throw new RequestError(409,'Another reviewer changed this symbol. Refresh the floor.');
+      await tx.insert(t).values({sheetId,source:pin,viewport,handle,code,version:input.version+1,actorId:actor.id});
+      return {version:input.version+1};
+    });
+  }
+  app.post('/api/projects/:projectId/architecture/:sheetId/symbol-review',request=>reviewSymbol(request,false));
+  app.post('/api/projects/:projectId/pdf-symbols/:floorId/symbol-review',request=>reviewSymbol(request,true));
   app.post('/api/projects/:projectId/architecture/:sheetId/engineering',async request=>{
     const input=writeInput(requestSchema.extend({
       source:z.string().length(64),version:z.number().int().min(0).max(2147483646),

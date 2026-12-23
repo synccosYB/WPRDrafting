@@ -42,12 +42,14 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   const networks=floor.sheets[index]!.networks;
   const clashes=floor.summary.contacts.filter(c=>c.pair.includes(trade));
   const primary=networks[0]!.route;
+  const connected=new Set(networks.flatMap(n=>n.route.branches.flatMap(b=>[b.from,b.to])));
   const routing={
     ...primary,
     name:networks.map(n=>n.route.name).join(' / '),
     branches:networks.flatMap(({id,route})=>route.branches.map(b=>({...b,service:id}))),
     skipped:primary.skipped.filter(h=>networks.every(n=>n.route.skipped.includes(h))),
-    omitted:networks.flatMap(({id,route})=>route.omitted.map(h=>id+' '+h)),
+    omitted:[...new Set(networks.flatMap(n=>n.route.omitted))].filter(h=>!connected.has(h)),
+    missingServices:networks.flatMap(({id,route})=>route.omitted.map(h=>id+' '+h)),
     holds:networks.flatMap(({route})=>route.holds.map(h=>route.name+' · '+h)),
     conflicts:networks.reduce((sum,n)=>sum+n.route.conflicts,0),
     applied:networks.flatMap(n=>n.route.applied),
@@ -144,7 +146,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
     }
   }
   const checks=networks.flatMap(({id,route})=>connectionChecks(g,route).map(c=>({...c,service:id})));
-  const routeTitle=routing.name+' / schematic only / '+checks.length+' path holds';
+  const routeTitle=routing.name+' / schematic only / '+checks.length+' path holds · '+routing.conflicts+' wall contacts';
   note({x:left,y:top-10},routeTitle,6,'QA');
   // Emit shared trunks once per service in both SVG and DXF. Draw the
   // most restrictive status first so an overlapping run cannot clear it.
@@ -332,6 +334,8 @@ type Item=NonNullable<Generated['drawings'][number]>;
 export type DraftStage=Omit<Item,'plan'> & {plan:Pick<Item['plan'],'checks'|'trade'|'svg'|'dxf'|'legend'> & {
   routing:Pick<Item['plan']['routing'],'name'|'holds'>}} | null;
 export type DraftPackage=Omit<Generated,'drawings'> & {drawings:DraftStage[];
+  recognizedMarks?:Geometry['marks'];
+  recognition?:import('./symbol-recognition.ts').Recognition;
   studies?:import('./engineering.ts').Study[];
   schedule?:ReturnType<typeof import('./route-engineering.ts').sizingSchedule>};
 export function compactStage(item:Item|null):DraftStage{
@@ -350,6 +354,7 @@ export function preliminaryPages(set:DraftPackage){
     const links=connections.roots.length+' '+connections.source+' candidates · '+unresolved.length+' unresolved terminals · '+connections.outside.length+' devices outside routing scope';
     return '<article><header><b>WPR DRAFTING &nbsp; / &nbsp; '+plan.trade+'-01</b><strong>PRELIMINARY · NOT FOR CONSTRUCTION</strong></header>'+
       '<h1>'+escapeXml(plan.routing.name)+' <small> / '+source+' · R'+set.revision+'</small></h1>'+
+      (set.recognition?'<p>Recognition · '+set.recognition.native+' DWG matches · '+set.recognition.pending+' unresolved symbols across this view. Orange concepts require review.</p>':'')+
       '<p>'+summary+' · '+assigned+' of '+physical+' CAD blocks assigned to rooms</p><p>'+escapeXml(links)+'</p>'+
       '<p class="warning">'+escapeXml(plan.routing.holds.join(' '))+'</p><div class="plan">'+plan.svg+'</div><footer><b>Blue</b> CAD origin · <b>Orange</b> concept · Dashed paths unverified · Red wall contact · Purple within 2 mm<br>'+
       escapeXml(plan.legend)+'<br>'+set.checked+' dimensions · Maximum deviation '+set.maxError.toFixed(3)+' mm · '+set.heldRooms+' room holds · '+set.candidates+' candidates · '+set.unassigned+' unresolved blocks across this floor.'+

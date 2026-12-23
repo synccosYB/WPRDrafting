@@ -21,8 +21,8 @@ export async function recover<T>(signal:AbortSignal,notice:Notice,work:(attempt:
     }
   }
 }
-export async function generateView(path:string,source:string,version:number,viewport:string,signal:AbortSignal,progress?:(stages:boolean[])=>void,notice:Notice=()=>{}){
-  const body=JSON.stringify({requestId:crypto.randomUUID(),source,version,viewport});
+export async function generateView(path:string,source:string,version:number,viewport:string,signal:AbortSignal,progress?:(stages:boolean[])=>void,notice:Notice=()=>{},recognize=false){
+  const body=JSON.stringify({requestId:crypto.randomUUID(),source,version,viewport,recognize});
   return recover(signal,notice,async attempt=>{
       notice('Connecting to the drawing service…');
       const response=await fetch('/api'+path+'/generate',{

@@ -39,7 +39,7 @@ export function registerAiUsage(app: FastifyInstance, db: Database) {
         .orderBy(desc(date), desc(aiJobs.id)).limit(100);
       const advisorDate=sql<Date>`coalesce(${coordinationAiResults.createdAt}, ${coordinationAiRuns.createdAt})`.mapWith(coordinationAiRuns.createdAt);
       const advisory=await tx.select({
-        id:coordinationAiRuns.id,date:advisorDate,project,user:users.name,model:coordinationAiRuns.model,
+        recognition:sql<boolean>`${coordinationAiRuns.fingerprint} like 'symbols:%'`,id:coordinationAiRuns.id,date:advisorDate,project,user:users.name,model:coordinationAiRuns.model,
         providerCostNanoUsd:coordinationAiResults.providerCostNanoUsd,
         status:sql<'succeeded'|'failed'|'running'>`coalesce(${coordinationAiResults.status},'running')`,
         inputTokens:coordinationAiResults.inputTokens,outputTokens:coordinationAiResults.outputTokens,
@@ -63,7 +63,7 @@ export function registerAiUsage(app: FastifyInstance, db: Database) {
       const report=admin?await keyReport(tx):null;
       const synced=report?.synced;
       const chargeNanoUsd=report&&synced?report.charge:localCharge;
-      const combined=[...rows.map(row=>({...row,agent:effectiveDraftingAgent(row.agent??undefined),kind:'drafting' as const})),...advisory.map(row=>({...row,agent:'coordination' as const,kind:'coordination' as const}))]
+      const combined=[...rows.map(row=>({...row,agent:effectiveDraftingAgent(row.agent??undefined),kind:'drafting' as const})),...advisory.map(row=>({...row,agent:row.recognition?'plan-analyst' as const:'coordination' as const,kind:row.recognition?'drafting' as const:'coordination' as const}))]
         .sort((a,b)=>b.date.getTime()-a.date.getTime()||b.id.localeCompare(a.id)).slice(0,100);
       return {
         totals: { analyses:(first?.analyses??0)+(second?.analyses??0),

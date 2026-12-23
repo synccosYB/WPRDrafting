@@ -1,3 +1,4 @@
+import {generateView} from './generate-view.ts';
 import {Engineering} from './engineering.tsx';
 import type {Study} from '../../../src/domain/engineering.ts';
 import {BuildingIntelligence} from './building-intelligence.tsx';
@@ -77,26 +78,14 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
     if(supplied.current===version){supplied.current=undefined;return;}
     const controller=new AbortController();
     fail('');
-    let timer:number|undefined;
-    const body=JSON.stringify({requestId:crypto.randomUUID(),source:answers.source,version,viewport});
-    async function resumeRun(n:number){
-      try{
-        const data=await api<DraftPackage>(path+'/generate',{
-          method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json','X-WPR-Request':'1'},body
-        });
-        if(!controller.signal.aborted){finish(data);remember(answers)}
-      }catch(e){
-        if(controller.signal.aborted)return;
-        if(e instanceof ApiError&&e.status===409)checkAgain(v=>v+1);
-        if(n<3&&(!(e instanceof ApiError)||e.status>=500)){
-          timer=window.setTimeout(()=>void resumeRun(n+1),1500*2**n);
-          return;
-        }
-        fail(e instanceof Error?e.message:'Could not generate sheets.');
-      }
-    }
-    void resumeRun(0);
-    return ()=>{controller.abort();window.clearTimeout(timer)};
+    void generateView(path,answers.source,version,viewport,controller.signal).then(data=>{
+      if(!controller.signal.aborted){finish(data);remember(answers)}
+    }).catch(e=>{
+      if(controller.signal.aborted)return;
+      if(e instanceof ApiError&&e.status===409)checkAgain(v=>v+1);
+      fail(e instanceof Error?e.message:'Could not generate sheets.');
+    });
+    return ()=>controller.abort();
   },[running,path,answers.source,version,viewport,attempt]);
   const file=useMemo(()=>set?'data:text/html;charset=utf-8,'+encodeURIComponent(preliminaryHtml(set)):'',[set]);
   const [large,enlarge]=useState<number>();

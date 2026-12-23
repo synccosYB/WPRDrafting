@@ -1,3 +1,4 @@
+import {viewGrids} from '../../../src/domain/building-generation.ts';
 import {sizingSchedule} from '../../../src/domain/route-engineering.ts';
 import { draftRuns } from './schema.ts';
 import { assemble } from '../../../src/domain/dwg-building.ts';
@@ -138,7 +139,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     }
     const geometry=views[0];
     const primary=hits.filter(h=>h.viewport===geometry?.viewport);
-    const additional=writing?[]:views.slice(1).map(g=>({
+    const additional=views.slice(1).map(g=>({
       ...assess(sheet,hits.filter(h=>h.viewport===g.viewport)),geometry:g,grids:[],prompts:questions(g)
     }));
     const prompts=geometry?questions(geometry):[];
@@ -166,10 +167,18 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
   app.get('/api/projects/:projectId/architecture/:sheetId',async request=>{
     const {actor,sheet,hits,geometry,additional,prompts,scope,source,canEdit,projectId,sheetId}=await loadArchitecture(request);
     const rows=await db.select().from(clarifications).where(scope).orderBy(asc(clarifications.version));
+    const {manifest}=readInput(z.object({manifest:z.literal('1').optional()}),request.query);
+    if(manifest){
+      const current=register(rows,canEdit,source,actor.id);
+      return {sheet,source,version:current.version,views:[geometry,...additional.map(v=>v.geometry)]
+        .map(g=>({viewport:g?.viewport,title:g?.title}))};
+    }
     const studies=await savedStudies(projectId,sheetId,source);
+    const grids=await db.transaction(tx=>roomGrids(tx,projectId,sheetId));
+    const titles=[geometry,...additional.map(v=>v.geometry)].map(g=>g?.title??'');
     const runs=await db.select({viewport:draftRuns.viewport}).from(draftRuns).where(eq(draftRuns.sheetId,sheetId));
-    return {runs,...assess(sheet,hits),geometry,additional,prompts,studies,register:register(rows,canEdit,source,actor.id),
-      grids:await db.transaction(tx=>roomGrids(tx,projectId,sheetId))};
+    return {runs,...assess(sheet,hits),geometry,additional:additional.map((v,i)=>({...v,grids:viewGrids(grids,titles,i+1)})),prompts,studies,register:register(rows,canEdit,source,actor.id),
+      grids:viewGrids(grids,titles,0)};
   });
   // Poll only the scoped revision. A new revision triggers a fresh DWG read
   // before returning decisions or generating any geometry.
@@ -193,8 +202,9 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const {actor,sheet,hits,geometry,additional,scope,source,canEdit,projectId,sheetId}=context;
     if(source!==input.source)throw new RequestError(409,'DWG changed. Reload the source floor.');
     const grids=await db.transaction(tx=>roomGrids(tx,projectId,sheetId));
-    const primary={...assess(sheet,hits),geometry,grids};
-    const views=[primary,...additional].filter(v=>v.geometry?.viewport===input.viewport);
+    const titles=[geometry,...additional.map(v=>v.geometry)].map(g=>g?.title??'');
+    const primary={...assess(sheet,hits),geometry,grids:viewGrids(grids,titles,0)};
+    const views=[primary,...additional.map((v,i)=>({...v,grids:viewGrids(grids,titles,i+1)}))].filter(v=>v.geometry?.viewport===input.viewport);
     if(views.length!==1)throw new RequestError(409,'Choose a unique floor view.');
     const view=views[0]!;
     const level=assemble([view]).levels[0]!;
@@ -214,8 +224,8 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       drawings=await db.transaction(async tx=>{
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify(key)},0))`);
         const [last]=await tx.select({version:clarifications.version}).from(clarifications).where(scope).orderBy(desc(clarifications.version)).limit(1);
-        if(view===primary && ((last?.version??0)!==revision ||
-           !isDeepStrictEqual(grids,await roomGrids(tx,projectId,sheetId))))
+        if((view===primary && (last?.version??0)!==revision) ||
+           !isDeepStrictEqual(grids,await roomGrids(tx,projectId,sheetId)))
           throw new RequestError(409,'Alignment or answers changed. Reload to resume.');
         const [run]=await tx.select().from(draftRuns).where(where);
         const stages=run?.fingerprint===fingerprint?run.stages:[];

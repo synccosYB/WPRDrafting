@@ -1,3 +1,4 @@
+import {sourceKey} from '../../../src/domain/building-generation.ts';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api} from './api.ts';
 import {DraftSheets} from './draft-sheets.tsx';
@@ -56,18 +57,18 @@ function AutomaticDrawings({level,register}:{level:ReviewLevel;register?:Registe
   </section>;
 }
 
-export function Requirements({source,sheets,path,updated,guided=false}:{guided?:boolean;source:Scan;updated?:Register;sheets:Sheet[];path:string}){
+export function Requirements({source,sheets,path,updated,guided=false,initialViewport=''}:{initialViewport?:string;guided?:boolean;source:Scan;updated?:Register;sheets:Sheet[];path:string}){
   const [autoScan,enableScan]=useState(false);
   const [extra,add]=useState<Scan[]>([]);
   const [progress,status]=useState('');
   const [failed,missing]=useState<string[]>([]);
   const [filter,search]=useState('');
-  const [index,select]=useState(0);
   const current=useRef<AbortController|null>(null);
   useEffect(()=>()=>current.current?.abort(),[]);
   const model=useMemo(()=>assemble([source,...extra].flatMap(s=>[s,...(s.additional??[])])),[source,extra]);
   const [updates,save]=useState<Record<string,Study>>({});
   const views=model.floors.length?model.floors:model.levels;
+  const [index,select]=useState(()=>Math.max(0,views.findIndex(v=>v.source.geometry?.viewport===initialViewport)));
   const level=views[index]??views[0]!;
   const owner=[source,...extra].find(s=>s.sheet.id===level.source.sheet.id)!;
   const key=(handle:string)=>JSON.stringify([owner.register.source,level.id,handle]);
@@ -86,7 +87,7 @@ export function Requirements({source,sheets,path,updated,guided=false}:{guided?:
   const readings=level.source.geometry?.building?.checks??[];
   const recovered=readings.filter(c=>c.display!==undefined&&c.display!==c.label&&c.delta!==null);
   const issues=[...level.review.failed,...level.review.unknown];
-  const sheetKey=(s:Sheet)=>JSON.stringify([s.sha,s.layout]);
+  const sheetKey=sourceKey;
   const others=[...new Map(sheets.filter(s=>sheetKey(s)!==sheetKey(source.sheet)).map(s=>[sheetKey(s),s])).values()];
   const [runs,remember]=useState<Record<string,Register>>({});
   const pending=others.length-extra.length;

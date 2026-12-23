@@ -1,3 +1,4 @@
+import {gridToleranceMm} from './grid-alignment.ts';
 import {questions} from './clarifications.ts';
 import {connectionEvidence} from './building-intelligence.ts';
 import {sizeMains,type SizingInput} from './main-sizing.ts';
@@ -263,6 +264,19 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0){
      !sheet.sha||!g.title||!g.viewport)return null;
   const labels=areas.flatMap(a=>a.evidence);
   const coordinated=coordinateRoutes(g,answers);
+  // Include the final detours, even where a path extends beyond wall bounds.
+  // A small scale difference can exceed tolerance over a long floor.
+  let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+  function include(p:XY){
+    left=Math.min(left,p.x);right=Math.max(right,p.x);
+    top=Math.min(top,p.y);bottom=Math.max(bottom,p.y);
+  }
+  for(const [a,b] of g.walls){include(a);include(b)}
+  for(const mark of g.marks)include(mark.point);
+  for(const view of coordinated.sheets)for(const n of view.networks)
+    for(const branch of n.route.branches)for(const point of branch.points)include(point);
+  const drift=Math.hypot(right-left,bottom-top)*Math.abs(g.mmPerPoint-level.floorTransform.scale);
+  if(!Number.isFinite(drift)||drift>gridToleranceMm)return null;
   function stage(i:number){
     const trade=trades[i]!;
     if(!drawable(g))return null;
@@ -289,7 +303,7 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0){
   }
   const checks=g.building!.checks;
   return {stage,activeQuestions:questions(g,answers,coordinated.sheets),coordination:coordinated.summary,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
-    sha:sheet.sha,checked:checks.length,maxError:Math.max(...checks.map(c=>c.delta!)),
+    sha:sheet.sha,checked:checks.length,maxError:Math.max(drift,level.registration?.error??0,...checks.map(c=>c.delta!)),
     heldRooms:level.spaces.filter(s=>s.flags.length).length,unassigned:level.unassigned.length,
     candidates:level.assignments.filter(a=>a.held).length,hold:true as const};
 }
@@ -314,7 +328,7 @@ export function compactStage(item:Item|null):DraftStage{
   return {...metadata,plan:{checks,trade,svg,dxf,legend,routing:{name:routing.name,holds:routing.holds}}};
 }
 
-export function preliminaryHtml(set:DraftPackage){
+export function preliminaryPages(set:DraftPackage){
   const source=escapeXml(set.source);
   const pages=set.drawings.map((item,i)=>{
     if(!item)return '<article><h1>'+trades[i]+' · Missing or ambiguous symbols</h1><p>'+source+' · Held</p></article>';
@@ -339,7 +353,19 @@ export function preliminaryHtml(set:DraftPackage){
       plan.checks.map(c=>'<p>'+escapeXml(c.service+' '+c.from+' → '+c.to+' · '+c.need)+'</p>').join('')+
       '<p>Outside routing scope · '+escapeXml(connections.outside.join(', ')||'None')+'</p><p>Source SHA-256 · '+escapeXml(set.sha)+'</p></details></article>';
   });
+  return pages.join('');
+}
+
+export function preliminaryHtml(set:DraftPackage){
+  return preliminaryDocument(set.source,preliminaryPages(set));
+}
+export function buildingIndex(lines:string[]){
+  return '<article><h1>Building review · preliminary only</h1><p>Review missing sheets, source assignments and engineering holds before use.</p>'+
+    lines.map(line=>'<p>'+escapeXml(line)+'</p>').join('')+'</article>';
+}
+export function preliminaryDocument(title:string,pages:string){
+  const source=escapeXml(title);
   return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WPR · '+source+'</title><style>'+
     '*{box-sizing:border-box}body{background:#eaf0f4;color:#122d42;font:15px/1.45 system-ui;margin:0}article{max-width:1450px;margin:18px auto;background:white;padding:2.4%;overflow-wrap:anywhere}header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;border-bottom:2px solid;padding-bottom:8px}strong,.warning{color:#962d24}small{font-size:14px;font-weight:400}h1{font-size:24px;margin:10px 0}p{margin:5px 0}.plan{overflow:auto;border:1px solid #cad5dd}svg{display:block;width:100%;min-width:880px}footer,details{font-size:13px;margin-top:12px}summary{cursor:pointer;color:#055968}'+
-    '@page{size:A3 landscape;margin:10mm}@media print{body{background:white}article{margin:0;max-width:none;break-after:page;padding:0}article:last-child{break-after:auto}svg{min-width:0;height:193mm}details{display:none}}</style><body>'+pages.join('')+'</body></html>';
+    '@page{size:A3 landscape;margin:10mm}@media print{body{background:white}article{margin:0;max-width:none;break-after:page;padding:0}article:last-child{break-after:auto}svg{min-width:0;height:193mm}details{display:none}}</style><body>'+pages+'</body></html>';
 }

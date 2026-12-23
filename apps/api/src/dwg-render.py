@@ -1176,6 +1176,12 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
     from shapely.geometry import Polygon
     from shapely.ops import polylabel
     rules = [
+        ("P", "CWR", r"^(?:P )?(?:DOMESTIC )?COLD WATER RISER$"),
+        ("P", "HWR", r"^(?:P )?(?:DOMESTIC )?HOT WATER RISER$"),
+        ("M", "SAR", r"^(?:M )?SUPPLY (?:AIR |DUCT )?RISER$"),
+        ("M", "RAR", r"^(?:M )?RETURN (?:AIR |DUCT )?RISER$"),
+        ("M", "EAR", r"^(?:M )?EXHAUST (?:AIR |DUCT )?RISER$"),
+        ("E", "ELR", r"^(?:E )?(?:ELECTRICAL|POWER|FEEDER) RISER$"),
         ("P", "SS", r"^(?:P )?(?:SANITARY|SOIL|WASTE) STACK$"),
         ("P", "VS", r"^(?:P )?VENT STACK$"),
         ("P", "ST", r"^(?:P )?(?:STORM|RAIN WATER|ROOF) (?:LEADER|STACK)$"),

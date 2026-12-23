@@ -1,3 +1,4 @@
+import {verticalContext} from '../../../src/domain/vertical-services.ts';
 import { gridFrame } from '../../../src/domain/grid-alignment.ts';
 import { plumbingStudies } from './schema.ts';
 import { proposePlumbing } from '../../../src/domain/plumbing-study.ts';
@@ -189,14 +190,15 @@ export function registerBuildingModel(app: FastifyInstance, db: Database, adviso
       return study;
     });
   });
-  app.get('/api/projects/:id/building-model', async request => {
+  for(const route of ['building-model','vertical-context'])app.get('/api/projects/:id/'+route, async request => {
     const actor=await requireUser(db,request);
     const {id}=readInput(z.object({id:uuid}),request.params);
     return db.transaction(async tx=>{
       const [project]=await tx.select({id:projects.id}).from(projects)
         .where(and(eq(projects.id,id),projectVisibility(db,actor)));
       if(!project) throw new RequestError(404,'Project was not found.');
-      return coordinatedBuilding(await snapshot(tx,id),await latest(tx,id));
+      const model=coordinatedBuilding(await snapshot(tx,id),await latest(tx,id));
+      return route==='vertical-context'?verticalContext(model):model;
     },{isolationLevel:'repeatable read',accessMode:'read only'});
   });
   app.get('/api/projects/:id/coordination-proposals',async request=>{

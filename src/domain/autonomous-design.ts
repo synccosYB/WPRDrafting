@@ -177,7 +177,7 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
   anchors.sort((a,b)=>Number(utility.test(b.zone.name))-Number(utility.test(a.zone.name)));
   for(const [id,system] of Object.entries(systems)){
     const trade=id.split('-')[0]!,root=system.root;
-    if(!root||root==='OA'||root==='EA'||id==='P-DW'||marks.some(m=>m.trade===trade&&m.code===root)||
+    if(!root||system.verticalOf||root==='OA'||root==='EA'||id==='P-DW'||marks.some(m=>m.trade===trade&&m.code===root)||
       !marks.some(m=>m.trade===trade&&system.codes.includes(m.code)))continue;
     const candidates=anchors.filter(a=>a.points.some(free)&&
       (!/\bROOF\b/i.test(a.zone.name)||root==='ST'));

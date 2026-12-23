@@ -1,3 +1,4 @@
+import {coordinateVertical,riserDiagram,spanLine,type VerticalContext,type VerticalInput} from '../../../src/domain/vertical-services.ts';
 import {useEffect,useRef,useState} from 'react';
 import {clarificationQueue,type Register} from '../../../src/domain/clarifications.ts';
 import {api,useLoad} from './api.ts';
@@ -7,7 +8,7 @@ import {disciplines,type Sheet} from '../../../src/domain/architecture.ts';
 import {buildingIndex,preliminaryDocument,preliminaryPages} from '../../../src/domain/trade-drawing.ts';
 
 type Manifest={register:Register;sheet:Sheet;source:string;version:number;views:ViewInfo[]};
-type Row={label:string;sheet?:string;viewport?:string;reason?:string;questions?:number;waiting?:number;symbols?:number;result?:ReturnType<typeof describeDraft>};
+type Row={floorId?:string;label:string;sheet?:string;viewport?:string;reason?:string;questions?:number;waiting?:number;symbols?:number;result?:ReturnType<typeof describeDraft>};
 type Props={path:string;sheets:Sheet[];floors:BuildingFloor[];review:(id:string,viewport:string)=>void};
 const message=(e:unknown)=>e instanceof Error?e.message:'Could not read the DWG. Retry this run.';
 
@@ -28,6 +29,7 @@ export function BuildingLauncher({projectId,floors}:{projectId:string;floors:Bui
 }
 
 export function BuildingRun({path,sheets,floors,review}:Props){
+  const [vertical,showVertical]=useState<ReturnType<typeof coordinateVertical>>();
   const [rows,show]=useState<Row[]>([]);
   const [progress,report]=useState('');
   const [download,file]=useState('');
@@ -52,11 +54,12 @@ export function BuildingRun({path,sheets,floors,review}:Props){
     const controller=new AbortController();
     active.current=controller;
     const {signal}=controller;
+    const levels:VerticalInput[]=[];
     const results:Row[]=[],pages:Blob[]=[];
     const seen=new Set<string>(),covered=new Set<string>(),names=new Set<string>();
     const add=(row:Row)=>{results.push(row);show([...results])};
     if(!dialog.current?.open)dialog.current?.showModal();
-    advance(0);update(undefined);show([]);file('');tick(0);stamp(new Date().toLocaleString());
+    advance(0);update(undefined);show([]);showVertical(undefined);file('');tick(0);stamp(new Date().toLocaleString());
     try{
       if(!sources.length){
         add({label:'No eligible architectural DWG',reason:'Open Plans, include an architectural DWG, mark it as a floor plan and confirm its A-series sheet number and floor title.'});
@@ -109,17 +112,38 @@ export function BuildingRun({path,sheets,floors,review}:Props){
             if(signal.aborted)return;
             if(set.sha!==sheet.sha)throw Error('Source changed. Refresh plans.');
             const result=describeDraft(set);
+            const floor=matches[0];
+            if(floor&&set.vertical)levels.push({...set.vertical,id:floor.id,name:floor.name,sheet:sheet.id,viewport});
             if(result.count)pages.push(new Blob([preliminaryPages(set)]));
             const q=clarificationQueue(primary?set.activeQuestions:[],scan.register);
-            add({...row,result,symbols:set.recognition?.pending??0,questions:q.ready.length,waiting:q.waiting.length});
+            add({...row,floorId:floor?.id,result,symbols:set.recognition?.pending??0,questions:q.ready.length,waiting:q.waiting.length});
           }catch(e){if(signal.aborted)return;add({...row,reason:message(e)})}
         }
       }
       for(const f of floors)if(!covered.has(f.id))add({label:f.name,reason:'Link a unique architectural DWG view and confirm its title.'});
       if(pages.length){
-        const index=buildingIndex(results.map(r=>r.label+' · '+(r.reason??(r.result?
-          r.result.count+' sheets · R'+r.result.revision+(r.result.missing.length?' · Missing '+r.result.missing.join(', '):''):'Held'))));
-        const html=preliminaryDocument('Building · preliminary review',index);
+        report('Coordinating vertical services across floors');
+        let verticalRun:ReturnType<typeof coordinateVertical>;
+        try{
+          const context=await recover(signal,report,attempt=>api<VerticalContext>(
+            path.replace(/architecture$/,'vertical-context'),{signal:attempt,cache:'no-store'}));
+          if(signal.aborted)return;
+          verticalRun=coordinateVertical(levels,context,results.some(r=>!r.result||r.result.missing.length>0)||levels.length!==results.length);
+        }catch(e){
+          if(signal.aborted)return;
+          verticalRun={spans:[],checks:['Vertical review unavailable · '+message(e)],blocked:true,held:0};
+        }
+        showVertical(verticalRun);
+        const index=buildingIndex([...results.map(r=>r.label+' · '+(r.reason??(r.result?
+          r.result.count+' sheets · R'+r.result.revision+(r.result.missing.length?' · Missing '+r.result.missing.join(', '):''):'Held'))),
+          'Vertical coordination · '+verticalRun.spans.length+' preliminary spans · floor elevations only. Verify penetrations and service heights.',
+          ...verticalRun.checks,...verticalRun.spans.map(s=>spanLine(s,floors)+' · '+s.checks.join(' · ')+
+            ' · XYZ mm '+[s.from,s.to].map(p=>[p.x,p.y,p.z].map(n=>n.toFixed(3)).join(', ')).join(' to '))]);
+        const diagrams=disciplines.map(d=>{
+          const items=verticalRun.spans.filter(s=>s.discipline===d);
+          return items.length?'<article><h2>'+d+' · preliminary risers</h2><p>Not to scale. Dashed spans need review.</p><div class="plan">'+riserDiagram(items,floors)+'</div></article>':'';
+        }).join('');
+        const html=preliminaryDocument('Building · preliminary review',index+diagrams);
         const start=html.lastIndexOf('</body>');
         file(URL.createObjectURL(new Blob([html.slice(0,start),...pages,html.slice(start)],{type:'text/html;charset=utf-8'})));
       }
@@ -155,6 +179,30 @@ export function BuildingRun({path,sheets,floors,review}:Props){
       <p role="status">{status||('Preliminary set · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
       {progress&&<progress aria-label="DWG layouts processed" value={position} max={sources.length}/>}
       {stages&&<TradeProgress stages={stages}/>}
+      {vertical&&<details open={vertical.blocked}>
+        <summary>Vertical coordination · {vertical.spans.length} proposed spans · {vertical.held} held · {vertical.checks.length} setup checks</summary>
+        <p>Floor elevations only. Verify actual service heights, sleeves and clearances. Saved risers stay unchanged.</p>
+        {vertical.checks.map(c=><p key={c}>{c}</p>)}
+        {vertical.blocked&&<a className="button-link" href={path.replace(/\/architecture$/,'')}>Review building alignment</a>}
+        {disciplines.map(d=>{
+          const items=vertical.spans.filter(s=>s.discipline===d);
+          return items.length?<details key={d}>
+            <summary>{d} · {items.length} spans · {items.filter(s=>s.checks.length).length} held</summary>
+            <p>Diagram only · dashed spans need review.</p>
+            <div style={{overflowX:'auto'}} dangerouslySetInnerHTML={{__html:riserDiagram(items,floors)}}/>
+            {items.map((s,i)=><div key={i} style={{borderTop:'1px solid #cad8e1',paddingBlock:8}}>
+              <strong>{spanLine(s,floors)}</strong>
+              <p>{s.checks.join(' · ')||'Review proposed continuity'}</p>
+              {[s.lower,s.upper].map(id=>{
+                const f=floors.find(f=>f.id===id);
+                const entry=rows.find(r=>r.floorId===id);
+                return entry?.sheet&&entry.viewport?<button key={id} type="button" className="secondary"
+                  onClick={()=>{dialog.current?.close();review(entry.sheet!,entry.viewport!)}}>Review {f?.name}</button>:null;
+              })}
+            </div>)}
+          </details>:null;
+        })}
+      </details>}
       {download&&<iframe title="Generated building drawings" sandbox="" src={download}/>}
       <p>Run started {started}. {progress?'Saved stages are reusable.':'Review the details below. After correcting a source, generate again to reuse valid saved stages.'}</p>
       {rows.map(({label,sheet,viewport,result,reason,questions,waiting,symbols},i)=><div key={i} style={{borderTop:'1px solid #cad8e1',paddingBlock:8,overflowWrap:'anywhere'}}>

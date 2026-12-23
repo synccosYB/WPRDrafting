@@ -296,7 +296,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const {scope,source,projectId,sheetId}=context;
     const {view,prepared,level,revision,grids,primary,proposal,studies}=await prepareView(context,input,true);
     const {stage,...header}=prepared;
-    const fingerprint=hashText(JSON.stringify(['four-trades-v15',source,view,revision,studies,proposal]));
+    const fingerprint=hashText(JSON.stringify(['four-trades-v16',source,view,revision,studies,proposal]));
     const key={sheetId,viewport:input.viewport};
     const where=and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,input.viewport));
     const report=context.reports.get(input.viewport);

@@ -45,7 +45,7 @@ function box(points: Point3[], padding: [number,number,number]): Box {
 }
 // Closed segment against a conservative, axis-aligned envelope. Include touching
 // and the 2 mm uncertainty band. Openings/shafts never imply automatic clearance.
-function hits(a:Point3,b:Point3,bounds:Box) {
+export function hits(a:Point3,b:Point3,bounds:Box) {
   let low=0, high=1;
   for(const axis of axes) {
     const v=b[axis]-a[axis], min=bounds.min[axis]-gridToleranceMm, max=bounds.max[axis]+gridToleranceMm;

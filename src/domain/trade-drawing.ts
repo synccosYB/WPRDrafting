@@ -1,3 +1,4 @@
+import {verticalFloor,riserSymbols} from './vertical-services.ts';
 import {fireAccessories,fireColors,firePlan} from './fire-design.ts';
 import {serviceTrace} from './service-trace.ts';
 import {electricalColors,electricalPlan} from './electrical-design.ts';
@@ -25,7 +26,8 @@ export type Geometry={
 import {trades} from './architecture.ts';
 export {trades};
 const routeColors:Record<string,string>={...plumbingColors,...airColors,...electricalColors,...fireColors};
-export const names:Record<string,string>={...fireAccessories,EQ:'Dedicated power connection',OA:'Outdoor intake',EA:'Exhaust termination',PTAC:'PTAC provision',REFR:'Refrigerator load review',COOK:'Cooktop service review',SS:'Sanitary stack',VS:'Vent stack',ST:'Storm leader',RD:'Roof drain',SW:'Lighting switch',FS:'Fire service',FR:'Fire riser',DW:'Dishwasher',WM:'Washing machine',HR:'Hot water return connection',WH:'Water heater',RA:'Return air',FC:'Fan coil',EF:'Exhaust fan',XF:'Transformer',WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
+for(const {route,service} of Object.values(riserSymbols))routeColors[route]=routeColors[service]??'#007367';
+export const names:Record<string,string>={...Object.fromEntries(Object.entries(riserSymbols).map(([code,r])=>[code,r.name])),...fireAccessories,EQ:'Dedicated power connection',OA:'Outdoor intake',EA:'Exhaust termination',PTAC:'PTAC provision',REFR:'Refrigerator load review',COOK:'Cooktop service review',SS:'Sanitary stack',VS:'Vent stack',ST:'Storm leader',RD:'Roof drain',SW:'Lighting switch',FS:'Fire service',FR:'Fire riser',DW:'Dishwasher',WM:'Washing machine',HR:'Hot water return connection',WH:'Water heater',RA:'Return air',FC:'Fan coil',EF:'Exhaust fan',XF:'Transformer',WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[],supply?:XY,sizing:SizingInput={sheet:'',groups:{}},coordinated?:ReturnType<typeof coordinateRoutes>){
   const trade=trades[index];
@@ -380,7 +382,7 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0,studies:S
     return {plan,plumbing,mechanical,electrical,fire,summary,assigned:owners.length,physical:physical.length,connections,services};
   }
   const checks=g.building!.checks;
-  return {stage,activeQuestions:questions(g,answers,coordinated.sheets),coordination:coordinated.summary,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
+  return {stage,vertical:verticalFloor(level,g,answers,coordinated.sheets),activeQuestions:questions(g,answers,coordinated.sheets),coordination:coordinated.summary,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
     sha:sheet.sha,checked:checks.length,maxError:Math.max(drift,level.registration?.error??0,...checks.map(c=>c.delta!)),
     heldRooms:level.spaces.filter(s=>s.flags.length).length,unassigned:level.unassigned.length,
     candidates:level.assignments.filter(a=>a.held).length,hold:true as const};

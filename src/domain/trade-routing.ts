@@ -24,7 +24,7 @@ export function endpointMatches(g:Geometry,answers:Answers,id:string,mark:Termin
   return g.mmPerPoint>0&&Math.hypot(p.x-q.x,p.y-q.y)*g.mmPerPoint<=gridToleranceMm;
 }
 export type Branch={coordinationHold?:boolean;approvedOpening?:{point:XY;wall:string};alternative?:string;from:string;to:string;points:XY[];crossings:XY[];nearWallMm?:number;wallEnds?:string[];interiorHold?:boolean};
-export const systems:Record<string,{name:string;codes:string[];supply:string;root?:string;review?:string;reverse?:boolean;gravity?:boolean;upstream?:string[]}>={
+export const systems:Record<string,{name:string;codes:string[];supply:string;root?:string;review?:string;verticalOf?:string;reverse?:boolean;gravity?:boolean;upstream?:string[]}>={
   P:{name:'Cold water',root:'WS',codes:['SK','WC','TB','SH'],supply:'water service'},
   M:{upstream:['M-OA'],name:'Supply air',codes:['SA'],root:'AH',supply:'air handler',review:'Verify supply airflow and duct sizes'},
   E:{upstream:['E-FEED'],name:'Lighting',codes:['LT'],root:'PN',supply:'panel',review:'Confirm lighting circuits and loads'},
@@ -44,6 +44,12 @@ export const systems:Record<string,{name:string;codes:string[];supply:string;roo
   'E-POWER':{upstream:['E-FEED'],name:'Receptacle circuits',root:'PN',codes:['RE'],supply:'panel',review:'Confirm circuit grouping, protection and loads'},
   'E-SW':{name:'Lighting control',root:'SW',codes:['LT'],supply:'lighting switch',review:'Confirm switching zones'},
   'E-FEED':{name:'Panel feeder',root:'XF',codes:['PN'],supply:'transformer',review:'Verify panel loads and feeder sizes'},
+  'P-CWR':{verticalOf:'P',name:'Cold water riser',root:'WS',codes:['CWR'],supply:'water service'},
+  'P-HOT-RISER':{verticalOf:'P-HW',name:'Hot water riser',root:'WH',codes:['HWR'],supply:'water heater'},
+  'M-SAR':{verticalOf:'M',name:'Supply duct riser',root:'AH',codes:['SAR'],supply:'air handler'},
+  'M-RAR':{verticalOf:'M-RETURN',reverse:true,name:'Return duct riser',root:'AH',codes:['RAR'],supply:'air handler'},
+  'M-EAR':{verticalOf:'M-EXHAUST',reverse:true,name:'Exhaust duct riser',root:'EF',codes:['EAR'],supply:'exhaust fan'},
+  'E-ELR':{verticalOf:'E-FEED',reverse:true,name:'Electrical feeder riser',root:'PN',codes:['ELR'],supply:'panel'},
   'FP-MAIN':{name:'Fire main',root:'FS',codes:['FR'],supply:'fire service',review:'Confirm riser demand and hydraulic calculations'}
 };
 const distance=(a:XY,b:XY)=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y);

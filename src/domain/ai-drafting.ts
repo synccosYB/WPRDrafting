@@ -1,9 +1,11 @@
 import type { DraftingAgent, SyncCosAgent } from './synccos-agents.ts';
 import type { Calibration, Point } from './calibration.ts';
 
-export const fixtureTypes = ['Toilet', 'Sink', 'Urinal', 'Shower', 'Bathtub', 'Floor drain', 'Drinking fountain', 'Other fixture'] as const;
+export const fixtureTypes = ['Toilet', 'Sink', 'Urinal', 'Shower', 'Bathtub', 'Floor drain', 'Drinking fountain', 'Dishwasher', 'Washing machine', 'Other fixture'] as const;
 export type FixtureType = typeof fixtureTypes[number];
 export type FixtureSuggestion = {
+  origin?: 'AI' | 'DWG';
+  verified?: boolean;
   plumbingSymbol?: number;
   type: FixtureType;
   room: string | null;
@@ -46,6 +48,7 @@ export type ReferenceReview = {
   reviewed?: boolean;
 };
 export type Detection = {
+  auto?: { skipped:number; partial:boolean; dwg:boolean };
   fixtures: FixtureSuggestion[];
   questions: string[];
   references?: {
@@ -54,6 +57,8 @@ export type Detection = {
   };
 };
 export type DraftingPin = {
+  auto?:boolean;
+  cad?: {sha:string;layout:string};
   registration?: Registration;
   baseRevision: number;
   mappingVersion: number;
@@ -72,11 +77,12 @@ export type DraftingPin = {
   ruleVersions?: { id: string; validationId: string; instruction: string }[];
 };
 export type FixtureReview = {
-  fixtures: { index: number; plumbingConfirmed?:boolean; type: FixtureType | null }[];
+  fixtures: { index: number; measured?:Point; plumbingConfirmed?:boolean; type: FixtureType | null }[];
   questions: { index: number; resolution: string }[];
   note: string;
 };
 export type FixtureReviewDraft = {
+  checks?:Record<number,{x:string;y:string}>;
   version: number;
   choices: Record<number,string>;
   resolutions: Record<number,string>;
@@ -84,6 +90,7 @@ export type FixtureReviewDraft = {
 };
 
 export type AiJobView = {
+  auto?:boolean;
   reviewDraft?: FixtureReviewDraft | null;
   registration?: Registration;
   id: string;

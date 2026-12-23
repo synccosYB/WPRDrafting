@@ -336,7 +336,7 @@ export function preliminaryHtml(set:DraftPackage){
       '</details>'+
       '<details><summary>Routing evidence and holds</summary><p>'+escapeXml(plan.routing.holds.join(' '))+'</p>'+
       plan.checks.map(c=>'<p>'+escapeXml(c.service+' '+c.from+' → '+c.to+' · '+c.need)+'</p>').join('')+
-      '<p>Outside routing scope · '+escapeXml(plan.routing.skipped.join(', ')||'None')+'</p><p>Source SHA-256 · '+escapeXml(set.sha)+'</p></details></article>';
+      '<p>Outside routing scope · '+escapeXml(connections.outside.join(', ')||'None')+'</p><p>Source SHA-256 · '+escapeXml(set.sha)+'</p></details></article>';
   });
   return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WPR · '+source+'</title><style>'+
     '*{box-sizing:border-box}body{background:#eaf0f4;color:#122d42;font:15px/1.45 system-ui;margin:0}article{max-width:1450px;margin:18px auto;background:white;padding:2.4%;overflow-wrap:anywhere}header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;border-bottom:2px solid;padding-bottom:8px}strong,.warning{color:#962d24}small{font-size:14px;font-weight:400}h1{font-size:24px;margin:10px 0}p{margin:5px 0}.plan{overflow:auto;border:1px solid #cad5dd}svg{display:block;width:100%;min-width:880px}footer,details{font-size:13px;margin-top:12px}summary{cursor:pointer;color:#055968}'+

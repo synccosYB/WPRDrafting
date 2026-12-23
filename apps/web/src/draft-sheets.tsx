@@ -1,3 +1,4 @@
+import {airColors} from '../../../src/domain/mechanical-design.ts';
 import {plumbingColors,plumbingLine} from '../../../src/domain/plumbing-design.ts';
 import {coordinationStatus} from '../../../src/domain/route-coordination.ts';
 import {SymbolReview} from './symbol-review.tsx';
@@ -166,8 +167,9 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
   const {failed,unknown,checked}=level.review;
   const generated=set?.drawings.filter(Boolean).length??0;
   const paths=set?.drawings.reduce((n,d)=>n+(d?.plan.checks.length??0),0)??0;
-  const connectionHolds=set?.drawings.some(d=>d&&(d.plumbing?.held||d.services.some(s=>!s.sources)||d.connections.outside.length||d.connections.terminals.some(t=>!t.linked)));
+  const connectionHolds=set?.drawings.some(d=>d&&(d.mechanical?.held||d.plumbing?.held||d.services.some(s=>!s.sources)||d.connections.outside.length||d.connections.terminals.some(t=>!t.linked)));
   const engineeringPanel=useRef<HTMLDetailsElement>(null);
+  const [initialTrade,startTrade]=useState(0);
   const [selected,selectRoom]=useState('');
   const room=selected?level.spaces.find(r=>r.handles[0]===selected):undefined;
   const pending=set?.schedule?.filter(row=>row.checks.length).length??0;
@@ -264,7 +266,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
         {level.spaces.filter(r=>!r.kind&&r.handles[0]&&level.spaces.filter(x=>x.handles[0]===r.handles[0]).length===1)
           .map(r=><option key={r.handles[0]} value={r.handles[0]}>{r.number} {r.name} · {r.handles[0]}</option>)}
       </select></label>
-      {room&&<div onChangeCapture={()=>{editing.current=true}}><Engineering resolve={resolveStudies(level,set.studies??[])} key={selected} level={level} room={room} path={path} source={answers.source}
+      {room&&<div onChangeCapture={()=>{editing.current=true}}><Engineering resolve={resolveStudies(level,set.studies??[])} initialTrade={initialTrade} key={selected+'-'+initialTrade} level={level} room={room} path={path} source={answers.source}
         canEdit={answers.canEdit} saved={set.studies?.find(s=>s.handle===selected)}
         onSave={s=>{editing.current=false;onStudy(s);finish(undefined);fail('');retry(n=>n+1)}}/></div>}
     </details>}
@@ -278,6 +280,24 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
           {item?<>
             <button className="draft-image" aria-label={'Enlarge the '+name+' sheet'} onClick={()=>{enlarge(i);dialog.current?.showModal()}}><img alt={item.plan.routing.name+' automatic sheet'} src={svgUrl(item.plan.svg)}/></button>
             <p>{item.summary}. {item.assigned} of {item.physical} CAD blocks matched to a room.</p>
+            {item.mechanical&&<details style={{overflowWrap:'anywhere'}}>
+              <summary>HVAC · {item.mechanical.rows.length} entries · {item.mechanical.held} to check</summary>
+              <p>Arrows show airflow. Plan lengths exclude vertical runs. Diameters are velocity minimums.</p>
+              {item.mechanical.services.map(s=><div key={s.id} style={{color:airColors[s.id]}}>{s.name} · {s.metres} m</div>)}
+              {item.mechanical.rows.map(row=><details key={row.owner??row.name}>
+                <summary>{row.name} · {row.checks.length?row.checks.length+' checks':'Review sizing'}</summary>
+                {row.values.map((v,j)=><div key={j}>{v}</div>)}
+                {!!row.checks.length&&<ul>{row.checks.map(c=><li key={c}>{c}</li>)}</ul>}
+                {row.owner&&<button type="button" className="secondary" onClick={()=>{
+                  if(!editing.current){startTrade(1);selectRoom(row.owner!)}
+                  else fail('Save your changes before switching rooms.');
+                  if(engineeringPanel.current){
+                    engineeringPanel.current.open=true;
+                    engineeringPanel.current.scrollIntoView({block:'start'});
+                  }
+                }}>Review HVAC inputs</button>}
+              </details>)}
+            </details>}
             {item.plumbing?<details style={{overflowWrap:'anywhere'}}>
               <summary>Plumbing connections · {item.plumbing.terminals} required · {item.plumbing.held} to check</summary>
               <p>Arrows show proposed direction. Lengths count shared segments once per service and exclude vertical runs. Check sizes and elevations in Engineering.</p>
@@ -289,7 +309,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
                   {row.reference&&<p>{row.reference}</p>}
                   {!!row.checks.length&&<ul>{row.checks.map(reason=><li key={reason}>{reason}</li>)}</ul>}
                   {row.owner&&<button type="button" className="secondary" onClick={()=>{
-                    selectRoom(row.owner!);
+                    startTrade(0);selectRoom(row.owner!);
                     if(engineeringPanel.current){
                       engineeringPanel.current.open=true;
                       engineeringPanel.current.scrollIntoView({block:'start'});

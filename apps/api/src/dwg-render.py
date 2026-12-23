@@ -1195,6 +1195,8 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         ("P", "DR", r"\b(?:DRAIN|FD)\b"),
         ("P", "TB", r"\b(?:TUB|BATHTUB)\b"),
         ("P", "SH", r"\bSHOWER ?HEAD\b"),
+        ("M", "OA", r"^(?:M )?(?:OUTSIDE AIR|OUTDOOR AIR|FRESH AIR|OA) (?:INTAKE|LOUVER)$"),
+        ("M", "EA", r"^(?:M )?(?:EXHAUST AIR|EXHAUST|EA) (?:LOUVER|TERMINATION|DISCHARGE)$"),
         ("M", "DB", r"\bDRYER BOX\b"),
         ("M", "AH", r"\b(?:AHU|AIR HANDLING UNIT)\b"),
         ("M", "EX", r"\bEXHAUST (?:GRILLE|REGISTER|DIFFUSER)\b"),

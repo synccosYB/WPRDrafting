@@ -4,7 +4,7 @@ import type {assemble} from '../../../src/domain/dwg-building.ts';
 import {useWrite} from './api.ts';
 
 type Level=ReturnType<typeof assemble>['levels'][number];
-type Worksheet={level:Level;room:Level['spaces'][number];path:string;source:string;canEdit:boolean;
+type Worksheet={initialTrade?:number;level:Level;room:Level['spaces'][number];path:string;source:string;canEdit:boolean;
   resolve:ReturnType<typeof resolveStudies>;saved?:Study;onSave:(s:Study)=>void};
 const notes=[
   'Use confirmed fixture groups and an exact WPR demand row. Velocity alone does not establish residual pressure.',
@@ -12,9 +12,9 @@ const notes=[
   'Use line voltage and balanced loads for three phases. Verify dedicated circuits, protection and conductor sizes.',
   'Uniform discharge estimate only. Verify obstructions, actual spacing, remote area, hose demand and network losses.'
 ];
-export function Engineering({level,room,path,source,canEdit,saved,onSave,resolve}:Worksheet){
+export function Engineering({initialTrade=0,level,room,path,source,canEdit,saved,onSave,resolve}:Worksheet){
   const [draft,edit]=useState<Basis>(()=>saved?.basis??{reference:'',values:{}});
-  const [trade,choose]=useState(0);
+  const [trade,choose]=useState(initialTrade);
   const [service,selectService]=useState(()=>/\broof\b/i.test(room.name)?2:0);
   const [dirty,change]=useState(false);
   const write=useWrite();

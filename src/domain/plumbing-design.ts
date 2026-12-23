@@ -1,12 +1,11 @@
-import {atPoint,inletKey,systems,type Answers,type Branch,type routeNetworks} from './trade-routing.ts';
-import {gridToleranceMm} from './grid-alignment.ts';
+import {serviceTrace} from './service-trace.ts';
+import {systems,type Answers,type routeNetworks} from './trade-routing.ts';
 import {acceptable,inputs,resolveStudies,roomDecision,type Field,type Study} from './engineering.ts';
 import type {assemble} from './dwg-building.ts';
-import type {Geometry,XY} from './trade-drawing.ts';
+import type {Geometry} from './trade-drawing.ts';
 
 type Floor=ReturnType<typeof assemble>['levels'][number];
 type Network=ReturnType<typeof routeNetworks>[number];
-type Mark=Geometry['marks'][number];
 type Evidence={id:string;terminals:{handle:string;linked:boolean;lengthMm:number|null}[]};
 export const plumbingColors:Record<string,string>={
   P:'#0369a1','P-FEED':'#0369a1','P-HW':'#bc4518','P-HWR':'#9b2878',
@@ -18,7 +17,6 @@ export function plumbingPlan(level:Floor,g:Geometry,networks:Network[],answers:A
   studies:Study[],evidence:Evidence[],lengths:Map<string,number>){
   const resolve=resolveStudies(level,studies);
   const marks=g.marks.filter(m=>m.trade==='P');
-  const byId=new Map(marks.map(m=>[m.handle,m]));
   const owners=new Map(level.assignments.filter(a=>a.trade==='P'&&!a.held).map(a=>[a.handle,a.owner]));
   const rooms=new Map(level.spaces.map(r=>[r.handles[0],r]));
   function criteria(handle:string){
@@ -30,40 +28,13 @@ export function plumbingPlan(level:Floor,g:Geometry,networks:Network[],answers:A
     return {review,reference:study.basis.reference};
   }
   const cache=new Map<string,ReturnType<typeof criteria>>();
-  function endpoint(mark:Mark,id:string,p:XY){
-    const d=answers[inletKey(id,mark.handle)];
-    const q=d?atPoint(d,g):mark.point;
-    return Math.hypot(q.x-p.x,q.y-p.y)*g.mmPerPoint<=gridToleranceMm;
-  }
   const groups=networks.map(({id,route})=>{
     const system=systems[id]!;
-    const parents=new Map(route.branches.map(b=>[b.to,b]));
+    const trace=serviceTrace(g,marks,answers,{id,route});
     const terminals=marks.filter(m=>system.codes.includes(m.code));
     const physical=evidence.find(e=>e.id===id)?.terminals??[];
     const rows=terminals.map(m=>{
-      const issues=new Set<string>();
-      const seen=new Set<string>();
-      let current:Mark|undefined=m;
-      let length=0;
-      let proposed=false;
-      while(current){
-        if(seen.has(current.handle)){issues.add('Resolve a cyclic connection');current=undefined;break}
-        seen.add(current.handle);
-        if(current.mode!=='block')proposed=true;
-        if(current.code===system.root)break;
-        const b:Branch|undefined=parents.get(current.handle);
-        const from:Mark|undefined=b&&byId.get(b.from);
-        if(!b||!from||b.points.length<2||!endpoint(current,id,b.points.at(-1)!)||!endpoint(from,id,b.points[0]!)){
-          issues.add('Confirm '+system.supply+' and endpoints within 2 mm');current=undefined;break;
-        }
-        if(b.coordinationHold)issues.add('Review discipline clashes');
-        if(b.crossings.length||b.wallEnds?.length||b.nearWallMm!==undefined||b.interiorHold)issues.add('Resolve wall contacts');
-        for(let i=1;i<b.points.length;i++){
-          const p=b.points[i-1]!,q=b.points[i]!;
-          length+=Math.hypot(p.x-q.x,p.y-q.y)*g.mmPerPoint;
-        }
-        current=from;
-      }
+      const {current,length,proposed,issues}=trace(m);
       const traced=physical.some(t=>t.handle===m.handle&&t.linked);
       for(const upstream of system.upstream??[]){
         if(!evidence.find(s=>s.id===upstream)?.terminals.some(t=>t.handle===current?.handle&&t.linked))

@@ -16,6 +16,9 @@ export const inputs={
   coverage:'Area limit per head · m²',density:'Design density · L/min/m²',remote:'Operating heads',
   coefficient:'Head K · L/min/√bar',loss:'Friction loss · bar',lift:'Elevation pressure allowance · bar',
   supply:'Available pressure at demand · bar',
+  heatingDelta:'Heating supply temperature difference · K',
+  diffuserLimit:'Maximum per supply diffuser · L/s',
+  frictionRate:'Straight duct friction · Pa/m',
   ductSpeed:'Design duct velocity limit · m/s',
   circuits:'Usable circuits reserved for this room',
   hotFlow:'Hot water design flow · L/s',returnFlow:'Recirculation flow · L/s',
@@ -47,10 +50,11 @@ export const plumbingFields:{name:string;keys:Field[]}[]=[
   {name:'Sanitary and vent',keys:['sanitarySlope','sanitaryInvert','drainageUnits','wasteBore','wasteCapacity','ventBore','ventCapacity','ventLimit']},
   {name:'Storm drainage',keys:['stormSlope','stormInvert','catchment','rain','stormBore','stormCapacity']}
 ];
-export const routeFields:Field[][]=[plumbingFields.flatMap(g=>g.keys).filter(k=>!core[0]!.includes(k)),['returnAir','exhaustAir'],['dropRate','dropLimit'],['fireSpeed']];
+export const routeFields:Field[][]=[plumbingFields.flatMap(g=>g.keys).filter(k=>!core[0]!.includes(k)),['returnAir','exhaustAir','heatingDelta','diffuserLimit','frictionRate'],['dropRate','dropLimit'],['fireSpeed']];
 export const fields=core.map((keys,i):Field[]=>[...keys,...decisions[i]!,...routeFields[i]!]);
 fields[1]!.push('outsideRate');
 fields[2]!.push('powerDensity');
+export const supplyLabel='Minimum supply with outdoor air floor · L/s';
 export const operatingFlowLabel="Operating flow · L/min";
 export function boreMm(lps:number,speed:number){
   return 1000*Math.sqrt(4*lps/1000/(Math.PI*speed));
@@ -70,7 +74,7 @@ export function acceptable(k:Field,n:number){
 // Only opt-in design criteria can follow a room use. Never transfer
 // equipment, reservations, measured supply, route losses or room totals.
 const reusable:Field[]=['rain','velocity','sanitarySlope','stormSlope','heat','cool','capacity','delta','ductSpeed',
-  'outsideRate','powerDensity','factor','pf','volts','phases','rating','dropLimit',
+  'heatingDelta','diffuserLimit','frictionRate','outsideRate','powerDensity','factor','pf','volts','phases','rating','dropLimit',
   'coverage','density','coefficient','fireSpeed','spacing','wallDistance'];
 export function resolveStudies(level:Level,studies:Study[]){
   const viewport=level.source.geometry?.viewport;
@@ -250,8 +254,17 @@ export function engineering(level:Level,room:Room,basis:Basis){
         const air=1000*output['Sensible cooling · W']!/(x.capacity*x.delta);
         output['Sensible supply · L/s']=air;
         if(has('outside')){
-          const supply=Math.max(air,x.outside);
-          output['Minimum supply with outdoor air floor · L/s']=supply;
+          const heating=has('heat','heatingDelta')?1000*output['Heating · W']!/(x.capacity*x.heatingDelta):0;
+          if(heating)output['Heating supply · L/s']=heating;
+          const supply=Math.max(air,x.outside,heating);
+          if(has('diffuserLimit'))output['Minimum supply diffusers']=Math.ceil(supply/x.diffuserLimit);
+          output[supplyLabel]=supply;
+          const owned=new Set(level.assignments.filter(a=>!a.held&&a.trade==='M'&&a.owner===room.handles[0]).map(a=>a.handle));
+          const devices=level.source.geometry?.marks?.filter(m=>m.trade==='M'&&
+            (level.proposedOwners?.get(m.handle)===room.handles[0]||owned.has(m.handle)))??[];
+          if(devices.some(m=>m.code==='RA')&&devices.some(m=>m.code==='SA')&&
+             (!devices.some(m=>m.code==='EX')||has('exhaustAir')))
+            derive('returnAir',supply-(x.exhaustAir??0));
           if(has('ductSpeed'))output['Minimum round duct inside diameter · mm']=Math.ceil(boreMm(supply,x.ductSpeed));
         }
       }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parsePrintedScale, verifyFloorCalibration } from './floor-setup.ts';
 import type { FloorCalibrationInput } from './floor-setup.ts';
-import { snapToPlanLine } from './plan-lines.ts';
+import { resolveDrawingSnap, snapToPlanLine } from './plan-lines.ts';
 
 const source = { sourcePageId: 'page', sourceVersion: 1, widthPoints: 612, heightPoints: 792 };
 
@@ -43,4 +43,27 @@ test('snapping projects to the nearest vector segment and honors the pick radius
   assert.deepEqual(snapToPlanLine({ x: 49, y: 14 }, lines, 3), { x: 50, y: 14 });
   assert.deepEqual(snapToPlanLine({ x: 21, y: 12 }, lines, 3), { x: 20, y: 10 });
   assert.deepEqual(snapToPlanLine({ x: 12, y: 14 }, lines, 3), { x: 12, y: 14 });
+});
+
+test('snapping respects the model tolerance at low zoom and the screen radius at high zoom', () => {
+  const origin = { x: 0, y: 0 };
+  const at = (x: number, scale: number) => resolveDrawingSnap({ x, y: 0 }, scale, () => origin).point;
+  assert.deepEqual(at(2, 0.01), origin);
+  assert.deepEqual(at(2.01, 0.01), { x: 2.01, y: 0 });
+  assert.deepEqual(at(1, 10), { x: 1, y: 0 });
+  assert.deepEqual(resolveDrawingSnap(origin, 1, () => ({ x: 1.415, y: 1.41 })).point, origin);
+});
+
+test('a second distinct pick survives a shared endpoint or plan projection', () => {
+  const origin = { x: 0, y: 0 };
+  const first = { x: 0, y: 1 };
+  const other = { x: 0, y: -1 };
+  const project = (p: typeof first) => (radius: number) => snapToPlanLine(p, [[-10, 0, 10, 0]], radius);
+  const anchor = resolveDrawingSnap(first, 1, project(first)).point;
+  assert.deepEqual(anchor, origin);
+  assert.deepEqual(resolveDrawingSnap(origin, 1, () => origin, anchor, first), { point: origin, start: first });
+  assert.deepEqual(resolveDrawingSnap(other, 1, project(other), anchor, first).point, other);
+  assert.deepEqual(resolveDrawingSnap(other, 1, () => origin, anchor, first).point, other);
+  assert.deepEqual(resolveDrawingSnap(first, 1, project(first), anchor, first).point, anchor);
+  assert.deepEqual(resolveDrawingSnap(other, 1, () => ({ x: 1, y: -1 }), anchor, first).point, { x: 1, y: -1 });
 });

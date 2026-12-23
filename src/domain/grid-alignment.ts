@@ -1,9 +1,10 @@
+import { acceptanceToleranceMm } from './plan-acceptance.ts';
 import { sheetToWorldRaw, worldPoint } from './calibration.ts';
 import type { Calibration, Point } from './calibration.ts';
 import { floorCalibrationTransform } from './floor-setup.ts';
 import type { CalibrationSource, FloorCalibrationInput, VerifiedCalibration } from './floor-setup.ts';
 
-export const gridToleranceMm = 2;
+export const gridToleranceMm = acceptanceToleranceMm;
 export type GridMatch = { reference: Point; target: Point };
 export type GridEvidence = { referenceFloorId: string; referenceCalibrationId: number; rootCalibrationId: number; matches: GridMatch[]; errorsMm: number[] };
 export type GridResult = VerifiedCalibration & { inputs: FloorCalibrationInput; errorsMm: number[] };
@@ -29,4 +30,13 @@ export function alignGrid(reference: Calibration, referenceSource: CalibrationSo
   const errorsMm = [a,b,c].map((p,i)=>distance(sheetToWorldRaw(p.target,transform),[wa,wb,wc][i]!));
   const passed = errorsMm.every(e=>e <= gridToleranceMm);
   return {inputs, transform:{...transform,status:passed?'confirmed':'unconfirmed'},verification:{actual:worldPoint(sheetToWorldRaw(c.target,transform)),expected:wc,errorMm:Math.max(...errorsMm),passed},errorsMm};
+}
+
+// The selected reference may change. The original coordinate frame stays fixed.
+type Member = { id:number; gridEvidence:GridEvidence|null };
+export function gridFrame(c:Member) { return c.gridEvidence?.rootCalibrationId ?? c.id; }
+export function inFrame(c:Member, frame:number) {
+  const e=c.gridEvidence;
+  return gridFrame(c)===frame && (!e || (e.matches.length===3 && e.errorsMm.length===3 &&
+    e.errorsMm.every(n=>n>=0 && n<=gridToleranceMm)));
 }

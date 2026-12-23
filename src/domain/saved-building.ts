@@ -1,3 +1,4 @@
+import { inFrame } from './grid-alignment.ts';
 import { buildingView } from './building-model.ts';
 import type { Calibration } from './calibration.ts';
 import { gridToleranceMm } from './grid-alignment.ts';
@@ -18,7 +19,7 @@ export type SavedBuildingFloor = Readonly<{
     gridEvidence: GridEvidence | null;
   }> | null;
 }>;
-export type BuildingGrid = Readonly<{ referenceFloorId: string; referenceCalibrationId: number }>;
+export type BuildingGrid = Readonly<{ referenceFloorId: string; referenceCalibrationId: number; frameId?:number }>;
 export type BuildingFloorStatus = 'no-revision' | 'stale-revision' | 'unregistered' | 'registered';
 
 function sameTransform(a: Calibration, b: Calibration) {
@@ -46,11 +47,9 @@ function currentRevision(floor: SavedBuildingFloor) {
 export function onGrid(floor: SavedBuildingFloor, grid: BuildingGrid) {
   const c = floor.calibration;
   if (!c || !currentCalibration(floor)) return false;
-  if (floor.floorId === grid.referenceFloorId) return c.id === grid.referenceCalibrationId;
-  const evidence = c.gridEvidence;
-  return Boolean(evidence && evidence.rootCalibrationId === grid.referenceCalibrationId &&
-    evidence.matches.length === 3 && evidence.errorsMm.length === 3 &&
-    evidence.errorsMm.every(e => Number.isFinite(e) && e >= 0 && e <= gridToleranceMm));
+  if (floor.floorId === grid.referenceFloorId && c.id !== grid.referenceCalibrationId) return false;
+  return inFrame({id:c.id,gridEvidence:c.gridEvidence??null},grid.frameId??grid.referenceCalibrationId);
+
 }
 
 // A snapshot of saved floor revisions. The existing grid calibration directly

@@ -769,8 +769,8 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
       await page.getByLabel(side+' '+name+' Y',{exact:true}).fill(y!);
     }
   }
-  await expect(page.getByText(/Grid check passed/)).toBeVisible();
-  await page.getByLabel('I verified these are the same physical points on both plans.').check();
+  await expect(page.getByText(/Point distances passed/)).toBeVisible();
+  await page.getByLabel('I checked the overlay and matching physical points.').check();
   await page.getByRole('button',{name:'Apply building grid alignment'}).click();
   await expect(page.getByText(/^Aligned to the building grid/)).toBeVisible();
   await page.reload();

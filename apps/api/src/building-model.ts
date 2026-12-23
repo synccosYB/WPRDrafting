@@ -1,3 +1,4 @@
+import { gridFrame } from '../../../src/domain/grid-alignment.ts';
 import { plumbingStudies } from './schema.ts';
 import { proposePlumbing } from '../../../src/domain/plumbing-study.ts';
 import { createHash } from 'node:crypto';
@@ -28,7 +29,8 @@ async function sourceFloors(tx: Tx, id: string) {
       eq(floors.mappingVersion, floorCalibrations.mappingVersion)))
     .where(eq(floors.projectId, id)).orderBy(asc(floorCalibrations.floorId), desc(floorCalibrations.id));
   const byFloorCalibration = new Map(calibrations.map(({ calibration }) => [calibration.floorId, calibration]));
-  return {grid:grid??null, sources:floorRows.sort(compareFloorNames).map(floor => ({
+  const reference=grid && byFloorCalibration.get(grid.referenceFloorId);
+  return {grid:grid ? {...grid,frameId:reference ? gridFrame(reference) : grid.referenceCalibrationId}:null, sources:floorRows.sort(compareFloorNames).map(floor => ({
     floorId: floor.id, name: floor.name,
     mapping: { version: floor.mappingVersion, sourcePageId: floor.sourcePageId,
       sourceVersion: floor.sourceVersion, sourceChecksum: floor.sourceChecksum },
@@ -50,7 +52,7 @@ export async function roomGrids(tx:Tx,id:string,sheetId:string){
   const root=sources.find(f=>f.floorId===grid?.referenceFloorId);
   if(!grid||!root||!onGrid(root,grid))return [];
   return sources.flatMap(f=>f.mapping.sourcePageId===sheetId&&f.calibration&&onGrid(f,grid)
-    ? [{name:f.name,floorId:f.floorId,root:grid.referenceCalibrationId,calibration:f.calibration.id,transform:f.calibration.transform}]
+    ? [{name:f.name,floorId:f.floorId,root:grid.frameId??grid.referenceCalibrationId,calibration:f.calibration.id,transform:f.calibration.transform}]
     : []);
 }
 async function latest(tx: Tx, id: string) {

@@ -101,7 +101,7 @@ function Workspace({setup,path,base,floor,floors,step,setStep,reload,index}:Work
             back={()=>go('Sheet')} next={()=>{go('Calibration');reload()}}/>:<>
           {source&&<FloorCalibration key={version+String(floor.calibrated)} plan={planNode} path={path} version={version} source={source} saved={setup.calibration} scale={scale??null} reload={reload}/>}
           {aligned&&<small>Aligned to the building grid, {Math.max(...aligned.errorsMm).toFixed(3)} mm off at most.</small>}
-          <div className="step-actions"><button onClick={()=>open('Building grid alignment')}>Building grid alignment</button>
+          <small>For risers, confirm one reference floor and align the others here. A separate calibration is optional.</small><div className="step-actions"><button onClick={()=>open('Building grid alignment')}>Building grid alignment</button>
             <button onClick={()=>open('Review setup')}>Review setup</button></div></>}</div>}
       </li>)}</ol>
       {changed&&step!=='Floor details'&&<button className="plain" onClick={()=>go('Floor details')}>Unsaved floor details. Go back to them.</button>}

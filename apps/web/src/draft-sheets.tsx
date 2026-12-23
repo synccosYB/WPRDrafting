@@ -158,6 +158,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
       {changed&&<p>Another reviewer saved changes. Your unsaved input is still here. <button type="button"
         onClick={()=>{editing.current=false;checkAgain(n=>n+1)}}>Discard unsaved input and resume</button></p>}
       {set&&<div className="panel" style={{overflowWrap:'anywhere'}}>
+        {set.design&&<p>{set.design.message}</p>}
         <strong>Routing decisions · R{version} · {Object.keys(answers.answers).length} recorded</strong>
         {!!queue.deferred&&<p>{queue.deferred} crossing questions will be reassessed after inlet placement.</p>}
         {!!queue.waiting.length&&<p>{queue.waiting.length} openings await independent review. Drafting resumes when the decision arrives.</p>}

@@ -144,7 +144,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
       <button type="button" onClick={()=>progress?dialog.current?.showModal():void run()}>{progress?'View progress':'Generate Complete Building'}</button>
       {!progress&&!!rows.length&&<button type="button" className="secondary" onClick={()=>dialog.current?.showModal()}>View results</button>}
     </div>
-    <small>DWG first. For drawing reviewers, new unmatched symbols use billable AI recognition. Saved matches are reused.</small>
+    <small>Proposes missing devices and connections from enclosed DWG spaces. Review orange concepts before use. For drawing reviewers, new unmatched symbols use billable AI recognition. Saved matches are reused.</small>
     <p>{sources.length} DWG layouts · {disciplines.join(' · ')}{duplicates?' · '+duplicates+' duplicate uploads grouped':''}</p>
     <p role="status">{status||(!sources.length?'No qualifying DWG yet. Open generation to see setup steps.':!rows.length?'Keep this page open during generation.':'Last run · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
     <dialog className="building-results" ref={dialog} aria-label="Building progress and drawings">
@@ -161,6 +161,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
         <strong>{label}</strong> {result&&<>· {result.count}/{disciplines.length} sheets · R{result.revision}</>}
         {reason&&<p>{reason}</p>}
         {result&&<><TradeProgress stages={disciplines.map(d=>!result.missing.includes(d))}/>
+          {result.design&&<p>{result.design}</p>}
           <p>{symbols} symbols to check · {questions} questions · {waiting} awaiting review · {result.incomplete?'Check coordination · ':''}{result.conflicts} conflicts · {result.paths} path holds · {result.engineering} sizing holds</p></>}
         {sheet&&viewport&&<button type="button" className="secondary" disabled={!!progress} onClick={()=>{dialog.current?.close();review(sheet,viewport)}}>{reason?'Inspect view':questions?'Answer questions':'Review floor'}</button>}
       </div>)}

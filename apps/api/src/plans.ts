@@ -80,7 +80,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
   }
 
   async function architectureSheets(projectId:string){
-    const rows=await db.select({id:planSheets.id,number:planSheets.sheetNumber,floor:planSheets.floorRange,
+    const rows=await db.select({id:planSheets.id,number:planSheets.sheetNumber,floor:planSheets.floorRange,reviewed:planSheets.reviewedAt,
       purpose:planSheets.purpose,page:planSheets.page,sha:planFiles.dwgSha256,name:planFiles.name,cad:planFiles.cadSheets})
       .from(planSheets).innerJoin(planSets,eq(planSets.id,planSheets.planSetId))
       .innerJoin(planFiles,eq(planSets.fileId,planFiles.id))
@@ -88,9 +88,11 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
         eq(planSheets.excludedFromDrafting,false),eq(planSheets.purpose,'floor_plan'),sql`${planFiles.dwgSha256} is not null`))
       .orderBy(asc(planSheets.sheetNumber),asc(planSheets.id));
     return rows.flatMap(r=>{
-      const layout=r.cad?.[r.page-1]?.layout;
+      const cad=r.cad?.[r.page-1];
+      const layout=cad?.layout;
+      const frame=cad?.modelFrame?{modelFrame:cad.modelFrame,scale:cad.scale}:undefined;
       if(!layout||!r.number||!r.sha||!architectural(r.number,r.name,r.sha,r.purpose))return [];
-      return [{id:r.id,number:r.number,floor:r.floor||'Floor unresolved',layout,sha:r.sha,page:r.page}];
+      return [{id:r.id,number:r.number,floor:r.floor||'Floor unresolved',layout,sha:r.sha,page:r.page,frame,confirmedFloor:r.reviewed?r.floor:null}];
     });
   }
 
@@ -109,11 +111,12 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     if(!sheet)throw new RequestError(404,'Architectural DWG floor sheet not found.');
     const bytes=await requireStorage().read(`plans/projects/${projectId}/cad/${sheet.sha}.dwg`);
     if(!bytes||digest(bytes)!==sheet.sha)throw new RequestError(409,'DWG checksum mismatch.');
-    const {hits,drawings}=await scanArchitecture(bytes,sheet.sha);
+    const {hits,drawings}=await scanArchitecture(bytes,sheet.sha,sheet.frame);
     const views=(drawings??[]).filter(g=>g.layout===sheet.layout);
     // One geometry feeds the question register, room assignments and all exports.
     // Retain a physical CAD insert ahead of a coincident concept of the same kind.
     for(const view of views){
+      if(sheet.frame && sheet.confirmedFloor && !view.title)view.title=sheet.confirmedFloor;
       const retained:typeof view.marks=[];
       const byCode=new Map<string,typeof view.marks>();
       for(const m of [...view.marks].sort((a,b)=>Number(a.mode==='concept')-Number(b.mode==='concept'))){
@@ -313,7 +316,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     if(!sha||levels.some(l=>l.row.file.dwgSha256!==sha))throw new RequestError(422,'This scan requires one shared DWG.');
     const bytes=await requireStorage().read(`plans/projects/${projectId}/cad/${sha}.dwg`);
     if(!bytes||digest(bytes)!==sha)throw new RequestError(409,'DWG checksum mismatch.');
-    const {hits,dimensions}=await scanFixtures(bytes,sha);
+    const {hits,dimensions}=await scanFixtures(bytes,sha,levels[0]?.row.file.cadSheets?.[0]);
     const found=levels.flatMap(({level,row})=>hits.filter(h=>h.layout===row.file.cadSheets?.[row.page-1]?.layout)
       .map(h=>({...h,level,point:sheetToWorldRaw(h.point,row.cal.transform),check:h.check?sheetToWorldRaw(h.check,row.cal.transform):null})));
     const next=prior.study.detection?verifyStudy(prior.study,found,sha):locateFixtures(prior.study,found,sha);

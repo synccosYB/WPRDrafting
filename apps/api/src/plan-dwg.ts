@@ -1,3 +1,5 @@
+import { acceptanceToleranceMm } from '../../../src/domain/plan-acceptance.ts';
+import { MM_PER_PDF_POINT } from '../../../src/domain/calibration.ts';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,6 +12,7 @@ import { RequestError } from './accounts.ts';
 const run = promisify(execFile);
 const point = z.object({ x: z.number(), y: z.number() });
 const dwgSheets = z.array(z.object({
+  modelFrame:z.strictObject({left:z.number(),bottom:z.number(),right:z.number(),top:z.number(),mmPerUnit:z.number().positive()}).optional(),
   layout: z.string().max(255), scale: z.number().positive(),
   dimensions: z.array(z.object({
     id: z.string(), label: z.string(), lengthMm: z.number().positive(), start: point, end: point,
@@ -17,6 +20,27 @@ const dwgSheets = z.array(z.object({
 })).min(1).max(20);
 
 export type CadSheet = z.infer<typeof dwgSheets>[number];
+
+// Check the actual indexed PDF, including page-size rounding, before storage.
+export function verifyCadPreview(cad:CadSheet[],pages:readonly {widthPoints:number;heightPoints:number}[]){
+  if(cad.length!==pages.length)throw new RequestError(422,'CAD preview page count changed.');
+  cad.forEach(({scale,modelFrame,dimensions},index)=>{
+    const page=pages[index]!;
+    const mm=scale*MM_PER_PDF_POINT;
+    if(modelFrame){
+      const {left,right,top,bottom,mmPerUnit}=modelFrame;
+      const offset=Math.hypot((right-left)*mmPerUnit-page.widthPoints*mm,
+        (top-bottom)*mmPerUnit-page.heightPoints*mm);
+      if(!(offset<=acceptanceToleranceMm))
+        throw new RequestError(422,'Model preview extent differs from native geometry by more than 2 mm.');
+    }
+    for(const {start,end,lengthMm} of dimensions){
+      const error=Math.abs(Math.hypot(end.x-start.x,end.y-start.y)*mm-lengthMm);
+      if(!(error<=acceptanceToleranceMm))
+        throw new RequestError(422,'A projected CAD dimension differs from its native length by more than 2 mm.');
+    }
+  });
+}
 
 const drawing = z.object({
   viewport:z.string().optional(),title:z.string().optional(),
@@ -35,11 +59,12 @@ const drawing = z.object({
 });
 const hits = z.object({drawings:z.array(drawing).max(64).optional(),dimensions:z.array(z.object({layout:z.string(),handle:z.string(),label:z.string(),native:z.number(),delta:z.number(),step:z.number(),explained:z.boolean()})).max(40000),hits:z.array(z.object({viewport:z.string().optional(),layout:z.string(),kind:z.string(),handle:z.string(),point,number:z.string().optional(),annotation:z.boolean().optional(),apartment:z.string().optional(),bubble:z.string().optional(),anchor:point.optional(),textPoint:point.optional(),jambVerified:z.boolean().optional(),compartment:z.boolean().optional(),tagHandle:z.string().optional(),parts:z.array(z.string()).length(2).optional(),region:z.object({supplemental:z.boolean(),layers:z.array(z.string()),printed:z.array(z.object({handle:z.string(),sqft:z.number().nonnegative()})),rings:z.array(z.array(point).min(3).max(4096)).nonempty(),area:z.number().positive(),curved:z.boolean(),curveError:z.number().nonnegative().optional(),doors:z.array(z.object({handle:z.string(),width:z.number().positive(),error:z.number().nonnegative().optional()})),walls:z.array(z.string())}).nullish(),room:z.object({points:z.array(point).length(4),width:z.number().positive(),depth:z.number().positive(),gap:z.number().nonnegative(),thresholds:z.array(z.string()).optional(),edgeGaps:z.array(z.number().nonnegative()).length(4),walls:z.array(z.string())}).nullish(),reason:z.string(),check:point.nullable(),method:z.string()})).max(10000)});
 export function convertDwg(bytes: Buffer, sha256: string) { return processCad(bytes,sha256,false); }
-export function scanFixtures(bytes: Buffer, sha256: string) { return processCad(bytes,sha256,true); }
-export function scanArchitecture(bytes:Buffer,sha256:string){return processCad(bytes,sha256,'architecture');}
-function processCad(bytes: Buffer, sha256: string, scan:true|'architecture'):Promise<z.infer<typeof hits>>;
+type Frame = Pick<CadSheet,'modelFrame'|'scale'>;
+export function scanFixtures(bytes: Buffer, sha256: string, frame?:Frame) { return processCad(bytes,sha256,true,frame); }
+export function scanArchitecture(bytes:Buffer,sha256:string,frame?:Frame){return processCad(bytes,sha256,'architecture',frame);}
+function processCad(bytes: Buffer, sha256: string, scan:true|'architecture',frame?:Frame):Promise<z.infer<typeof hits>>;
 function processCad(bytes: Buffer, sha256: string, scan:false):Promise<{bytes:Buffer;sheets:CadSheet[]}>;
-async function processCad(bytes: Buffer, sha256: string, scan:boolean|'architecture'):Promise<z.infer<typeof hits>|{bytes:Buffer;sheets:CadSheet[]}> {
+async function processCad(bytes: Buffer, sha256: string, scan:boolean|'architecture',frame?:Frame):Promise<z.infer<typeof hits>|{bytes:Buffer;sheets:CadSheet[]}> {
   const folder = await mkdtemp(join(tmpdir(), 'wpr-dwg-'));
   const input = join(folder, 'source.dwg');
   const dxf = join(folder, 'drawing.dxf');
@@ -58,7 +83,8 @@ async function processCad(bytes: Buffer, sha256: string, scan:boolean|'architect
     });
     const python = process.env.WPR_CAD_PYTHON ?? 'python3';
     const script = resolve('apps/api/src/dwg-render.py');
-    await run(python, ['-I', script, dxf, pdf, info, sha256,...(scan==='architecture'?['--architecture']:scan?['--fixtures']:[])], {
+    await run(python, ['-I', script, dxf, pdf, info, sha256,String(acceptanceToleranceMm),
+      JSON.stringify(frame?.modelFrame?{...frame.modelFrame,scale:frame.scale}:null),...(scan==='architecture'?['--architecture']:scan?['--fixtures']:[])], {
       timeout: 150_000, maxBuffer: 256 * 1024, cwd: folder,
       env: { PATH: process.env.PATH, MPLCONFIGDIR: folder },
     }).catch((error: { code?: number | string; stderr?: string; killed?: boolean }) => {

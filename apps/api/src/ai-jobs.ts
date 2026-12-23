@@ -232,7 +232,7 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
         const bytes=await storage.read(`plans/projects/${floor.projectId}/cad/${cad.sha}.dwg`);
         if(!bytes||createHash('sha256').update(bytes).digest('hex')!==cad.sha)
           throw new AiProviderError('DWG checksum mismatch. Verify the source before running detection.');
-        const native=await scanFixtures(bytes,cad.sha).catch((error:unknown)=>{
+        const native=await scanFixtures(bytes,cad.sha,plan.sheets?.[plan.page-1]).catch((error:unknown)=>{
           if(error instanceof RequestError)throw new AiProviderError(error.message,error.statusCode===503);
           if(error instanceof z.ZodError)throw new AiProviderError('DWG symbol data could not be validated. Check the exported symbol geometry.');
           throw new AiProviderError('DWG extraction was interrupted before AI analysis.',true);

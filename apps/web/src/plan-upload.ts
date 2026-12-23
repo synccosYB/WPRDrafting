@@ -72,7 +72,7 @@ export async function uploadPlanFile(
     if (next.received <= state.received) throw new Error('The upload did not advance. Try again to resume.');
     state = next;
   }
-  update(/\.dwg$/i.test(file.name) ? 'Plotting DWG sheets…' : 'Indexing sheets…', 100);
+  update(/\.dwg$/i.test(file.name) ? 'Reading DWG geometry and preparing previews…' : 'Indexing sheets…', 100);
   const result = state.planSetId ? { id: state.planSetId } : await api<{ id: string }>(`${uploadPath}/finish`, {
     method: 'POST', headers: { 'X-WPR-Request': '1', 'Content-Type': 'application/json' },
     body: JSON.stringify({ requestId }),

@@ -533,7 +533,7 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
                 </form>
               </details>
             </div>}
-            {!objects.length && !placement && !measuring && !pickingRiser && <p className="subtle">Choose a drawing tool, then tap the plan. Pipes and ducts need two points.</p>}
+            {!objects.length && !placement && !measuring && !pickingRiser && <section aria-label="Drawing object" className="subtle"><strong>No objects placed yet.</strong> Choose a drawing tool, then tap the plan. Pipes and ducts need two points.</section>}
             {objects.length > 0 && <DrawingInspector tab="object" calibration={session.calibration} objects={objects} selected={active} choose={selectObject} replace={replace} remove={remove}
               layers={layers} setLayers={setLayers} underlay={underlay} setUnderlay={setUnderlay} disabled={write.busy} />}</>}
           {tab === 'layers' && <DrawingInspector tab="layers" calibration={session.calibration} objects={objects} selected={active} choose={selectObject} replace={replace} remove={remove}

@@ -1,3 +1,4 @@
+import {questions} from './clarifications.ts';
 import {connectionEvidence} from './building-intelligence.ts';
 import {sizeMains,type SizingInput} from './main-sizing.ts';
 import {demandReview} from './demand.ts';
@@ -287,7 +288,7 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0){
     return {plan,summary,assigned:owners.length,physical:physical.length,connections,services};
   }
   const checks=g.building!.checks;
-  return {stage,coordination:coordinated.summary,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
+  return {stage,activeQuestions:questions(g,answers,coordinated.sheets),coordination:coordinated.summary,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
     sha:sheet.sha,checked:checks.length,maxError:Math.max(...checks.map(c=>c.delta!)),
     heldRooms:level.spaces.filter(s=>s.flags.length).length,unassigned:level.unassigned.length,
     candidates:level.assignments.filter(a=>a.held).length,hold:true as const};

@@ -7,7 +7,8 @@ import type {assemble} from '../../../src/domain/dwg-building.ts';
 import {disciplines,trades} from '../../../src/domain/architecture.ts';
 import type {Register} from '../../../src/domain/clarifications.ts';
 import {Clarifications} from './clarifications.tsx';
-import {api} from './api.ts';
+import {clarificationQueue} from '../../../src/domain/clarifications.ts';
+import {api,ApiError} from './api.ts';
 import type {Question} from '../../../src/domain/clarifications.ts';
 import {preliminaryHtml,drawable,type DraftPackage} from '../../../src/domain/trade-drawing.ts';
 import {Icon} from './shell.tsx';
@@ -31,21 +32,71 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
   const version=primary?answers.version:0;
   const set=result?.revision===version?result:undefined;
   const geometry=level.source.geometry;
-  const open=primary?prompts.filter(q=>{
-    const d=answers.answers[q.key];
-    return !d || (d.opening && d.opening.state!=='approved');
-  }):[];
+  const queue=clarificationQueue(primary?set?.activeQuestions??prompts:[],answers);
+  const open=queue.ready;
+  const [amend,chooseDecision]=useState('');
+  const selectedDecision=set?.activeQuestions.find(q=>q.key===amend&&answers.answers[q.key]);
+  const display=selectedDecision?[selectedDecision]:open;
+  const supplied=useRef<number|undefined>(undefined);
+  const editing=useRef(false);
+  const [changed,markChanged]=useState(false);
+  const [refresh,checkAgain]=useState(0);
+  const [syncError,syncFail]=useState('');
+  useEffect(()=>{
+    if(!running||!viewport||!primary)return;
+    const controller=new AbortController();
+    const signal=controller.signal;
+    let busy=false;
+    async function sync(){
+      if(busy||signal.aborted||document.hidden)return;
+      busy=true;
+      try{
+        const latest=await api<{version:number}>(path+'/revision?source='+encodeURIComponent(answers.source),{signal,cache:'no-store'});
+        if(signal.aborted)return;
+        syncFail('');
+        if(latest.version<=version)return;
+        if(editing.current){markChanged(true);return;}
+        const fresh=await api<{register:Register}>(path,{signal,cache:'no-store'});
+        if(signal.aborted)return;
+        if(fresh.register.source!==answers.source){syncFail('DWG changed. Reload the floor before continuing.');return;}
+        if(editing.current){markChanged(true);return;}
+        if(fresh.register.version>version){
+          markChanged(false);save(fresh.register);remember(fresh.register);
+        }
+      }catch{
+        if(!signal.aborted)syncFail('Reviewer sync interrupted. Retrying automatically.');
+      }finally{busy=false}
+    }
+    const timer=window.setInterval(sync,20000);
+    window.addEventListener('focus',sync);
+    if(refresh)void sync();
+    return ()=>{controller.abort();window.clearInterval(timer);window.removeEventListener('focus',sync)};
+  },[running,path,answers.source,version,viewport,primary,refresh]);
   useEffect(()=>{
     if(!running||!viewport)return;
+    if(supplied.current===version){supplied.current=undefined;return;}
     const controller=new AbortController();
     fail('');
-    void api<DraftPackage>(path+'/generate',{
-      method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json','X-WPR-Request':'1'},
-      body:JSON.stringify({requestId:crypto.randomUUID(),source:answers.source,version,viewport}),
-    }).then(data=>{if(!controller.signal.aborted){finish(data);remember(answers)}}).catch(e=>{
-      if(!controller.signal.aborted)fail(e instanceof Error?e.message:'Could not generate sheets.');
-    });
-    return ()=>controller.abort();
+    let timer:number|undefined;
+    const body=JSON.stringify({requestId:crypto.randomUUID(),source:answers.source,version,viewport});
+    async function resumeRun(n:number){
+      try{
+        const data=await api<DraftPackage>(path+'/generate',{
+          method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json','X-WPR-Request':'1'},body
+        });
+        if(!controller.signal.aborted){finish(data);remember(answers)}
+      }catch(e){
+        if(controller.signal.aborted)return;
+        if(e instanceof ApiError&&e.status===409)checkAgain(v=>v+1);
+        if(n<3&&(!(e instanceof ApiError)||e.status>=500)){
+          timer=window.setTimeout(()=>void resumeRun(n+1),1500*2**n);
+          return;
+        }
+        fail(e instanceof Error?e.message:'Could not generate sheets.');
+      }
+    }
+    void resumeRun(0);
+    return ()=>{controller.abort();window.clearTimeout(timer)};
   },[running,path,answers.source,version,viewport,attempt]);
   const file=useMemo(()=>set?'data:text/html;charset=utf-8,'+encodeURIComponent(preliminaryHtml(set)):'',[set]);
   const [large,enlarge]=useState<number>();
@@ -59,12 +110,12 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
   const {failed,unknown,checked}=level.review;
   const generated=set?.drawings.filter(Boolean).length??0;
   const paths=set?.drawings.reduce((n,d)=>n+(d?.plan.checks.length??0),0)??0;
-  const connectionHolds=set?.drawings.some(d=>d&&(d.services.some(s=>s.sources!==1)||d.connections.outside.length||d.connections.terminals.some(t=>!t.linked)));
+  const connectionHolds=set?.drawings.some(d=>d&&(d.services.some(s=>!s.sources)||d.connections.outside.length||d.connections.terminals.some(t=>!t.linked)));
   const [selected,selectRoom]=useState('');
   const room=selected?level.spaces.find(r=>r.handles[0]===selected):undefined;
   const pending=set?.schedule?.filter(row=>row.checks.length).length??0;
   const coordination=set?.coordination;
-  const todo=[coordination?.incomplete||coordination?.contacts.length,pending,connectionHolds,held.length,symbols,failed.length,unknown.length,open.length,paths,set?disciplines.length-generated:0].filter(Boolean).length;
+  const todo=[queue.blocked.length,queue.waiting.length,coordination?.incomplete||coordination?.contacts.length,pending,connectionHolds,held.length,symbols,failed.length,unknown.length,open.length,paths,set?disciplines.length-generated:0].filter(Boolean).length;
   const stem=set?set.source.replace(/[^A-Za-z0-9_-]+/g,'-')+'-R'+set.revision+'-PRELIMINARY':'';
   const opened=large===undefined?undefined:set?.drawings[large];
   const conflict=coordination?.contacts.find(c=>c.key===focus);
@@ -80,6 +131,32 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
         !set?'Checking dimensions and preparing four disciplines. Completed stages are saved automatically.':
         <strong>{generated} of {disciplines.length} preliminary sheets · {paths} paths to check · {open.length} open questions · R{version}</strong>}
     </div>
+    {running&&primary&&<div aria-live="polite">
+      {syncError&&<p>{syncError}</p>}
+      {changed&&<p>Another reviewer saved changes. Your unsaved input is still here. <button type="button"
+        onClick={()=>{editing.current=false;checkAgain(n=>n+1)}}>Discard unsaved input and resume</button></p>}
+      {set&&<div className="panel" style={{overflowWrap:'anywhere'}}>
+        <strong>Routing decisions · R{version} · {Object.keys(answers.answers).length} recorded</strong>
+        {!!queue.deferred&&<p>{queue.deferred} crossing questions will be reassessed after inlet placement.</p>}
+        {!!queue.waiting.length&&<p>{queue.waiting.length} openings await independent review. Drafting resumes when the decision arrives.</p>}
+        {!!queue.blocked.length&&<p>{queue.blocked.length} crossings need identifiable DWG wall handles. Review the source drawing.</p>}
+        {!open.length&&!queue.waiting.length&&!queue.blocked.length&&<p>No routing questions remain. Review the sheet holds below.</p>}
+        {!!answers.history?.length&&<details><summary>Decision history</summary>
+          {set.activeQuestions.filter(q=>answers.answers[q.key]).map(q=><button type="button" key={q.key} onClick={()=>chooseDecision(q.key)}>Review {q.title}</button>)}
+          {[...answers.history].reverse().map(h=><div key={h.version}>R{h.version} · {h.key} · {h.action} · {new Date(h.at).toLocaleString()}</div>)}
+        </details>}
+        {selectedDecision&&<button type="button" onClick={()=>chooseDecision("")}>Return to current questions</button>}
+        {drawable(geometry)&&!!display.length&&<div onChangeCapture={()=>{editing.current=true}} onClickCapture={e=>{
+          if((e.target as Element).closest('svg,button[type="submit"]')||(e.target as Element).textContent==='Preview suggested point')editing.current=true;
+        }}>
+          <Clarifications guided path={path} g={geometry} register={answers} prompts={display} onSave={(next,_,resumed)=>{
+            chooseDecision("");editing.current=false;markChanged(false);fail('');
+            if(resumed&&next.version!==version){supplied.current=next.version;finish(resumed)}
+            remember(next);save(next);enlarge(undefined);
+          }}/>
+        </div>}
+      </div>}
+    </div>}
     {running&&<BuildingIntelligence model={model} level={level} progress={progress} failed={scanFailures} retry={retryScan} set={set}/>}
     {coordination&&<details className="panel" style={{overflowWrap:'anywhere'}}>
       <summary>Plan coordination · {coordination.moved.length} rerouted · {coordination.contacts.length} conflicts{coordination.incomplete?' · Incomplete':''}</summary>
@@ -107,12 +184,10 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
         {level.spaces.filter(r=>!r.kind&&r.handles[0]&&level.spaces.filter(x=>x.handles[0]===r.handles[0]).length===1)
           .map(r=><option key={r.handles[0]} value={r.handles[0]}>{r.number} {r.name} · {r.handles[0]}</option>)}
       </select></label>
-      {room&&<Engineering key={selected} level={level} room={room} path={path} source={answers.source}
+      {room&&<div onChangeCapture={()=>{editing.current=true}}><Engineering key={selected} level={level} room={room} path={path} source={answers.source}
         canEdit={answers.canEdit} saved={set.studies?.find(s=>s.handle===selected)}
-        onSave={s=>{onStudy(s);finish(undefined);fail('');retry(n=>n+1)}}/>}
+        onSave={s=>{editing.current=false;onStudy(s);finish(undefined);fail('');retry(n=>n+1)}}/></div>}
     </details>}
-    {running&&set&&primary&&drawable(geometry)&&open.length>0&&
-      <Clarifications path={path} g={geometry} register={answers} prompts={open} onSave={next=>{remember(next);save(next);enlarge(undefined);}}/>}
     {running&&!primary&&<p>Secondary viewport · review only. Routing answers apply to the primary view.</p>}
     {running&&
     <div className="drafts-grid">
@@ -126,7 +201,7 @@ export function DraftSheets({onStudy,remember,model,progress,failed:scanFailures
             {item.services.map(s=>{
               const {gaps,total}=s;
               return <p key={s.id}><strong>{s.name}</strong> · {s.paths} paths · {total-gaps}/{total} CAD terminals traced
-                <br/>{!s.sources?'Locate the '+s.source:s.sources>1?'Confirm which '+s.source+' serves each terminal':gaps?'Review route gaps':'Verify assignments and sizing'}</p>;
+                <br/>{!s.sources?'Locate the '+s.source:s.sources>1&&gaps?'Confirm which '+s.source+' serves each terminal':gaps?'Review route gaps':'Verify assignments and sizing'}</p>;
             })}
             <details style={{overflowWrap:'anywhere'}}><summary>Room sizing · {set.schedule?.filter(r=>r.trade===item.plan.trade&&!r.checks.length).length??0} proposals for review</summary>
               <p>Room estimates only. Verify actual routing, elevations and shared mains.</p>

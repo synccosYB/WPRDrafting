@@ -9,6 +9,11 @@ export type Opening={
 export type Decision={opening?:Opening;xMm:number;yMm:number;zMm:number;reference:string};
 export type Answers=Record<string,Decision>;
 export const inletKey=(trade:string,h:string)=>trade+'/inlet/'+h;
+export const sourceKey=(service:string,h:string)=>service+'/source/'+h;
+export function selectedSource(roots:{point:XY;handle:string}[],p:XY,scale:number){
+  const matches=roots.filter(r=>Math.hypot(p.x-r.point.x,p.y-r.point.y)*scale<=gridToleranceMm);
+  return matches.length===1?matches[0]!.handle:undefined;
+}
 export const entryKey=(trade:string,a:string,b:string)=>trade+'/entry/'+a+'/'+b;
 export type PreviewPoints=Record<string,Pick<Decision,'xMm'|'yMm'>>;
 export const atPoint=(d:Pick<Decision,'xMm'|'yMm'>,g:Geometry)=>({x:d.xMm/g.mmPerPoint,y:-d.yMm/g.mmPerPoint});
@@ -289,13 +294,22 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
   const holds=[roots.length?'Verify '+system.supply+' assignments.':'Missing '+system.supply+'. Confirm the source before connecting terminals.'];
   const skipped=marks.filter(m=>!targets.includes(m)&&!roots.includes(m)).map(m=>m.handle);
   if(system.review)holds.push(system.review+'.');
-  if(roots.length>1&&targets.length){
-    holds.push('Assign terminals to the correct '+system.supply+' before routing.');
-  }else if(targets.length>250||targets.length*g.walls.length>3000000){
+  const oversized=targets.length>250||targets.length*g.walls.length>3000000||targets.length*roots.length>20000;
+  if(oversized){
     holds.push('Too many candidates for interactive routing. Split the layout.');
   }else{
     const remaining=new Set(targets);
     const tree=roots.slice();
+    const assigned=new Map<Terminal,string>();
+    if(roots.length>1){
+      for(const m of targets){
+        const key=sourceKey(service,m.handle),d=answers[key];
+        const handle=d&&selectedSource(roots,atPoint(d,g),g.mmPerPoint);
+        if(!handle){remaining.delete(m);continue;}
+        assigned.set(m,handle);applied.add(key);
+      }
+      if(assigned.size<targets.length)holds.push('Assign remaining terminals to the correct '+system.supply+'.');
+    }
     if(!tree.length&&targets.length&&!direct){
       tree.push(targets[0]!);
       remaining.delete(targets[0]!);
@@ -303,6 +317,7 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
     while(remaining.size&&tree.length){
       let edge:{a:Terminal;b:Terminal;length:number}|undefined;
       for(const a of tree)for(const b of remaining){
+        if(roots.length>1&&assigned.get(b)!==a.handle)continue;
         const length=distance(a.point,b.point);
         if(!edge||length<edge.length)edge={a,b,length};
       }
@@ -338,7 +353,7 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
       }else branch=connect(a,b,g);
       if(!branch){
         holds.push(a.handle+' to '+b.handle+' cannot be routed. Verify the endpoint geometry.');
-        if(!direct&&!leaf(edge.b))tree.push(edge.b);
+        if(roots.length<=1&&!direct&&!leaf(edge.b))tree.push(edge.b);
         continue;
       }
       if(!branch.crossings.length){
@@ -375,7 +390,7 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
         }
       }
       branches.push(branch);
-      if(!direct&&!leaf(edge.b))tree.push(edge.b);
+      if(roots.length<=1&&!direct&&!leaf(edge.b))tree.push(edge.b);
     }
   }
   const used=new Set(branches.flatMap(b=>[b.from,b.to]));
@@ -387,7 +402,10 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
   if(omitted.length)holds.push(omitted.length+' unrouted terminals.');
   if(suggested.size)holds.push('SIMULATION ONLY - unconfirmed points and entries.');
   if(applied.size)holds.push("Reviewer inputs applied. Check elevations and independent 2 mm controls before sign-off.");
-  const result={suggested:[...suggested],applied:[...applied],name:system.name,branches,holds,skipped,omitted,conflicts,approved:false as const};
+  const assignments=roots.length>1&&!oversized?
+    targets.map(m=>({key:sourceKey(service,m.handle),origin:m.point,handle:m.handle,
+      supply:system.supply,roots:roots.map(({handle,point})=>({handle,point}))})):[];
+  const result={assignments,suggested:[...suggested],applied:[...applied],name:system.name,branches,holds,skipped,omitted,conflicts,approved:false as const};
   if(service==="P"&&suggested.size)kitchenBranches(result,g,points=>inspect(points,g.walls)?.length===0&&proximity(points,g)===undefined);
   // Validate after every detour and fabrication adjustment. Never round or
   // snap geometry to make an endpoint pass.

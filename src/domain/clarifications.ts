@@ -1,15 +1,20 @@
 import {trades} from './architecture.ts';
 import type {Geometry,XY} from './trade-drawing.ts';
 import type {Answers,Decision,PreviewPoints} from './trade-routing.ts';
-import {contactPoint,openingRoute,atPoint,inletKey,entryKey,routeNetworks} from './trade-routing.ts';
+import {contactPoint,openingRoute,atPoint,selectedSource,inletKey,entryKey,routeNetworks} from './trade-routing.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
 
-export type Register={actorId?:string;source:string;version:number;answers:Answers;canEdit:boolean};
-export type Question={key:string;trade:string;title:string;origin:XY;paths:string[];walls:string[]};
-export function questions(g:Geometry){
+export type DecisionEvent={version:number;key:string;action:string;at:string};
+export type Register={history?:DecisionEvent[];actorId?:string;source:string;version:number;answers:Answers;canEdit:boolean};
+export type Question={sources?:{handle:string;point:XY}[];key:string;trade:string;title:string;origin:XY;paths:string[];walls:string[]};
+export function questions(g:Geometry,answers:Answers={},sheets=trades.map(trade=>({trade,networks:routeNetworks(g,trade,answers)}))){
   const result=new Map<string,Question>();
-  for(const trade of trades)for(const {id,route} of routeNetworks(g,trade)){
+  for(const {trade,networks} of sheets)for(const {id,route} of networks){
     const prefix=id===trade?'':route.name+' · ';
+    for(const a of route.assignments){
+      result.set(a.key,{key:a.key,trade,title:prefix+'Which '+a.supply+' serves '+a.handle+'?',
+        origin:a.origin,sources:a.roots,paths:[a.handle],walls:[]});
+    }
     for(const b of route.branches){
       const path=b.from+' → '+b.to;
       for(const handle of b.wallEnds??[]){
@@ -34,6 +39,32 @@ export function questions(g:Geometry){
   }
   return [...result.values()];
 }
+// Re-evaluate only current geometry. The original prompt list still anchors
+// the register, but resolved or obsolete wall contacts need no new input.
+export function clarificationQueue(active:Question[],register:Register){
+  const unique=new Map(active.map(q=>[q.key,q]));
+  const ask:Question[]=[],waiting:Question[]=[],blocked:Question[]=[];
+  let answered=0;
+  for(const q of unique.values()){
+    const decision=register.answers[q.key];
+    const opening=decision?.opening;
+    if(opening?.state==='pending'){
+      if(opening.submittedBy===register.actorId||!register.canEdit)waiting.push(q);
+      else ask.push(q);
+    }else if(opening?.state==='rejected')ask.push(q);
+    else if(decision)answered++;
+    else if(q.key.includes('/entry/')&&!q.walls.length)blocked.push(q);
+    else ask.push(q);
+  }
+  // Resolve inlet positions before asking for penetrations on those routes.
+  ask.sort((a,b)=>Number(a.key.includes('/entry/'))-Number(b.key.includes('/entry/'))||
+    b.paths.length-a.paths.length||a.key.localeCompare(b.key));
+  const affected=new Set(ask.filter(q=>q.key.includes('/inlet/')).flatMap(q=>q.paths.map(path=>q.key.split('/')[0]+'/'+path)));
+  const ready=ask.filter(q=>!q.key.includes('/entry/')||register.answers[q.key]||
+    !q.paths.some(path=>affected.has(q.key.split('/')[0]+'/'+path)));
+  return {ready,waiting,blocked,answered,deferred:ask.length-ready.length};
+}
+
 function gap(p:XY,a:XY,b:XY){
   const x=b.x-a.x,y=b.y-a.y;
   const t=Math.min(1,Math.max(0,((p.x-a.x)*x+(p.y-a.y)*y)/(x*x+y*y||1)));
@@ -42,7 +73,9 @@ function gap(p:XY,a:XY,b:XY){
 export function validateDecision(q:Question,d:Decision,g:Geometry){
   if(![d.xMm,d.yMm,d.zMm].every(Number.isFinite)||!d.reference.trim())return 'Provide finite coordinates and a source reference.';
   const p=atPoint(d,g);
-  if(q.key.includes('/entry/')){
+  if(q.sources){
+    if(!selectedSource(q.sources,p,g.mmPerPoint))return 'Select exactly one source within 2 mm of its CAD insertion.';
+  }else if(q.key.includes('/entry/')){
     if(!g.walls.some(([a,b],i)=>q.walls.includes(g.wallHandles?.[i]??'')&&gap(p,a,b)*g.mmPerPoint<=gridToleranceMm))
       return 'The entry must be within the 2 mm tolerance of a listed source wall.';
   }else{

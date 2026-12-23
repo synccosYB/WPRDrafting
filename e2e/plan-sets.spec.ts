@@ -260,7 +260,8 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
     await page.getByRole('button', { name: 'Place point' }).click();
   }
   await place(1200.12, -3200.25);
-  await expect(page.getByText('Pick the end point.', { exact: true })).toBeVisible();
+  await expect(page.locator('.drawing-placement')).toContainText('2 of 2');
+  await expect(page.getByLabel('Drawing object')).toHaveCount(0);
   await expect(save).toBeDisabled();
   await place(2200.22, -3200.25);
   expect(await page.locator('.drawing-inspector-body').evaluate((panel) => ({
@@ -278,9 +279,13 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await chooseTool('Duct');
   await place(4000, -5000);
   await place(4200, -5000);
+  const selectedObject = page.getByLabel('Drawing object').locator('option:checked');
+  await expect(selectedObject).toHaveText('Duct 2');
   for (const tool of ['Fixture', 'Sprinkler head', 'Note']) {
     await chooseTool(tool);
+    await expect(page.locator('.drawing-placement')).toContainText('Tap the plan');
     await canvas.click({ position: { x: 100, y: 100 } });
+    await expect(selectedObject).toContainText(tool);
   }
   await page.getByLabel('Label', { exact: true }).fill('QA note');
   await page.getByRole('button', { name: 'Apply properties' }).click();

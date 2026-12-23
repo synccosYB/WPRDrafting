@@ -15,7 +15,7 @@ import { useLoad, useWrite } from './api.ts';
 import { DrawingCanvas } from './drawing-canvas.tsx';
 import { editablePoint } from './drawing-geometry.ts';
 import type { Mark, Tool } from './drawing-geometry.ts';
-import { DrawingInspector } from './drawing-inspector.tsx';
+import { DrawingInspector, objectName } from './drawing-inspector.tsx';
 import type { LayerSettings } from './drawing-inspector.tsx';
 import { SanitaryRouting } from './sanitary-routing.tsx';
 import { LoadState } from './projects.tsx';
@@ -245,6 +245,7 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
 
   function chooseTool(next: Tool) {
     if (next !== 'pan') setTab('object');
+    if (next !== 'select' && next !== 'pan') setSelected('');
     setTool(next);measure(false);startMeasure(null);readDistance(null);
     side.current?.scrollTo(0,0);
     setRiserPick(undefined);
@@ -283,7 +284,8 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
       setLayers({ ...layers, hidden });
     }
     append({ type: 'add', object });
-    setSelected(object.id);
+    selectObject(object.id);
+    side.current?.scrollTo(0, 0);
     setAnchor(null);
   }
 
@@ -419,9 +421,14 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
       (persisted === reopenedFingerprint ? 'Draft reopened, ' : 'Draft kept, ') + changes;
   const cannotUndo = write.busy || (riserOpen ? Boolean(riserPick) || riserWorkspace.busy || !riserState?.canUndo : !history.edits.length);
   const cannotRedo = write.busy || (riserOpen ? Boolean(riserPick) || riserWorkspace.busy || !riserState?.canRedo : !history.redo.length);
+  const placement = !pickingRiser && !riserPick && !measuring && tool !== 'select' && tool !== 'pan';
+  const toolName = tools.find(([value]) => value === tool)?.[1].toLowerCase();
+  const instruction = placement && isLine(tool)
+    ? anchor ? '2 of 2 · Tap the end point on the plan.' : '1 of 2 · Tap the start point on the plan.'
+    : `Tap the plan to place ${active ? 'another' : 'a'} ${toolName}.`;
   const hint = riserPick ? '' : measuring ? distance !== null ? 'Measured ' + distance.toFixed(2) + ' mm, for reference only' : first ? 'Pick the end point' : 'Pick the start point' :
     tool === 'select' ? 'Click a line or symbol to edit it' : tool === 'pan' ? 'Drag to move the plan' :
-      isLine(tool) ? anchor ? 'Pick the end point.' : 'Pick the start point.' : 'Pick a position on the drawing.';
+      instruction;
   const floorUrl = (id: string) => `/projects/${projectId}/floors/${id}/draft`;
   return <section className="editor" onKeyDown={key} aria-label="Drafting workspace">
     <header className="editor-bar">
@@ -485,7 +492,7 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
         <div ref={setDock} className="canvas-dock" />
         <div className="drawing-status">
           <span className="mono">{cursor ? `X ${cursor.x.toFixed(2)}  Y ${cursor.y.toFixed(2)} mm` : 'X –  Y – mm'}</span>
-          <span>{hint}</span>
+          <span aria-live="polite">{hint}</span>
           {sharedAnchor&&<button className="text" disabled={floorLocked||Boolean(riserPick)} onClick={()=>showSheet(n=>n+1)}>Full sheet</button>}
           <span className="scale-state">{session.pendingPlot ? 'New DWG plot, not saved yet' : riserPending ? 'Riser changes are saved with the next revision' : session.pendingCalibration ? 'New scale, not saved yet' : scaleReady ? 'Scale confirmed' : <a href={path + '/setup?step=3'}>Set the scale</a>}</span>
         </div>
@@ -502,8 +509,13 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
               <button disabled={riserWorkspace.busy} onClick={()=>{if(window.confirm('Clear this floor’s riser working draft only? Saved drawing revisions remain unchanged.'))riserWorkspace.apply({type:'reset',floorId});}}>Start over</button></div></details>}
           </>}
           {tab === 'object' && <>
-            {!pickingRiser && tool !== 'select' && tool !== 'pan' && <div className="drawing-placement">
-              <h2>New {tools.find(([value]) => value === tool)?.[1].toLowerCase()}</h2>
+            {placement && <div className="drawing-placement">
+              <div className="actions"><h2>New {toolName}</h2>
+                <button type="button" className="text" onClick={() => chooseTool('select')}>{anchor ? 'Stop drawing' : 'Done'}</button>
+              </div>
+              <div><strong>{instruction}</strong>
+                <div className="subtle">{anchor ? "Choose a different point to finish the line." : active ? `${objectName(active, objects.indexOf(active))} selected. Choose Done to stop drawing.` : 'The completed object will be selected here.'}</div>
+              </div>
               <label>Drawing discipline<select value={discipline}
                 onChange={(event) => setDiscipline(disciplines.find((item) => item === event.target.value) ?? 'Plumbing')}>
                 {disciplines.map((name) => <option key={name}>{name}</option>)}
@@ -521,8 +533,9 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
                 </form>
               </details>
             </div>}
-            <DrawingInspector tab="object" calibration={session.calibration} objects={objects} selected={active} choose={selectObject} replace={replace} remove={remove}
-              layers={layers} setLayers={setLayers} underlay={underlay} setUnderlay={setUnderlay} disabled={write.busy} /></>}
+            {!objects.length && !placement && !measuring && !pickingRiser && <section aria-label="Drawing object" className="subtle"><strong>No objects placed yet.</strong> Choose a drawing tool, then tap the plan. Pipes and ducts need two points.</section>}
+            {objects.length > 0 && <DrawingInspector tab="object" calibration={session.calibration} objects={objects} selected={active} choose={selectObject} replace={replace} remove={remove}
+              layers={layers} setLayers={setLayers} underlay={underlay} setUnderlay={setUnderlay} disabled={write.busy} />}</>}
           {tab === 'layers' && <DrawingInspector tab="layers" calibration={session.calibration} objects={objects} selected={active} choose={selectObject} replace={replace} remove={remove}
             layers={layers} setLayers={setLayers} underlay={underlay} setUnderlay={setUnderlay} disabled={write.busy}>
             {confirmed && <label className="inline"><input type="checkbox" checked={studyOpen} onChange={(event) => setStudyOpen(event.target.checked)} />Show proposed plumbing</label>}

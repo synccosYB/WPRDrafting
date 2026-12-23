@@ -1,3 +1,4 @@
+import {BuildingLauncher} from './building-run.tsx';
 import {useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {useWrite,type Account} from './api.ts';
@@ -37,6 +38,7 @@ export function BuildingPage({details,actor}:{details:ProjectDetails;actor:Accou
         <p>{floors.length?<>{ready} of {count(floors.length,'floor')} ready to draw. {approved} approved.</>:'Upload the architect’s PDF or DWG, then turn its sheets into floors.'}</p></div>
         <div className="actions">{!floors.length&&<a className="button-link primary" href={base+'/plans'}><Icon k="upload"/>Add plans</a>}
           <button onClick={()=>newFloor.current?.showModal()}><Icon k="plus"/>New floor</button></div></div>
+    <div className="building-launch"><BuildingLauncher projectId={project.id} floors={order}/></div>
     <section aria-label="Floors" className="building-floors">
       {!floors.length?<p className="stack-note">Floors show here once a sheet is linked.</p>:<><table className="stack">
         <thead><tr><th scope="col">Floor</th><th scope="col">Sheet</th><th scope="col">Setup</th><th scope="col">Drawing</th><th scope="col">Review</th><th><span className="sr-only">Action</span></th></tr></thead>

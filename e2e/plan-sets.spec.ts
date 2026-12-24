@@ -132,8 +132,8 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('FIRST FLOOR PLAN');
   await page.getByRole('button', { name: 'Read from plan', exact: true }).first().click();
   await expect(page.getByText('Page 1 · SHEET NO: A-101', { exact: true })).toBeVisible();
-  await expect(page.getByRole('img', { name: 'Source plan page 1' })).toBeVisible();
-  await expect.poll(() => page.getByRole('img', { name: 'Source plan page 1' }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.getByRole('img', { name: 'Drawing on page 1' })).toBeVisible();
+  await expect.poll(() => page.getByRole('img', { name: 'Drawing on page 1' }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   const openLinkedDrawing = page.getByRole('link', { name: 'Open drawing', exact: true });
   const linkedFloorSetup = page.getByRole('link', { name: 'Floor setup', exact: true });
   await expect(openLinkedDrawing).toHaveCount(0);
@@ -375,7 +375,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await agentChoice.selectOption('plan-analyst');
   await expect(page.getByRole('button',{name:'Analyze plan evidence'})).toBeVisible();
   await agentChoice.selectOption('automatic');
-  const detection = page.getByRole('button', { name: 'Detect plumbing fixtures', exact: true });
+  const detection = page.getByRole('button', { name: 'Run custom analysis', exact: true });
   await expect(page.getByText(/Your charge appears in AI Usage/)).toBeVisible();
   await expect(page.getByText(/model usage cost plus|30% markup/i)).toHaveCount(0);
   await page.getByRole('button',{name:'Auto-Detect Fixtures',exact:true}).click();

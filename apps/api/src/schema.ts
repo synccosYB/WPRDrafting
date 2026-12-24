@@ -535,3 +535,12 @@ export const generatedDecisions=pgTable('generated_decisions',{
   reason:text(),
   createdAt:createdAt(),
 });
+
+/** Height ranges WPR sets for each service. Every save adds a version. */
+export const serviceHeights=pgTable('service_heights',{
+  version:integer().primaryKey(),
+  requestId:uuid('request_id').notNull().unique(),
+  heights:jsonb().notNull().$type<import('../../../src/domain/service-heights.ts').ServiceHeights>(),
+  actorId:uuid('actor_id').notNull().references(()=>users.id),
+  createdAt:createdAt(),
+});

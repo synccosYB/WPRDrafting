@@ -212,8 +212,9 @@
 .draft-guide{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;background:#eff6fc;color:#153957;border:1px solid #c4dbed;border-left:4px solid #1767a5;border-radius:9px;padding:12px 14px;scroll-margin-top:85px;overflow-wrap:anywhere}
 .draft-guide>div{flex:1 1 240px;min-width:0}
 .draft-guide p{margin:3px 0 0;font-size:14px;line-height:1.4}
-.draft-steps{list-style:none;display:flex;flex-wrap:wrap;gap:5px;padding:0;margin:0 0 10px}
-.draft-steps li{flex:1 1 auto;text-align:center;background:#edf2f6;color:#40566a;padding:6px 8px;border-radius:6px;font-size:13px;font-weight:600}
-.draft-steps li[aria-current]{background:#163b60;color:white}
 .draft-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}
-@media(max-width:600px){.draft-guide{padding:10px;gap:8px}.draft-guide>button,.draft-guide>.button-link{width:100%}.draft-steps li{font-size:12px;padding:5px}.draft-tools button{flex:auto}}
+@media(max-width:600px){.draft-guide{padding:10px;gap:8px}.draft-guide>button,.draft-guide>.button-link{width:100%}.draft-tools button{flex:auto}}
+.building-results .floor-result{border-top:1px solid var(--line);padding-block:14px;overflow-wrap:anywhere}
+.building-results .floor-result p{margin:8px 0}
+.building-results .technical{border-top:1px solid var(--line);padding-top:12px;overflow-wrap:anywhere}
+.building-results .technical>summary,.pdf-tools>summary{cursor:pointer;font-weight:600;padding:8px 0}

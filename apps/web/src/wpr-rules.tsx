@@ -8,6 +8,7 @@ import type { ValidationCaseView, WprRuleView } from '../../../src/domain/wpr-ru
 import { useLoad, useWrite } from './api.ts';
 import { dateFormat, LoadState } from './projects.tsx';
 import { SettingsTabs } from './settings-tabs.tsx';
+import {ServiceHeightsForm} from './service-heights.tsx';
 import { RuleValidationControls, ValidationCases } from './rule-validation.tsx';
 
 function TeachingSheetPicker({ onSelect }: { onSelect: (id: string) => void }) {
@@ -65,7 +66,7 @@ export function WprRules(props:Props) {
   const rule = result.data?.rules.find(({ id }) => id === ruleId);
   const modal=useRef<HTMLDialogElement>(null);
   const scroll=useRef<HTMLDivElement>(null);
-  const [mode,setMode]=useState<'detail'|'teach'|'cases'>();
+  const [mode,setMode]=useState<'detail'|'teach'|'cases'|'heights'>();
   const [versionId,chooseVersion]=useState('');
   const [q,search]=useState('');
   const [discipline,filter]=useState('');
@@ -90,6 +91,7 @@ export function WprRules(props:Props) {
   return <Shell {...props} section="settings" footer={false} className="project-dashboard settings-users rules-page">
     <main id="main-content">
       <div className="row spread"><h1>Settings</h1><div className="row">
+        <button onClick={()=>show('heights')}>Service heights</button>
         <button onClick={()=>show('cases')}>Validation cases</button>
         <button className="primary" disabled={!result.data} onClick={()=>show('teach')}><Icon k="plus"/>New rule</button>
       </div></div>
@@ -126,10 +128,10 @@ export function WprRules(props:Props) {
         </div>
       </section>
       <dialog ref={modal} id="modal" aria-labelledby="rules-title" onCancel={e=>{if(form.busy)e.preventDefault()}} onClose={()=>setMode(undefined)}>
-        <div className="row spread"><h2 id="rules-title">{mode==='cases'?'Validation cases':mode==='teach'?ruleId?'New version':'New rule':rule?.title??'Rule details'}</h2>
+        <div className="row spread"><h2 id="rules-title">{mode==='heights'?'Service heights':mode==='cases'?'Validation cases':mode==='teach'?ruleId?'New version':'New rule':rule?.title??'Rule details'}</h2>
           <button className="plain" aria-label="Close" disabled={form.busy} onClick={()=>modal.current?.close()}><Icon k="x"/></button></div>
         {notice&&<p role="status">{notice}</p>}
-        {mode==='cases'?<>
+        {mode==='heights'?<ServiceHeightsForm/>:mode==='cases'?<>
           {validationCases.data?<ValidationCases cases={validationCases.data.cases} reload={validationCases.reload}/>:<LoadState {...validationCases}/>}
           {rule&&<button onClick={()=>setMode('detail')}>Back to rule</button>}
         </>:!result.data?<LoadState {...result}/>:mode==='teach'?<>

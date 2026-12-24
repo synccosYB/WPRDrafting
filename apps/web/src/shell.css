@@ -45,7 +45,8 @@ body { overflow: hidden; }
 .drawer-account span { color: #C6D6E1; font-size: 13px; }
 .drawer-account button { justify-self: start; margin-top: 12px; background: transparent; border-color: #7F9AAE; }
 
-.projectbar { display: flex; align-items: center; gap: 0 28px; padding: 0 24px; background: var(--surface); border-bottom: 1px solid var(--line); flex: none; min-width: 0; }
+.projectbar { display: flex; align-items: center; gap: 0 28px; padding: 0 24px; min-width: 0; }
+.projectbar-frame { flex: none; background: var(--surface); border-bottom: 1px solid var(--line); }
 .projectbar-name { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; color: var(--ink); font-weight: 600; font-size: 16px; text-decoration: none; overflow-wrap: anywhere; }
 .projectbar nav { display: flex; gap: 0 24px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .projectbar nav a {
@@ -54,10 +55,26 @@ body { overflow: hidden; }
 }
 .projectbar nav a:hover { color: var(--ink); }
 .projectbar nav a[aria-current] { color: var(--ink); font-weight: 600; border-bottom-color: var(--navy); }
+.projectbar nav i { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 8px; border-radius: 50%; background: #E3EAEF; color: var(--muted); font-size: 12px; font-style: normal; font-weight: 600; }
+.projectbar nav .next i { background: var(--navy); color: #fff; }
+.projectbar nav .done i { background: #DDF1E4; color: #24693F; }
+.projectbar nav i svg { width: 13px; height: 13px; stroke-width: 3; }
+.next-action { display: flex; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 8px 24px; background: #EFF6FC; border-top: 1px solid #C4DBED; }
+.next-action p { margin: 0; min-width: 0; overflow-wrap: anywhere; color: #153957; font-size: 14.5px; }
+.next-action p span { margin-left: 8px; color: #40566A; }
+.next-action>div { display: flex; align-items: center; gap: 18px; flex: none; font-size: 14px; }
+.next-button { display: inline-flex; align-items: center; min-height: 36px; padding: 0 16px; border-radius: 6px; background: var(--navy); color: #fff; font-weight: 600; text-decoration: none; }
+.next-button:hover { background: var(--navy-hover); }
+.more-tools { position: relative; }
+.more-tools summary { display: flex; align-items: center; gap: 6px; height: 44px; cursor: pointer; list-style: none; font-weight: 500; font-size: 14px; color: var(--muted); white-space: nowrap; }
+.more-tools summary::-webkit-details-marker { display: none; }
+.more-tools>div { position: absolute; z-index: 30; right: 0; top: 100%; min-width: 190px; display: grid; padding: 6px 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--panel-radius); box-shadow: var(--floating-shadow); }
+.more-tools a { padding: 10px 16px; color: var(--ink); text-decoration: none; font-size: 14.5px; }
+.more-tools a:hover, .more-tools a[aria-current] { background: var(--subtle); }
 .projectbar nav :focus-visible { outline-offset: -2px; }
 .projectbar-actions button { white-space: nowrap; gap: 8px; font-size: 14px; }
 .projectbar-actions svg { width: 17px; height: 17px; }
-.projectbar-actions { display: flex; gap: 10px; flex: none; }
+.projectbar-actions { display: flex; align-items: center; gap: 18px; flex: none; }
 
 @media (max-width: 1000px) {
   .projectbar { flex-wrap: wrap; }
@@ -79,7 +96,10 @@ body { overflow: hidden; }
 .selection-note {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 12px;overflow-wrap:anywhere;font-size:14px}
 @media(max-width:760px){
  .projectbar nav {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:0;padding:0;gap:2px;overflow:visible}
- .projectbar nav a {font-size:13px;line-height:1.15;justify-content:center;text-align:center;white-space:normal;overflow-wrap:anywhere;min-width:0;height:auto;min-height:48px}
+ .projectbar nav a {flex-direction:column;gap:3px;padding:6px 0 3px;font-size:12px;line-height:1.15;justify-content:center;text-align:center;white-space:normal;overflow-wrap:anywhere;min-width:0;height:auto;min-height:48px}
  .projectbar nav a[aria-current] {background:#eef5ff;border-color:#1856ab}
+ .projectbar nav i {margin:0}
+ .next-action {flex-wrap:wrap;padding-inline:16px}
+ .next-action p span {display:block;margin:2px 0 0}
  .building .page-head .actions {flex-wrap:wrap;min-width:0;max-width:100%}
 }

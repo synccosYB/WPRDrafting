@@ -296,7 +296,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
       {!!generated&&<button type="button" className="secondary" onClick={downloadSet}><Icon k="download"/>Download preliminary set</button>}</div>
     <div className="panel" aria-live="polite" style={{overflowWrap:'anywhere'}}>
       {!viewport?'No usable DWG viewport. Check the source sheet.':error?<><span role="alert">{error}</span> {!blocked&&<button onClick={()=>{fail('');retry(n=>n+1)}}>Retry connection</button>} <a href={project}>Floor setup</a> <a href={project+'/plans'}>Review plans</a></>:
-        !running?'Generate plumbing, mechanical, electrical and sprinkler sheets together. Saved drawing revisions stay unchanged. New unmatched symbols use billable AI for drawing reviewers.':
+        !running?'Draws plumbing, mechanical, electrical and sprinkler for this floor only.':
         !set?(phase||'Reading drawing…'):
         <strong>{generated} of {disciplines.length} preliminary sheets · {paths} paths to check · {open.length} open questions · R{version}</strong>}
     </div>

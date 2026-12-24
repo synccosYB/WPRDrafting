@@ -1,3 +1,4 @@
+import { floorSetupState } from '../../../src/domain/project-flow.ts';
 import type { ReviewStatus } from '../../../src/domain/review.ts';
 import { useEffect, useRef } from 'react';
 import type { FormEvent } from 'react';
@@ -51,7 +52,7 @@ export function ProjectForm({ close, initial }: { close: () => void; initial?: P
     </div>
     <form onSubmit={submit} onChange={() => { dirty.current = true; }}>
       <div className="form-stack dialog-body">
-        {!initial&&<p>After creating the project, select <strong>Start AI Drafting</strong> to add your architectural DWG.</p>}
+        {!initial&&<p>Next you add the architect’s DWG. All four trades are drawn from it.</p>}
         <label>Project code<input name="code" defaultValue={initial?.project.code} maxLength={40} required /></label>
         <label>Project name<input name="name" defaultValue={initial?.project.name} maxLength={120} required /></label>
         <label>Address<input name="address" defaultValue={initial?.project.address ?? ''} maxLength={240} /></label>
@@ -80,6 +81,4 @@ export function ProgressNote({children}:{children:import('react').ReactNode}){
   return <div className="workflow-note">{children}</div>;
 }
 
-export function floorSetup(floor:ProjectDetails['floors'][number]){
-  return !floor.linkedSheet?'Sheet missing':!floor.detailsConfirmed?'Needs review':!floor.calibrated?'Needs calibration':'Ready';
-}
+export const floorSetup=floorSetupState;

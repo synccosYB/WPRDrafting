@@ -3,6 +3,7 @@ import type {DraftPackage} from '../../../src/domain/trade-drawing.ts';
 
 // Both launchers request the same source-scoped, checkpointed stages.
 // Keep the request identity stable over transient network failures.
+export const drawingsSaved='wpr:drawings-saved';
 export type Notice=(message:string)=>void;
 export async function recover<T>(signal:AbortSignal,notice:Notice,work:(attempt:AbortSignal)=>Promise<T>):Promise<T>{
   for(let n=0;;n++){
@@ -23,7 +24,7 @@ export async function recover<T>(signal:AbortSignal,notice:Notice,work:(attempt:
 }
 export async function generateView(path:string,source:string,version:number,viewport:string,signal:AbortSignal,progress?:(stages:boolean[])=>void,notice:Notice=()=>{},recognize=false){
   const body=JSON.stringify({requestId:crypto.randomUUID(),source,version,viewport,recognize});
-  return recover(signal,notice,async attempt=>{
+  const set=await recover(signal,notice,async attempt=>{
       notice('Connecting to the drawing service…');
       const response=await fetch('/api'+path+'/generate',{
         method:'POST',signal:attempt,headers:{'Content-Type':'application/json','X-WPR-Request':'1',Accept:'application/x-ndjson'},body
@@ -51,4 +52,7 @@ export async function generateView(path:string,source:string,version:number,view
         }
       }
   });
+  // The project bar shows what comes next, so tell it that this floor is saved.
+  window.dispatchEvent(new Event(drawingsSaved));
+  return set;
 }

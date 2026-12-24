@@ -1,6 +1,7 @@
 import {detectedFloors} from '../../../src/domain/detected-floors.ts';
 import {sharedWork} from '../../../src/domain/shared-work.ts';
 import {evidenceKey,evidenceProblem} from '../../../src/domain/evidence.ts';
+import {currentHeights} from './service-heights.ts';
 import {coordinationAppendix} from '../../../src/domain/coordination-appendix.ts';
 import {coordinatedBuilding} from '../../../src/domain/coordination.ts';
 import {coordinateVertical,spanLine,verticalContext,type VerticalInput} from '../../../src/domain/vertical-services.ts';
@@ -197,6 +198,9 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       };
       if(report&&view.viewport)reports.set(view.viewport,report);
     }
+    // Added after recognition, so a change of heights never reruns symbol matching.
+    const heights=await currentHeights(db);
+    if(heights)for(const view of views)Object.assign(view,{heights});
     const prompts=geometry&&reports.size?questions(geometry):original;
     const additional=views.slice(1).map(g=>({
       ...assess(sheet,hits.filter(h=>h.viewport===g.viewport)),geometry:g,grids:[],prompts:questions(g)

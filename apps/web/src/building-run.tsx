@@ -1,4 +1,3 @@
-import {setupGuide} from '../../../src/domain/guided-setup.ts';
 import {coordinationAppendix} from '../../../src/domain/coordination-appendix.ts';
 import {Takeoff} from './takeoff.tsx';
 import {planItems,summarize,takeoffPages,type Item} from '../../../src/domain/takeoff.ts';
@@ -9,7 +8,7 @@ import {clearanceLines,heldReview,reviewNotice} from '../../../src/domain/servic
 import {coordinateVertical,riserDiagram,spanLine,type VerticalContext,type VerticalInput} from '../../../src/domain/vertical-services.ts';
 import {useEffect,useRef,useState} from 'react';
 import {clarificationQueue,type Register} from '../../../src/domain/clarifications.ts';
-import {api,useLoad,useWrite} from './api.ts';
+import {api,useWrite} from './api.ts';
 import {SendForReview} from './generated-review.tsx';
 import {generateView,recover} from './generate-view.ts';
 import {buildingSources,describeDraft,floorLabel,sourceKey,type BuildingFloor,type ViewInfo} from '../../../src/domain/building-generation.ts';
@@ -19,25 +18,12 @@ import {sheetIndex,sheetDirectory,buildingIndex,preliminaryDocument,preliminaryP
 type Manifest={register:Register;sheet:Sheet;source:string;version:number;views:ViewInfo[]};
 type Row={pin?:{sheetId:string;viewport:string;source:string;version:number};floorId?:string;label:string;sheet?:string;viewport?:string;reason?:string;questions?:number;waiting?:number;symbols?:number;result?:ReturnType<typeof describeDraft>};
 type Props={path:string;sheets:Sheet[];floors:BuildingFloor[];review:(id:string,viewport:string)=>void};
+const plural=(n:number,one:string)=>n+' '+one+(n===1?'':'s');
 const message=(e:unknown)=>e instanceof Error?e.message:'Could not read the DWG. Retry this run.';
 
 export function TradeProgress({stages}:{stages:boolean[]}){
   return <div className="trade-progress">{disciplines.map((name,i)=><span key={name}
     className={stages[i]===false?'held':stages[i]?'drawn':''}>{name} · {stages[i]===false?'Blocked':stages[i]?'Drawn':i===stages.length?'Generating':'Queued'}</span>)}</div>;
-}
-
-export function BuildingLauncher({projectId,floors}:{projectId:string;floors:BuildingFloor[]}){
-  const base='/projects/'+encodeURIComponent(projectId);
-  const path=base+'/architecture';
-  const list=useLoad<Sheet[]>(path);
-  const plans=useLoad<{planSets:{id:string;name:string}[]}>(base+'/plan-sets');
- if(list.error||plans.error)return <p role="alert">Could not check saved plans. <button onClick={()=>{list.reload();plans.reload()}}>Retry setup</button></p>;
- if(!list.data||!plans.data)return <p role="status">Checking saved plans…</p>;
- const guide=setupGuide(list.data,floors,plans.data.planSets);
- return <section className="draft-guide" aria-label="AI drawing workflow">
- <div><small>AI drafting · Setup {guide.step} of 3</small><h2>{guide.title}</h2>
- <p>{guide.text}</p></div>
- <a className="button-link primary" href={base+guide.href}>{guide.step===1?'Start AI Drafting':guide.step===2?'Review plans':'Continue AI Drafting'}</a></section>;
 }
 
 export function BuildingRun({path,sheets,floors,review}:Props){
@@ -240,20 +226,22 @@ export function BuildingRun({path,sheets,floors,review}:Props){
   const holds=rows.filter(r=>!r.result||r.result.missing.length).length;
   const questions=rows.reduce((n,r)=>n+(r.questions??0),0);
   const status=progress?progress+' · '+elapsed+'s elapsed · Keep this page open.':'';
-  const label=progress?'Building progress':count?'Generated drawings':'Generation blocked';
-  const next=rows.find(r=>r.sheet&&r.viewport&&r.questions)??rows.find(r=>r.sheet&&r.viewport&&(r.reason||r.waiting||r.symbols||r.result?.engineering||r.result?.paths||r.result?.conflicts||r.result?.incomplete));
+  const drawn=rows.filter(r=>r.result&&!r.result.missing.length).length;
+  const summary=drawn+' of '+plural(rows.length,'floor')+' fully drawn'+(questions?' · '+plural(questions,'question')+' to answer':'')+(holds?' · '+plural(holds,'floor')+' not finished':'');
+  const label=progress?'Drawing the floors':count?'Results':'Nothing could be drawn yet';
+  // Only what keeps a floor from being sent. The reviewer sees everything else listed with the drawings.
+  const next=rows.find(r=>r.sheet&&r.viewport&&r.questions)??rows.find(r=>r.sheet&&r.viewport&&(r.reason||r.waiting||r.result?.missing.length));
  const plans=path.replace(/architecture$/,'plans');
  const step=!sources.length?0:measuring||structural?1:progress||!rows.length?2:next||holds||questions||!download?3:4;
  const go=()=>{if(next?.sheet&&next.viewport){dialog.current?.close();review(next.sheet,next.viewport)}};
  return <section id="building-run" className="drafts panel" aria-label="Building generation" style={{overflowWrap:'anywhere',marginBottom:12,scrollMarginTop:85}}>
- <ol className="draft-steps" aria-label="Building workflow">{['Plans','Measurements','Generate','Resolve','Review & export'].map((text,i)=><li key={text} aria-current={step===i?'step':undefined}>{i+1} · {text}</li>)}</ol>
- <div className="draft-guide"><div><strong>{['Add a floor plan','Check floor measurements',progress?'Generating drawings':'Generate all floors','Review the building','Review preliminary exports'][step]}</strong>
- <p>{!sources.length?'In Plans, add an architectural DWG and confirm its floor plan type, sheet number and floor title.':measuring?'Verify against independent measurements within 2 mm. Close measurements when finished.':structural?'Close crossings to return to generation.':progress?status:rows.length?count+' preliminary sheets · '+questions+' questions · '+holds+' incomplete entries':sources.length+' DWG layouts · '+disciplines.join(' · ')+(duplicates?' · '+duplicates+' duplicate uploads grouped':'')}</p></div>
- {!sources.length?<a className="button-link primary" href={plans}>Open plans</a>:!measuring&&!structural&&(progress||rows.length?<button type="button" onClick={()=>dialog.current?.showModal()}>{progress?'View progress':'Review results'}</button>:<button type="button" disabled={exporting||apply.busy} onClick={()=>void run()}>Generate Complete Building</button>)}</div>
+ <div className="draft-guide"><div><strong>{['This needs the architect’s DWG','Check floor measurements',progress?'Drawing the floors':'Draw all floors','Some floors need answers','All floors are drawn'][step]}</strong>
+ <p>{!sources.length?'PDF plans can only be drawn by hand. If the DWG is already in Plans, open it and confirm which floor each sheet shows.':measuring?'Verify against independent measurements within 2 mm. Close measurements when finished.':structural?'Close the openings to go back to generating.':progress?status:rows.length?summary:'Plumbing, mechanical, electrical and sprinkler sheets for '+plural(sources.length,'plan')+(duplicates?'. '+plural(duplicates,'repeated upload')+' counted once.':'.')}</p></div>
+ {!sources.length?<a className="button-link primary" href={plans}>Open plans</a>:!measuring&&!structural&&(progress||rows.length?<button type="button" onClick={()=>dialog.current?.showModal()}>{progress?'See progress':'See results'}</button>:<button type="button" className="primary" disabled={exporting||apply.busy} onClick={()=>void run()}>Generate all floors</button>)}</div>
  {!!sources.length&&<div className="draft-tools">
  <button type="button" className="secondary" disabled={!!progress||apply.busy||structural} aria-expanded={measuring} onClick={()=>measure(!measuring)}>{measuring?'Close measurements':'Review measurements'}</button>
- {!measuring&&<details><summary>Advanced tools</summary><button type="button" className="secondary" disabled={!!progress||apply.busy} aria-expanded={structural} onClick={()=>struct(!structural)}>{structural?'Close crossings':'Sleeves & openings'}</button></details>}
- {!!rows.length&&!progress&&!structural&&!measuring&&<button type="button" className="secondary" disabled={exporting||apply.busy} onClick={()=>void run()}>Regenerate building</button>}
+ {!measuring&&<details><summary>Advanced tools</summary><button type="button" className="secondary" disabled={!!progress||apply.busy} aria-expanded={structural} onClick={()=>struct(!structural)}>{structural?'Close wall and slab openings':'Wall and slab openings'}</button></details>}
+ {!!rows.length&&!progress&&!structural&&!measuring&&<button type="button" className="secondary" disabled={exporting||apply.busy} onClick={()=>void run()}>Generate again</button>}
  </div>}
  {structural&&<Penetrations path={path.replace(/architecture$/,'building-model')} onSave={()=>{
       file('');setPins([]);setNotice('');publishTakeoff(undefined);showVertical(undefined);saved(undefined);show([]);update(undefined);
@@ -261,21 +249,39 @@ export function BuildingRun({path,sheets,floors,review}:Props){
     {measuring&&<MeasurementReview path={path.replace(/architecture$/,'building-model')} onSave={()=>{
       file('');setPins([]);setNotice('');publishTakeoff(undefined);showVertical(undefined);saved(undefined);show([]);update(undefined);
     }}/>}
-    {!!sources.length&&<small>New symbol recognition may incur AI charges. Saved matches are reused. Orange proposals require review. For a single floor, use the preview below.</small>}
+    {!!sources.length&&<small>Reading new symbols can use paid AI. Symbols it already knows are free.</small>}
  <dialog className="building-results" ref={dialog} aria-label="Building progress and drawings">
       <div className="drafts-head"><h2>{label}</h2>
-    {!progress&&!!rows.length&&<button type="button" className="secondary" onClick={downloadHolds}>Download review items</button>}
-        {download&&<a className="button-link" download="WPR-building-preliminary.html" href={download}>Preview HTML · {count} sheets</a>}
         <button type="button" className="secondary" onClick={()=>dialog.current?.close()}>{progress?'Minimize':'Close'}</button>
       </div>
-      <p role="status">{status||('Preliminary set · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
+      <p role="status">{status||summary}</p>
       {progress&&<progress aria-label="DWG layouts processed" value={position} max={sources.length}/>}
-      {!progress&&rows.length>0&&savedVersion===undefined&&<div role="status" style={{overflowWrap:'anywhere'}}>
-        <strong>{engineering.status}</strong>
-        <p>{engineering.next}</p>
-      </div>}
-      {!progress&&<div className="draft-guide"><div><strong>{next?'Next · '+next.label:holds?'Check incomplete entries':'Review before issue'}</strong><p>{next?.reason||(next?.questions?'Answer the next question on the floor, then regenerate the building.':holds?'Check the source and floor assignments below.':'These files are preliminary. Resolve engineering holds and obtain approval before issue.')}</p></div>
- {next?<button type="button" onClick={go}>{next.questions?'Answer questions':'Inspect floor'}</button>:holds?<a className="button-link" href={plans}>Check plans</a>:<a href={path.replace(/architecture$/,'?tab=export')}>Review and export</a>}</div>}
+      {!progress&&<div className="draft-guide"><div><strong>{next?.questions?'Next: answer '+plural(next.questions,'question')+' on '+next.label:next?'Next: open '+next.label:holds?'Next: check the plans':'Next: review the drawings'}</strong>
+        <p>{next?.reason||(next?.questions?'The drawings are finished once these are answered. Then generate again.':next||holds?next?.waiting?'An answer on this floor is waiting for a reviewer.':next?next.result?.missing.join(' and ')+' could not be drawn, usually because no symbols were recognized for it. Open the floor and check its symbols, then generate again.':'Not every plan could be read. Check the sheets in Plans.':'The drawings are saved. Look through them and send them to a reviewer.')}</p></div>
+ {next?<button type="button" className="primary" onClick={go}>{next.questions?'Answer questions':'Open floor'}</button>:holds?<a className="button-link primary" href={plans}>Open plans</a>:<a className="button-link primary" href={path.replace(/\/architecture$/,'?tab=review')}>Open Review</a>}</div>}
+      {stages&&<TradeProgress stages={stages}/>}
+      {rows.map(({pin,label,sheet,viewport,result,reason,questions,waiting,symbols},i)=><div key={i} className="floor-result">
+        <strong>{label}</strong>
+        {reason&&<p>{reason}</p>}
+        {result&&<><TradeProgress stages={disciplines.map(d=>!result.missing.includes(d))}/>
+          <p>{[questions&&plural(questions,'question')+' to answer.',waiting&&plural(waiting,'answer')+' waiting for a reviewer.',symbols&&plural(symbols,'symbol')+' to identify.',
+            result.conflicts&&plural(result.conflicts,'crossing')+' between pipes, ducts or wiring to check for height.'].filter(Boolean).join(' ')}</p>
+          <details>
+            <summary>{plural(result.audit.count,'item')} for the engineer to check</summary>
+            {result.audit.groups.map(group=><details key={group.name}>
+              <summary>{group.name} · {group.details.length}</summary>
+              {group.details.map(detail=><p key={detail}>{detail}</p>)}
+            </details>)}
+            {result.design&&<p>{result.design}</p>}
+            <p>{result.audit.summary} · {result.coordinationStatus} · {result.paths} path holds · {result.calculated} room calculations · {result.engineering} sizing holds · R{result.revision}</p>
+          </details></>}
+        <div className="actions">{sheet&&viewport&&<button type="button" className="secondary" disabled={!!progress} onClick={()=>{dialog.current?.close();review(sheet,viewport)}}>{questions?'Answer questions':'Open floor'}</button>}
+        {pin&&result&&!progress&&!questions&&!waiting&&!result.missing.length&&<SendForReview projectId={path.split('/')[2]!} pin={pin} disabled={exporting||apply.busy}/>}</div>
+      </div>)}
+      {!progress&&!!rows.length&&<details className="technical"><summary>Technical details and preliminary files</summary>
+      {savedVersion===undefined&&<div role="status"><strong>{engineering.status}</strong><p>{engineering.next}</p></div>}
+      <div className="actions"><button type="button" className="secondary" onClick={downloadHolds}>Download review items</button>
+        {download&&<a className="button-link" download="WPR-building-preliminary.html" href={download}>All {count} sheets as HTML</a>}</div>
  {download&&pins.length>0&&!progress&&<section aria-label="Drawing exports">
         <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
           <button type="button" disabled={exporting||apply.busy} onClick={()=>void exportSet(true)}>Preliminary PDF</button>
@@ -285,7 +291,6 @@ export function BuildingRun({path,sheets,floors,review}:Props){
         <p role="status">{notice}</p>
       </section>}
       {download&&takeoff&&!progress&&<Takeoff {...takeoff}/>}
-      {stages&&<TradeProgress stages={stages}/>}
       {savedVersion!==undefined&&<p role="status">Reroutes saved · Coordination revision {savedVersion}. Reload open editors and generate the building again for updated results.</p>}
       {vertical&&<details open style={{overflowWrap:'anywhere'}}>
         <summary>{vertical.review.summary}</summary>
@@ -362,28 +367,10 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           </details>:null;
         })}
       </details>}
-      {rows.map(({pin,label,sheet,viewport,result,reason,questions,waiting,symbols},i)=><div key={i} style={{borderTop:'1px solid #cad8e1',paddingBlock:8,overflowWrap:'anywhere'}}>
-        <strong>{label}</strong> {result&&<>· {result.count}/{disciplines.length} sheets · R{result.revision}</>}
-        {reason&&<p>{reason}</p>}
-        {result&&<><TradeProgress stages={disciplines.map(d=>!result.missing.includes(d))}/>
-          <details>
-            <summary>{result.audit.summary}</summary>
-            {result.audit.groups.map(group=><details key={group.name}>
-              <summary>{group.name} · {group.details.length}</summary>
-              {group.details.map(detail=><p key={detail}>{detail}</p>)}
-            </details>)}
-          </details>
-          {result.design&&<p>{result.design}</p>}
-          <p>{symbols} symbols to check · {questions} questions · {waiting} awaiting review · {result.coordinationStatus} · {result.paths} path holds · {result.calculated} room calculations · {result.engineering} sizing holds</p></>}
-        {sheet&&viewport&&<button type="button" className="secondary" disabled={!!progress} onClick={()=>{dialog.current?.close();review(sheet,viewport)}}>{reason?'Inspect view':questions?'Answer questions':'Review floor'}</button>}
-        {pin&&result&&!progress&&!questions&&!waiting&&!result.missing.length&&<SendForReview projectId={path.split('/')[2]!} pin={pin} disabled={exporting||apply.busy}/>}
-      </div>)}
       {download&&<iframe title="Generated building drawings" sandbox="" src={download}/>}
-      <p>Run started {started}. {progress?'Saved stages are reusable.':'Review the details below. After correcting a source, generate again to reuse valid saved stages.'}</p>
-      {!!holds&&<a className="button-link" href={path.replace(/\/architecture$/,'?tab=drafting#pdf-symbols')}>Review PDF symbols</a>}
-      {!!holds&&<a className="button-link primary" href={path.replace(/architecture$/,'plans')}>Open plans and fix setup</a>}
-      {!!holds&&<p>Check <a href={path.replace(/\/architecture$/,'/plans')}>Plans</a> for missing floor assignments or source geometry.</p>}
-
+      <p>Run started {started}. After correcting a source, generate again. Finished work is reused.</p>
+      </details>}
+      {!!holds&&!progress&&<p><a href={path.replace(/\/architecture$/,'?tab=drafting#pdf-symbols')}>Check symbols on a PDF plan</a></p>}
     </dialog>
   </section>;
 }

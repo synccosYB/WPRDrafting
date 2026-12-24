@@ -63,7 +63,7 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
   await page.getByRole('link', { name: /Assigned project/ }).press('Enter');
   const main=page.getByRole('main');
   await expect(page.getByRole('link',{name:/Assigned project/})).toBeVisible();
-  await expect(main.getByRole('heading',{level:1,name:'Building · Floor progress',exact:true})).toBeVisible();
+  await expect(main.getByRole('heading',{level:1,name:'Check floors',exact:true})).toBeVisible();
   const stack=main.getByRole('region',{name:'Floors'}).locator('tbody tr');
   await expect(stack).toHaveCount(11);
   await expect(stack.first()).toContainText('Floor 11');
@@ -79,10 +79,10 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
   await page.getByRole('dialog').getByRole('button',{name:'Cancel'}).click();
   await page.goto('/projects');
   await page.getByRole('link', { name: /Assigned project/ }).click();
-  const sections=page.getByRole('navigation',{name:'Project sections'});
-  for(const name of ['Plans','Auto drafting','Riser schedule','Review and export','Building']){
-    await sections.getByRole('link',{name,exact:true}).click();
-    await expect(sections.locator('[aria-current=page]')).toHaveText(name);
+  const sections=page.getByRole('navigation',{name:'Project steps'});
+  for(const name of ['Plans','Generate','Review','Export','Check floors']){
+    await sections.getByRole('link',{name:new RegExp('^'+name)}).click();
+    await expect(sections.locator('[aria-current=page]')).toContainText(name);
     expect(await page.locator('body').evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
     expect(await page.evaluate(()=>document.documentElement.scrollHeight-innerHeight)).toBeLessThanOrEqual(0);
   }

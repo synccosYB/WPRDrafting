@@ -1,0 +1,13 @@
+.project-dashboard.settings-users.rules-page .service-heights{
+ .heights-table{max-height:42dvh;overflow:auto;border-block:1px solid var(--line);scrollbar-width:thin}
+ .heights-head,fieldset{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.5fr) repeat(3,minmax(0,1fr));gap:8px;align-items:center}
+ .heights-head{position:sticky;top:0;background:#fff;font-size:12px;font-weight:600;color:var(--muted);padding:8px 0}
+ fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:6px 0}
+ legend{float:left;padding:0;font-size:13px;font-weight:600}
+ input,select{min-width:0;font-size:13px}
+ @media(max-width:760px){
+  .heights-head span:nth-child(-n+2){display:none}
+  .heights-head,fieldset{grid-template-columns:repeat(3,minmax(0,1fr))}
+  legend,select{grid-column:1/-1}
+ }
+}

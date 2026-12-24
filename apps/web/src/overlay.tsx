@@ -81,6 +81,7 @@ function Layers({g,answers=empty,generated,verified}:Props){
  </svg>
  <p role="status">{target?target.paths.join(' / ')+' · '+(target.review??'Check elevations and clearance.'):(missing.length>2?'Insufficient routes for a cross-discipline check.':(missing.length?'Partial coverage · ':'All disciplines · ')+coordinationStatus(summary))}</p>
  {!!missing.length&&<p role="note">No route segments for {missing.join(', ')}. Verify source connections before relying on the conflict count.</p>}
+ {!g.heights&&!!summary.contacts.length&&<p role="note">Every crossing counts as a conflict until an administrator sets service heights in Settings, WPR Rules.</p>}
  {summary.incomplete&&<p role="alert">{summary.reason} Results are partial.</p>}
  </section>
 }

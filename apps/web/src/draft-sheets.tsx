@@ -1,3 +1,4 @@
+import {Overlay} from "./overlay.tsx";
 import {fireColors} from '../../../src/domain/fire-design.ts';
 import {electricalColors} from '../../../src/domain/electrical-design.ts';
 import {airColors} from '../../../src/domain/mechanical-design.ts';
@@ -262,6 +263,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
     {error&&blocked&&!!(failed.length+unknown.length)&&<details><summary>Review dimension holds</summary>
       {[...failed,...unknown].map((c,i)=><p key={i}>CAD {c.handle} · {c.label} · {c.delta===null?'Unreadable':c.delta.toFixed(3)+' mm difference'}</p>)}
     </details>}
+ {drawable(geometry)&&<Overlay key={level.id+":"+version+":"+Boolean(set)} g={geometry} answers={primary?answers.answers:undefined} generated={!!set} verified={level.checksOk&&!!level.floorTransform}/>}
     {<FloorCoverage key={level.id} level={level} path={path} register={primary?answers:{...answers,canEdit:false}} update={next=>{if(next.version!==version)supplied.current=next.version;save(next);remember(next);}}/>}
     {set?.recognition&&viewport&&drawable(geometry)&&<>
       <SymbolReview path={path} viewport={viewport} data={set.recognition} g={geometry} canEdit={answers.canEdit}

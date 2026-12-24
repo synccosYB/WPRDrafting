@@ -1449,7 +1449,20 @@ def layer_visible(drawing, entity, frozen):
     return True
 
 
-def check_equal_chains(checks, drawing, mm, paper_scale):
+def dimension_values(label):
+    # Keep the original caption and limits. Compare every printed representation.
+    value=re.sub(r"^(?:P\.?L\.|TOTAL TRAVEL DISTANCE:?)\s+", "",label.strip())
+    value=re.sub(r"\s+(?:BALCONY|TYP\.|MAX\.|MIN\. REAR YARD)$","",value)
+    def inches(s):
+        if re.fullmatch(r"\d+(?:\.\d+)?'",s):
+            return float(s[:-1])*12
+        return printed_inches(s)
+    parts=re.fullmatch(r"(.+?)\s+\((\d+(?:\.\d+)?')\)",value)
+    numbers=[inches(x) for x in (parts.groups() if parts else [value])]
+    return numbers if all(v is not None and math.isfinite(v) for v in numbers) else []
+
+
+def check_equal_chains(checks, drawing, mm, paper_scale, separate=False):
     """Only a contiguous, unbranched dimension string establishes EQ."""
     groups = {}
     for c in checks:
@@ -1472,7 +1485,11 @@ def check_equal_chains(checks, drawing, mm, paper_scale):
         native=abs(entity.get_measurement())*mm
         if not all(math.isfinite(x) for x in (native,projected)):
             continue
-        key=(c["viewport"],entity.dxf.layer,axis,round(base,5))
+        # A pair of center dimensions references a common wall face and
+        # a distinct center witness. Separate strings by their witness geometry.
+        d=entity.dxf
+        witness=tuple(sorted(round(p[1-axis]*mm,5) for p in (d.defpoint2,d.defpoint3)))
+        key=(c["viewport"],d.layer,axis,round(base,5),witness if separate else None)
         groups.setdefault(key,[]).append((min(start[axis],end[axis]),max(start[axis],end[axis]),length,native,projected,c))
     for rows in groups.values():
         rows.sort(key=lambda r:r[:2])
@@ -1487,6 +1504,14 @@ def check_equal_chains(checks, drawing, mm, paper_scale):
             if len(chain)<2 or any(abs(r[1]-s[0])>1e-5 for r,s in zip(chain,chain[1:])):
                 continue
             values=[v for row in chain for v in row[2:5]]
+            if not separate:
+                # Refine only where independent witness groups cover the entire span.
+                parts=[dict(r[-1],delta=None) for r in chain]
+                check_equal_chains(parts,drawing,mm,paper_scale,True)
+                if all(p["delta"] is not None for p in parts):
+                    for row,part in zip(chain,parts):
+                        row[-1].update(part)
+                    continue
             for *_,c in chain:
                 c["delta"]=max(values)-min(values)
                 c["display"]="EQ · chain of "+str(len(chain))
@@ -1543,6 +1568,15 @@ def building_evidence(drawing, viewport, bounds, unit, mm, visible, project):
         display=re.sub(r'(?<=")\s+(?:LOT|BUILDING)$','',display,flags=re.I)
         shown = printed_inches(display) if mm == 25.4 else None
         delta = abs(dim["lengthMm"]-shown*25.4) if shown is not None else None
+        extra=[]
+        if shown is None and mm==25.4:
+            captions=[display]
+            if label.startswith(r"<>\X") or label in ("TOTAL TRAVEL DISTANCE:<>","TOTAL TRAVEL DISTANCE<>"):
+                captions=[text(t) for t in entity.get_geometry_block() or [] if t.dxftype() in ("TEXT","MTEXT")]
+            readings=[(s,dimension_values(s)) for s in captions if dimension_values(s)]
+            if len(readings)==1:
+                display,extra=readings[0]
+                delta=max(abs(dim["lengthMm"]-x*mm) for x in extra)
         check=dict(viewport=v.handle,handle=dim["id"],label=label,delta=delta,measuredMm=dim["lengthMm"],display=display,anchors=dim["anchors"])
         # A rounded caption is not a control point. Require independent entity
         # measurement, reprojection and an exact match to CAD display precision.

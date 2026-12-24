@@ -6,7 +6,7 @@ import {assemble,type DrawingView} from '../../../src/domain/dwg-building.ts';
 import {disciplines,type Sheet} from '../../../src/domain/architecture.ts';
 
 import {Engineering} from './engineering.tsx';
-import {roomDecision,type Study} from '../../../src/domain/engineering.ts';
+import {roomDecision,resolveStudies,type Study} from '../../../src/domain/engineering.ts';
 
 import {preliminarySet,preliminaryHtml} from '../../../src/domain/trade-drawing.ts';
 import type {Register} from '../../../src/domain/clarifications.ts';
@@ -77,7 +77,11 @@ export function Requirements({source,sheets,path,updated,guided=false,initialVie
     const changed=updates[key(handle)];
     return changed&&changed.version>(previous?.version??0)?changed:previous;
   }
-  const decisions=level.spaces.map(room=>roomDecision(level,room,saved(room.handles[0]!)));
+  const resolve=resolveStudies(level,level.spaces.flatMap(room=>saved(room.handles[0]!)??[]));
+  const decisions=level.spaces.map(room=>{
+    const resolved=resolve(room);
+    return roomDecision(level,room,resolved.study,resolved.shared);
+  });
   const totals=disciplines.map((discipline,i)=>({
     discipline,ready:decisions.filter(rows=>rows[i]!.proposal).length,
     geometry:decisions.filter(rows=>rows[i]!.geometryHeld).length
@@ -208,7 +212,7 @@ export function Requirements({source,sheets,path,updated,guided=false,initialVie
         {s.textPoint&&<p>Located by room tag · CAD {s.tagHandle}</p>}
         {s.compartment&&<p>Fixture zone only. Shared floor area remains on hold.</p>}
         <p>{s.flags.join(' · ')||'Review floor checks before use'}</p>
-        <Engineering key={JSON.stringify([owner.register.source,saved(s.handles[0]!)?.version])} level={level} room={s} path={path+'/'+owner.sheet.id}
+        <Engineering resolve={resolve} key={JSON.stringify([owner.register.source,saved(s.handles[0]!)?.version])} level={level} room={s} path={path+'/'+owner.sheet.id}
           source={owner.register.source} canEdit={owner.register.canEdit} saved={saved(s.handles[0]!)}
           onSave={r=>save(prev=>({...prev,[key(r.handle)]:r}))}/>
         {s.water&&<p>WPR domestic reference · {s.water.fixtureUnits} combined FU · {s.water.nominalInches} in. Confirm fixture group before sizing.</p>}

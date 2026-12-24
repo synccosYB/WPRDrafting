@@ -1,7 +1,6 @@
 import {disciplines,trades,uncertainDoor} from './architecture.ts';
 import type {assemble} from './dwg-building.ts';
-import {gridToleranceMm} from './grid-alignment.ts';
-import {systems,atPoint,inletKey,type Answers,type proposeRoutes} from './trade-routing.ts';
+import {systems,endpointMatches,type Answers,type proposeRoutes} from './trade-routing.ts';
 import type {Geometry,XY} from './trade-drawing.ts';
 
 type Model=ReturnType<typeof assemble>;
@@ -25,9 +24,7 @@ export function connectionEvidence(g:Geometry,trade:Trade,answers:Answers,route:
   function matches(handle:string,p:XY|undefined){
     const mark=ids.get(handle);
     if(!p||!mark||mark.mode!=='block'||ambiguous.has(handle))return false;
-    const input=answers[inletKey(service,handle)];
-    const end=input?atPoint(input,g):mark.point;
-    return Math.hypot(p.x-end.x,p.y-end.y)*g.mmPerPoint<=gridToleranceMm;
+    return endpointMatches(g,answers,service,mark,p);
   }
   for(const b of route.branches){
     if(b.coordinationHold||b.crossings.length||b.nearWallMm!==undefined||b.interiorHold||b.wallEnds?.length||

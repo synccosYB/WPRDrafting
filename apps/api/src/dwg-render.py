@@ -1176,6 +1176,12 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
     from shapely.geometry import Polygon
     from shapely.ops import polylabel
     rules = [
+        ("P", "CWR", r"^(?:P )?(?:DOMESTIC )?COLD WATER RISER$"),
+        ("P", "HWR", r"^(?:P )?(?:DOMESTIC )?HOT WATER RISER$"),
+        ("M", "SAR", r"^(?:M )?SUPPLY (?:AIR |DUCT )?RISER$"),
+        ("M", "RAR", r"^(?:M )?RETURN (?:AIR |DUCT )?RISER$"),
+        ("M", "EAR", r"^(?:M )?EXHAUST (?:AIR |DUCT )?RISER$"),
+        ("E", "ELR", r"^(?:E )?(?:ELECTRICAL|POWER|FEEDER) RISER$"),
         ("P", "SS", r"^(?:P )?(?:SANITARY|SOIL|WASTE) STACK$"),
         ("P", "VS", r"^(?:P )?VENT STACK$"),
         ("P", "ST", r"^(?:P )?(?:STORM|RAIN WATER|ROOF) (?:LEADER|STACK)$"),
@@ -1185,6 +1191,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         ("P", "WS", r"^\s*(?:P )?(?:DOMESTIC (?:COLD )?WATER (?:SERVICE (?:ENTRY|INLET)|SUPPLY INLET)|DCW (?:SERVICE ENTRY|SUPPLY INLET))\s*$"),
         ("P", "DW", r"\bDISH ?WASHER\b"),
         ("P", "WM", r"\bWASHING MACHINE\b"),
+        ("P", "HR", r"^(?:P )?(?:HWR|(?:DOMESTIC )?HOT WATER RETURN) (?:CONNECTION|RISER|TAKEOFF)$"),
         ("P", "WH", r"\b(?:DOMESTIC )?(?:HOT )?WATER HEATER\b"),
         ("P", "HY", r"\bWALL HYDRANT\b"),
         ("P", "SG", r"\bSTEAM GENERATOR\b"),
@@ -1194,6 +1201,8 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         ("P", "DR", r"\b(?:DRAIN|FD)\b"),
         ("P", "TB", r"\b(?:TUB|BATHTUB)\b"),
         ("P", "SH", r"\bSHOWER ?HEAD\b"),
+        ("M", "OA", r"^(?:M )?(?:OUTSIDE AIR|OUTDOOR AIR|FRESH AIR|OA) (?:INTAKE|LOUVER)$"),
+        ("M", "EA", r"^(?:M )?(?:EXHAUST AIR|EXHAUST|EA) (?:LOUVER|TERMINATION|DISCHARGE)$"),
         ("M", "DB", r"\bDRYER BOX\b"),
         ("M", "AH", r"\b(?:AHU|AIR HANDLING UNIT)\b"),
         ("M", "EX", r"\bEXHAUST (?:GRILLE|REGISTER|DIFFUSER)\b"),
@@ -1204,10 +1213,11 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         ("E", "XF", r"\b(?:ELECTRICAL )?TRANSFORMER\b"),
         ("E", "IT", r"\b(?:NID|DATA PANEL)\b"),
         ("E", "PN", r"\b(?:ELECTRICAL PANEL|PANELBOARD|PANEL)\b"),
+        ("E", "EQ", r"^(?:E )?(?:DEDICATED RECEPTACLE|EQUIPMENT POWER CONNECTION|APPLIANCE OUTLET)$"),
         ("E", "RE", r"\b(?:RECEPTACLE|OUTLET)\b"),
         ("E", "LT", r"\b(?:LIGHT FIXTURE|LUMINAIRE)\b"),
         ("FP", "FR", r"^(?:FP )?(?:FIRE|FIRE SPRINKLER|SPRINKLER) RISER(?: ASSEMBLY)?$"),
-        ("FP", "SP", r"\bSPRINKLER(?: HEAD)?\b"),
+        ("FP", "SP", r"^(?:(?:F|FP|FIRE|UPRIGHT|PENDENT|PENDANT|CONCEALED|SIDEWALL) )*SPRINKLER(?: ?HEAD)?(?: (?:UPRIGHT|PENDENT|PENDANT|CONCEALED|SIDEWALL|[0-9]+))*$"),
     ]
     walls, marks, groups = [], [], {}
     unknown, pictures, overflow = [], {}, 0
@@ -1316,7 +1326,7 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
         point=project(Vec2(e.ocs().to_wcs(e.dxf.insert)))
         if not point:
             continue
-        name=re.sub("[^A-Z0-9]+"," ",e.dxf.name.upper())
+        name=re.sub("[^A-Z0-9]+"," ",e.dxf.name.upper()).strip()
         if fire_reference(name):
             fire_refs.add("Block "+e.dxf.handle+" "+e.dxf.name[:100])
         # Architectural provisions are evidence of coordination demand, not
@@ -1326,6 +1336,16 @@ def trade_geometry(drawing, layout, visible, project, labels, mm_per_point):
                        if re.search(pattern,name)),None)
             if code:
                 mark("M" if code=="PTAC" else "E",code,point,e.dxf.handle,e.dxf.name,"concept")
+                continue
+        if layer.split("-")[0].split("_")[0] in ("FP","F","A","I"):
+            accessory=next((c for c,pattern in [
+                ("FDC","FIRE DEPARTMENT CONNECTION|FDC"),("FCV","(?:FLOOR |ZONE )?CONTROL VALVE(?: ASSEMBLY)?"),
+                ("FWS","(?:WATER )?FLOW SWITCH"),("FTS","TAMPER SWITCH"),
+                ("FTD","TEST AND DRAIN(?: ASSEMBLY)?"),("FPU","FIRE PUMP"),
+                ("FSP","STANDPIPE(?: RISER)?"),("FBF","BACKFLOW PREVENTER")
+            ] if re.fullmatch(r"(?:(?:FP|SPRINKLER) )?(?:"+pattern+r")",name)),None)
+            if accessory and e.dxf.handle and (layer.startswith("F") or name.startswith(("FP ","SPRINKLER ","FIRE ","FDC","STANDPIPE"))):
+                mark("FP",accessory,point,e.dxf.handle,e.dxf.name,"block")
                 continue
         if re.search(r"\b(?:HOLDER|ACCESSORY|CONTROLS?|CABINETS?|SCREEN|PAPER|TAG|CLEARANCE|SIGN|LEGEND|NOTE|COVER|DETAIL|FAUCET|VALVE|PIPING|PIPE)\b",name):
             continue
@@ -1439,7 +1459,7 @@ def building_evidence(drawing, viewport, bounds, unit, mm, visible, project):
         layer = e.dxf.layer.upper()
         if e.dxftype() in ("TEXT", "MTEXT"):
             value = " ".join(text(e).split())
-            if re.search(r"\b(?:AFF|CLG|CLNG|CEILING|SLAB|TOS|FFE|SOFFIT)\b", value, re.I):
+            if re.search(r"\b(?:AFF|CLG|CLNG|CEILING|SLAB|TOS|FFE|FINISHED FLOOR ELEVATION|SOFFIT|PADDING|PAD|Z\s*#?\d+)\b", value, re.I):
                 pos = project(Vec2(e.dxf.insert))
                 if pos:
                     notes.append(dict(handle=e.dxf.handle, point=pos, text=value[:180]))

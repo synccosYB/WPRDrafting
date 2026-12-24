@@ -1,5 +1,5 @@
 import {trades} from './architecture.ts';
-import {acceptable,boreMm,fields,operatingFlowLabel,inputs,roomDecision,type Study,type Field} from './engineering.ts';
+import {planDrop,acceptable,boreMm,fields,resolveStudies,inputs,roomDecision,type Study,type Field} from './engineering.ts';
 import type {assemble} from './dwg-building.ts';
 import type {DraftStage} from './trade-drawing.ts';
 
@@ -8,25 +8,31 @@ type Level=ReturnType<typeof assemble>['levels'][number];
 // One calculation per room and discipline, even when several services visit
 // the same device. A room load is never copied onto each downstream branch.
 export function sizingSchedule(level:Level,drawings:DraftStage[],studies:Study[]){
-  const viewport=level.source.geometry?.viewport;
-  const latest=new Map<string,Study>();
-  for(const s of studies)if(s.viewport===viewport&&s.version>(latest.get(s.handle)?.version??0))latest.set(s.handle,s);
+  const resolve=resolveStudies(level,studies);
   const seen=new Set<string>();
   return level.spaces.flatMap(room=>{
     const handle=room.handles[0];
     if(!handle||seen.has(handle)||room.kind)return [];
     seen.add(handle);
-    const study=latest.get(handle);
-    const decisions=roomDecision(level,room,study);
+    const {study,shared,conflicts,own}=resolve(room);
+    const decisions=roomDecision(level,room,study,shared);
     return decisions.flatMap((r,i)=>{
       const trade=trades[i]!,sheet=drawings[i];
       const owned=new Set(level.assignments.filter(a=>a.owner===handle&&a.trade===trade&&!a.held).map(a=>a.handle));
       const terminals=sheet?.connections.terminals.filter(t=>owned.has(t.cad))??[];
-      const entered=fields[i]!.some(k=>study?.basis.values[k]!==undefined);
-      if(!owned.size&&!room.requirements[i]!.candidates.length&&!entered)return [];
+      const concepts=new Set(room.requirements[i]!.concepts);
+      const applicable=fields[i]!;
+      if(i===0&&!owned.size&&!concepts.size&&!room.water&&!room.requirements[i]!.candidates.length&&
+         !applicable.some(k=>own?.basis.values[k]!==undefined))return [];
       const holds=new Set([...r.reasons,...r.missing]);
       const values:Record<string,number>={};
-      const v=study?.basis.values??{};
+      const v=r.effective;
+      if(r.automatic.includes('bore')&&v.other===undefined)holds.add('Confirm additional fixture units before using the calculated bore');
+      if(concepts.size)holds.add('Review proposed devices and connection points');
+      if(concepts.size&&!r.geometryHeld)values['Concepts for review']=concepts.size;
+      for(const k of conflicts)if(applicable.includes(k))holds.add('Resolve conflicting shared criteria · '+inputs[k]);
+      if(trade==='P'&&sheet?.plumbing?.groups.some(group=>group.rows.some(row=>row.owner===handle&&row.checks.length)))
+        holds.add('Review the plumbing connection schedule');
       if(!sheet)holds.add('Resolve missing or ambiguous sheet symbols');
       if(!terminals.length)holds.add('Confirm physical terminals and room ownership');
       if(sheet?.connections.outside.some(h=>owned.has(h)))holds.add('Review devices outside routing scope');
@@ -47,7 +53,7 @@ export function sizingSchedule(level:Level,drawings:DraftStage[],studies:Study[]
           holds.add(id+' · trace every terminal to a verified source');
           continue;
         }
-        if(!r.proposal||!study)continue;
+        if(r.geometryHeld)continue;
         const length=Math.max(...group.map(t=>t.lengthMm!));
         values[id+' · longest plan run · m']=length/1000;
         if(id==='P-SAN'||id==='P-STORM'){
@@ -58,23 +64,22 @@ export function sizingSchedule(level:Level,drawings:DraftStage[],studies:Study[]
           const flow=need(id==='M-RETURN'?'returnAir':'exhaustAir'),speed=need('ductSpeed');
           if(flow&&speed)values[id+' · room equivalent round duct · mm']=Math.ceil(boreMm(flow,speed));
         }
-        if(id==='E'||id==='E-POWER'){
+        if(id==='E'||id==='E-POWER'||id==='E-EQUIP'){
           const rate=need('dropRate'),limit=need('dropLimit');
-          if(rate&&limit){
+          const rating=need('rating'),volts=need('volts');
+          if(rate&&limit&&rating&&volts){
             // Cable schedule coefficient includes phase configuration. Use the
             // entered usable circuit rating, never divide a room load evenly.
-            const drop=rate*v.rating!*length/1e6;
+            const drop=planDrop(rate,rating,length);
             values[id+' · plan drop at usable rating · V']=drop;
-            const percent=100*drop/v.volts!;
+            const percent=100*drop/volts;
             values[id+' · plan drop · %']=percent;
             if(percent>limit)holds.add(id+' · review cable size or shorten run');
           }
         }
         if(id==='FP'){
-          const speed=need('fireSpeed');
-          const flow=r.output[operatingFlowLabel]!;
-          if(speed)values['Operating group minimum bore by velocity · mm']=Math.ceil(boreMm(flow/60,speed));
-          if(group.length<r.points.length)holds.add('Compare installed head count with the proposed grid');
+          need('fireSpeed');
+          if(group.length<r.layoutPoints.length)holds.add('Compare installed head count with the proposed grid');
         }
       }
       if(Object.values(values).some(n=>!Number.isFinite(n)||n>Number.MAX_SAFE_INTEGER)){
@@ -82,8 +87,10 @@ export function sizingSchedule(level:Level,drawings:DraftStage[],studies:Study[]
         for(const key of Object.keys(values))delete values[key];
       }
       return [{trade,handle,room:[room.number,room.name].filter(Boolean).join(' '),
-        revision:study?.version??0,reference:study?.basis.reference??'',
-        checks:[...holds],values:{...(r.proposal?.values??{}),...values}}];
+        revision:own?.version??0,reference:study?.basis.reference??'',
+        automatic:r.automatic.map(k=>inputs[k]),shared:r.shared.map(k=>inputs[k]),
+        calculated:r.calculated,
+        checks:[...holds],values:{...(r.geometryHeld?{}:r.output),...values}}];
     });
   });
 }

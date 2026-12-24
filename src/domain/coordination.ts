@@ -1,3 +1,4 @@
+import {sameEvidence} from './plan-measurements.ts';
 import { quantizeMm } from './calibration.ts';
 import { gridToleranceMm } from './grid-alignment.ts';
 import type { SavedBuildingSnapshot } from './saved-building.ts';
@@ -6,7 +7,12 @@ export type Evidence = { valueMm: number; checkMm: number; source: string; check
 export type EnvelopeKind = 'structure' | 'shaft' | 'slab' | 'opening' | 'equipment' | 'clearance-zone';
 export type Envelope = { kind: EnvelopeKind; padding: [Evidence, Evidence, Evidence] };
 export type Endpoint = { key: string; vertex: number };
+export type PenetrationDecision={
+  key:string;state:'pending'|'accepted'|'rejected';submittedBy:string;reviewedBy?:string;
+  opening:[Evidence,Evidence];sleeve?:[Evidence,Evidence];detail:string;firestop:string;review?:string;
+};
 export type CoordinationDraft = {
+  penetrations?:PenetrationDecision[];
   datums: { floorId: string; evidence: Evidence }[];
   elevations: { key: string; vertices: Evidence[]; envelope?: Envelope }[];
   links: { from: Endpoint; to: Endpoint }[];
@@ -14,9 +20,9 @@ export type CoordinationDraft = {
 export type CoordinationRevision = { version: number; sourceSnapshotKey: string; draft: CoordinationDraft };
 export const emptyCoordination = (): CoordinationDraft => ({datums: [], elevations: [], links: []});
 
-function verify(e: Evidence) {
+export function verify(e: Evidence) {
   const source = e.source.trim().toLowerCase(), checkSource = e.checkSource.trim().toLowerCase();
-  if (!source || !checkSource || source === checkSource) throw new RangeError('Provide two distinct independent evidence references.');
+  if (!source || !checkSource || sameEvidence(source,checkSource)) throw new RangeError('Provide two distinct independent evidence references.');
   if (!Number.isFinite(e.valueMm) || !Number.isFinite(e.checkMm) ||
       Math.abs(e.valueMm)>100_000_000 || Math.abs(e.checkMm)>100_000_000 ||
       Math.abs(e.valueMm-e.checkMm)>gridToleranceMm)
@@ -45,16 +51,19 @@ function box(points: Point3[], padding: [number,number,number]): Box {
 }
 // Closed segment against a conservative, axis-aligned envelope. Include touching
 // and the 2 mm uncertainty band. Openings/shafts never imply automatic clearance.
-function hits(a:Point3,b:Point3,bounds:Box) {
+export function clipBox(a:Point3,b:Point3,bounds:Box,margin:number) {
   let low=0, high=1;
   for(const axis of axes) {
-    const v=b[axis]-a[axis], min=bounds.min[axis]-gridToleranceMm, max=bounds.max[axis]+gridToleranceMm;
-    if(v===0) { if(a[axis]<min || a[axis]>max) return false; continue; }
+    const v=b[axis]-a[axis], min=bounds.min[axis]-margin, max=bounds.max[axis]+margin;
+    if(v===0) { if(a[axis]<min || a[axis]>max) return null; continue; }
     const p=(min-a[axis])/v, q=(max-a[axis])/v;
     low=Math.max(low,Math.min(p,q)); high=Math.min(high,Math.max(p,q));
-    if(low>high) return false;
+    if(low>high) return null;
   }
-  return true;
+  return {low,high};
+}
+export function hits(a:Point3,b:Point3,bounds:Box){
+  return clipBox(a,b,bounds,gridToleranceMm)!==null;
 }
 function length3(points: Point3[]) {
   return quantizeMm(points.slice(1).reduce((sum,p,i)=>{const q=points[i]!; return sum+Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z)},0));
@@ -71,7 +80,18 @@ export function coordinatedBuilding(snapshot: SavedBuildingSnapshot, record: Coo
     verify(d.evidence);
   }
   const known = new Map(snapshot.floors.flatMap(f=>f.objects.map(o=>[o.key,o] as const)));
+  const assigned=new Set<string>();
+  function reserve(measurement:Evidence){
+    for(const value of [measurement.source,measurement.checkSource]){
+      const ref=value.trim().toLowerCase();
+      if(!ref.includes(' · annotation '))continue;
+      if(assigned.has(ref))throw new RangeError('This plan annotation was already assigned. Check its object and vertex.');
+      assigned.add(ref);
+    }
+  }
+  for(const d of draft.datums)reserve(d.evidence);
   for(const e of draft.elevations) {
+    for(const measurement of [...e.vertices,...(e.envelope?.padding??[])])reserve(measurement);
     const o=known.get(e.key);
     if(!o?.points?.length || !datums.has(o.floorId)) throw new RangeError('Object needs a registered floor and verified floor datum first.');
     if(e.vertices.length!==o.points.length) throw new RangeError('Verify every saved vertex; the vertex count must match.');
@@ -133,3 +153,32 @@ export function coordinatedBuilding(snapshot: SavedBuildingSnapshot, record: Coo
     links,schedule};
 }
 export type CoordinatedBuilding = ReturnType<typeof coordinatedBuilding>;
+
+export function validServicePadding(e:Evidence|undefined){
+  return !!e&&Math.min(quantizeMm(e.valueMm),quantizeMm(e.checkMm))>0;
+}
+export function missingMeasurements(model:CoordinatedBuilding){
+  const items:{label:string;floorId:string;key?:string;fields:string[];service:boolean}[]=[];
+  const elevations=new Map(model.coordination.draft.elevations.map(e=>[e.key,e]));
+  for(const floor of model.floors){
+    if(floor.floorElevationMm===null){
+      items.push({label:floor.name+' · Floor datum',floorId:floor.floorId,fields:['Absolute Z'],service:false});
+      continue;
+    }
+    for(const o of floor.objects){
+      const service=['pipe','duct'].includes(o.object.kind);
+      if(!service&&o.object.kind==='note'&&!o.envelope)continue;
+      const entry=elevations.get(o.key);
+      const fields:string[]=[];
+      if(!entry)o.points?.forEach((p,i)=>fields.push('Z '+(i+1)+' · XY '+p.x+', '+p.y));
+      for(const [i,axis] of ['X','Y','Z'].entries()){
+        const pad=entry?.envelope?.padding[i];
+        if(!pad||(service&&!validServicePadding(pad)))
+          fields.push('Padding '+axis);
+      }
+      if(fields.length)items.push({label:[floor.name,o.object.discipline,o.object.label,o.object.id].filter(Boolean).join(' / '),
+        floorId:floor.floorId,key:o.key,fields,service});
+    }
+  }
+  return items;
+}

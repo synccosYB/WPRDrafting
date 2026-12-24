@@ -1,9 +1,13 @@
+import {fireColors} from '../../../src/domain/fire-design.ts';
+import {electricalColors} from '../../../src/domain/electrical-design.ts';
+import {airColors} from '../../../src/domain/mechanical-design.ts';
+import {plumbingColors,plumbingLine} from '../../../src/domain/plumbing-design.ts';
 import {coordinationStatus} from '../../../src/domain/route-coordination.ts';
 import {SymbolReview} from './symbol-review.tsx';
 import {TradeProgress} from './building-run.tsx';
 import {generateView} from './generate-view.ts';
 import {Engineering} from './engineering.tsx';
-import type {Study} from '../../../src/domain/engineering.ts';
+import {resolveStudies,type Study} from '../../../src/domain/engineering.ts';
 import {BuildingIntelligence} from './building-intelligence.tsx';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
@@ -165,7 +169,9 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
   const {failed,unknown,checked}=level.review;
   const generated=set?.drawings.filter(Boolean).length??0;
   const paths=set?.drawings.reduce((n,d)=>n+(d?.plan.checks.length??0),0)??0;
-  const connectionHolds=set?.drawings.some(d=>d&&(d.services.some(s=>!s.sources)||d.connections.outside.length||d.connections.terminals.some(t=>!t.linked)));
+  const connectionHolds=set?.drawings.some(d=>d&&(d.fire?.held||d.electrical?.held||d.mechanical?.held||d.plumbing?.held||d.services.some(s=>!s.sources)||d.connections.outside.length||d.connections.terminals.some(t=>!t.linked)));
+  const engineeringPanel=useRef<HTMLDetailsElement>(null);
+  const [initialTrade,startTrade]=useState(0);
   const [selected,selectRoom]=useState('');
   const room=selected?level.spaces.find(r=>r.handles[0]===selected):undefined;
   const pending=set?.schedule?.filter(row=>row.checks.length).length??0;
@@ -254,15 +260,15 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
         {coordination.moved.map((path,i)=><p key={i}>{path}</p>)}
       </details>}
     </details>}
-    {set&&<details className="panel"  style={{overflowWrap:'anywhere'}}>
-      <summary>Engineering · {set.schedule?.length?pending+' room and discipline checks held':'Confirm room assignments'}</summary>
+    {set&&<details ref={engineeringPanel} className="panel"  style={{overflowWrap:'anywhere'}}>
+      <summary>Engineering · {set.schedule?.length?(set.schedule.filter(r=>r.calculated).length+' calculated · '+pending+' need review'):'Confirm room assignments'}</summary>
       <p>Choose a room to enter its design basis. Saving recalculates all four sheets. Plan lengths exclude vertical runs and allowances.</p>
       <label>Room <select style={{maxWidth:'100%'}} value={selected} onChange={e=>selectRoom(e.target.value)}>
         <option value="">Select a room</option>
         {level.spaces.filter(r=>!r.kind&&r.handles[0]&&level.spaces.filter(x=>x.handles[0]===r.handles[0]).length===1)
           .map(r=><option key={r.handles[0]} value={r.handles[0]}>{r.number} {r.name} · {r.handles[0]}</option>)}
       </select></label>
-      {room&&<div onChangeCapture={()=>{editing.current=true}}><Engineering key={selected} level={level} room={room} path={path} source={answers.source}
+      {room&&<div onChangeCapture={()=>{editing.current=true}}><Engineering resolve={resolveStudies(level,set.studies??[])} initialTrade={initialTrade} key={selected+'-'+initialTrade} level={level} room={room} path={path} source={answers.source}
         canEdit={answers.canEdit} saved={set.studies?.find(s=>s.handle===selected)}
         onSave={s=>{editing.current=false;onStudy(s);finish(undefined);fail('');retry(n=>n+1)}}/></div>}
     </details>}
@@ -271,21 +277,62 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
     <div className="drafts-grid">
       {set?<div className="draft-cards" ref={cards} tabIndex={-1} style={{scrollMarginTop:80}}>{disciplines.map((name,i)=>{
         const item=set.drawings[i];
+        const schedule=item?.fire??item?.electrical??item?.mechanical;
+        const label=item?.fire?'Fire protection':item?.electrical?'Electrical':'HVAC';
         return <article key={name} className="draft-card" aria-label={name+' sheet'}>
           <header><h3>{name}</h3>{item?<span className={'chip '+('warning')}>{item.plan.checks.length?count(item.plan.checks.length,'path')+' to check':'Review connections'}</span>:<span className="chip">Not drawn</span>}</header>
           {item?<>
             <button className="draft-image" aria-label={'Enlarge the '+name+' sheet'} onClick={()=>{enlarge(i);dialog.current?.showModal()}}><img alt={item.plan.routing.name+' automatic sheet'} src={svgUrl(item.plan.svg)}/></button>
             <p>{item.summary}. {item.assigned} of {item.physical} CAD blocks matched to a room.</p>
-            {item.services.map(s=>{
+            {schedule&&<details style={{overflowWrap:'anywhere'}}>
+              <summary>{label} · {schedule.rows.length} entries · {schedule.held} to check</summary>
+              <p>{item.fire?'Preliminary velocity sizing for traced heads only. Confirm hazard, obstructions and full hydraulic calculations.':item.electrical?'Proposed circuits use connected loads. Panel totals include reconciled rooms only. Check protection and vertical runs.':'Arrows show airflow. Plan lengths exclude vertical runs. Diameters are velocity minimums.'}</p>
+              {schedule.services.map(s=><div key={s.id} style={{color:(item.fire?fireColors:item.electrical?electricalColors:airColors)[s.id]}}>{s.name} · {s.metres} m</div>)}
+              {schedule.rows.map(row=><details key={row.owner??row.name}>
+                <summary>{row.name} · {row.checks.length?row.checks.length+' checks':'Review sizing'}</summary>
+                {row.values.map((v,j)=><div key={j}>{v}</div>)}
+                {!!row.checks.length&&<ul>{row.checks.map(c=><li key={c}>{c}</li>)}</ul>}
+                {row.owner&&<button type="button" className="secondary" onClick={()=>{
+                  if(!editing.current){startTrade(item.fire?3:item.electrical?2:1);selectRoom(row.owner!)}
+                  else fail('Save your changes before switching rooms.');
+                  if(engineeringPanel.current){
+                    engineeringPanel.current.open=true;
+                    engineeringPanel.current.scrollIntoView({block:'start'});
+                  }
+                }}>Review {label} inputs</button>}
+              </details>)}
+            </details>}
+            {item.plumbing?<details style={{overflowWrap:'anywhere'}}>
+              <summary>Plumbing connections · {item.plumbing.terminals} required · {item.plumbing.held} to check</summary>
+              <p>Arrows show proposed direction. Lengths count shared segments once per service and exclude vertical runs. Check sizes and elevations in Engineering.</p>
+              {item.plumbing.groups.map(group=><details key={group.id}>
+                <summary><strong style={{color:plumbingColors[group.id]}}>{group.name}</strong> · {(group.uniqueMm/1000).toFixed(2)} m · {group.rows.filter(r=>r.traced).length}/{group.rows.length} traced</summary>
+                {group.stacks.map(stack=><p key={stack}>{stack}</p>)}
+                {group.rows.map(row=><details key={row.handle}>
+                  <summary>{plumbingLine(group,row)} · {row.checks.length?'Check':'Review'}</summary>
+                  {row.reference&&<p>{row.reference}</p>}
+                  {!!row.checks.length&&<ul>{row.checks.map(reason=><li key={reason}>{reason}</li>)}</ul>}
+                  {row.owner&&<button type="button" className="secondary" onClick={()=>{
+                    startTrade(0);selectRoom(row.owner!);
+                    if(engineeringPanel.current){
+                      engineeringPanel.current.open=true;
+                      engineeringPanel.current.scrollIntoView({block:'start'});
+                    }
+                  }}>Review room inputs</button>}
+                </details>)}
+              </details>)}
+            </details>:item.services.map(s=>{
               const {gaps,total}=s;
               return <p key={s.id}><strong>{s.name}</strong> · {s.paths} paths · {total-gaps}/{total} CAD terminals traced
                 <br/>{!s.sources?'Locate the '+s.source:s.sources>1&&gaps?'Confirm which '+s.source+' serves each terminal':gaps?'Review route gaps':'Verify assignments and sizing'}</p>;
             })}
-            <details style={{overflowWrap:'anywhere'}}><summary>Room sizing · {set.schedule?.filter(r=>r.trade===item.plan.trade&&!r.checks.length).length??0} proposals for review</summary>
+            <details style={{overflowWrap:'anywhere'}}><summary>Room sizing · {set.schedule?.filter(r=>r.trade===item.plan.trade&&r.calculated).length??0} calculated · {set.schedule?.filter(r=>r.trade===item.plan.trade&&r.checks.length).length??0} need review</summary>
               <p>Room estimates only. Verify actual routing, elevations and shared mains.</p>
               {set.schedule?.filter(r=>r.trade===item.plan.trade).map(r=><details key={r.handle}>
                 <summary>{r.room} · {r.handle} · {r.checks.length?'Held':'Review'} · R{r.revision}</summary>
                 <p>{r.reference||'Enter a design basis'}</p>
+                {!!r.automatic.length&&<p>Calculated inputs · {r.automatic.join(' · ')}</p>}
+                {!!r.shared.length&&<p>Shared criteria · {r.shared.join(' · ')}</p>}
                 {!!r.checks.length&&<p>{r.checks.join(' · ')}</p>}
                 {Object.entries(r.values).map(([k,n])=><div key={k}>{k} <strong>{Number(n.toPrecision(7))}</strong></div>)}
               </details>)}

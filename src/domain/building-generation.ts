@@ -1,3 +1,5 @@
+import {engineeringReview} from './engineering-review.ts';
+import {checkpointPasses,minimumAcceptancePoints} from './plan-acceptance.ts';
 import {coordinationStatus} from './route-coordination.ts';
 import {disciplines,type Grid,type Sheet} from './architecture.ts';
 import type {DraftPackage} from './trade-drawing.ts';
@@ -41,13 +43,12 @@ export function buildingSources(sheets:Sheet[],floors:BuildingFloor[]){
 }
 
 export function describeDraft(set:DraftPackage){
-  if(set.drawings.length!==disciplines.length||set.checked<3||!Number.isFinite(set.maxError)||
-     set.maxError>gridToleranceMm)throw Error('Recheck three dimensions within '+gridToleranceMm+' mm.');
+  if(set.drawings.length!==disciplines.length||!Number.isInteger(set.checked)||set.checked<minimumAcceptancePoints||!checkpointPasses(set.maxError))throw Error('Recheck three dimensions within '+gridToleranceMm+' mm.');
   const missing=disciplines.filter((_,i)=>!set.drawings[i]);
-  return {design:set.design?.message,count:disciplines.length-missing.length,missing,revision:set.revision,
+  return {audit:engineeringReview(set),design:set.design?.message,count:disciplines.length-missing.length,missing,revision:set.revision,
     coordinationStatus:coordinationStatus(set.coordination),conflicts:set.coordination.contacts.length,incomplete:set.coordination.incomplete,
     paths:set.drawings.reduce((n,d)=>n+(d?.plan.checks.length??0),0),
-    engineering:set.schedule?.filter(s=>s.checks.length).length??0};
+    calculated:set.schedule?.filter(s=>s.calculated).length??0,engineering:set.schedule?.filter(s=>s.checks.length).length??0};
 }
 
 // Keep secondary details available for inspection, but do not count them as floors.

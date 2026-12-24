@@ -1,6 +1,6 @@
 import {trades} from './architecture.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
-import {pathIsClear,clearPath,entryKey,routeNetworks,type Answers,type PreviewPoints} from './trade-routing.ts';
+import {systems,pathIsClear,clearPath,entryKey,routeNetworks,type Answers,type PreviewPoints} from './trade-routing.ts';
 import type {Geometry,XY} from './trade-drawing.ts';
 
 type Trade=typeof trades[number];
@@ -8,7 +8,7 @@ type Segment=[XY,XY];
 type Network=ReturnType<typeof routeNetworks>[number];
 type Run={trade:Trade;id:string;b:Network['route']['branches'][number]};
 type Contact={review?:string;key:string;pair:[Trade,Trade];paths:string[];point:XY;gapMm:number};
-type CoordinationSummary={contacts:Contact[];moved:string[];incomplete:boolean;reason?:string;before?:number;limited?:boolean};
+type CoordinationSummary={attempts?:number;contacts:Contact[];moved:string[];incomplete:boolean;reason?:string;before?:number;limited?:boolean};
 
 export function coordinationStatus(s:CoordinationSummary){
   const final=s.contacts.length;
@@ -43,7 +43,7 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
   const summary:CoordinationSummary={contacts,moved,incomplete:false};
   const scale=g.mmPerPoint;
   const spans=runs.flatMap(segments);
-  if(new Set(runs.map(r=>r.trade)).size<2)return {sheets,summary};
+
   const ambiguous=trades.some(t=>{
     const marks=g.marks.filter(m=>m.trade===t);
     return marks.length!==new Set(marks.map(m=>m.handle)).size;
@@ -63,25 +63,32 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
     return holdAll('Check floor scale and route geometry.');
   if(spans.length>3500)return holdAll('Split this view. More than 3,500 route segments need review.');
 
+  if(new Set(runs.map(r=>r.trade)).size<2)return {sheets,summary};
   // Count with the same service identities and tolerance used for final
   // markers. Do not leave holds from the original geometry on solved paths.
   const initial=registerContacts(runs,scale,false);
   if(!initial.incomplete)summary.before=initial.contacts.length;
+  if(initial.incomplete)return holdAll('Split this view to verify all cross-trade contacts.');
+  const baseline=runs.map(r=>r.b.points);
+  let selected=baseline,best=initial.contacts.length;
+  const limits={steps:30000000,searches:32};
+  const attempts=new Set<string>();
+  const fixedReasons=new Map<string,string>();
+  function trial(priority:string[],reverse:boolean){
   const originals=new Map<Run,XY[]>();
   const index=new Map(runs.map(r=>[r,segments(r)] as const));
-  const limits={steps:30000000,searches:32};
-  const priority=['E','FP','M','P'];
-  const fixedReasons=new Map<string,string>();
+
   const eligible=runs.filter(run=>{
     const {id,b}=run;
     const key=entryKey(id,b.from,b.to);
     const reason=answers[key]||preview[key]||b.approvedOpening?'Keep the reviewed entry fixed.':
-      ['P-SAN','P-STORM','P-VENT'].includes(id)?'Check drainage or vent elevations before changing this path.':
+      systems[id]?.gravity||id==='P-VENT'||id==='P-DW'?'Check drainage or vent elevations before changing this path.':
       b.crossings.length||b.nearWallMm!==undefined||b.interiorHold||b.wallEnds?.length?
         'Review wall contacts and terminal locations.':'';
     if(reason)fixedReasons.set(label(run),reason);
     return !reason;
   });
+  if(reverse)eligible.reverse();
   let count=spans.length;
   const restricted:Segment[]=(g.building?.restrictions??[]).map(r=>[r.start,r.end]);
   const fixed=[...g.walls,...restricted];
@@ -126,18 +133,35 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
     if(!changed||limits.steps<=0)break;
   }
 
-  // A grouping change on a shared trunk must not increase the final
-  // register. Roll back speculative moves if verification cannot finish.
   const after=originals.size?registerContacts(runs,scale,false):initial;
-  if(after.incomplete||(!initial.incomplete&&after.contacts.length>initial.contacts.length)){
-    for(const [run,points] of originals)run.b.points=points;
-    originals.clear();
+  if(!after.incomplete&&after.contacts.length<best){
+    selected=runs.map(r=>r.b.points);
+    best=after.contacts.length;
   }
-  for(const run of originals.keys()){
-    run.b.alternative='Automatic coordination detour';
-    moved.push(label(run));
+  runs.forEach((r,i)=>{r.b.points=baseline[i]!});
   }
+  // Each trial starts with the same generated geometry and reviewed answers.
+  // Only the winning paths reach sizing, service tracing, diagrams and exports.
+  const order=['E','FP','M','P'];
+  for(let i=0;i<order.length&&best>0&&limits.steps>0;i++){
+    const priority=order.slice(i).concat(order.slice(0,i));
+    const key=priority.filter(t=>runs.some(r=>r.trade===t)).join('/');
+    if(attempts.has(key))continue;
+    attempts.add(key);
+    trial(priority,i%2===1);
+  }
+  summary.attempts=attempts.size;
+  runs.forEach((r,i)=>{r.b.points=selected[i]!});
   const result=registerContacts(runs,scale);
+  if(result.incomplete||result.contacts.length!==best){
+    runs.forEach((r,i)=>{r.b.points=baseline[i]!});
+    return holdAll('Recheck the complete route set before accepting detours.');
+  }
+  runs.forEach((run,i)=>{
+    if(run.b.points===baseline[i])return;
+    run.b.alternative='Automatic coordination detour';
+    if(!moved.includes(label(run)))moved.push(label(run));
+  });
   summary.limited=!!summary.limited||limits.steps<=0||limits.searches===0;
   for(const c of result.contacts){
     const reasons=new Set(c.paths.map(path=>fixedReasons.get(path)).filter(Boolean));
@@ -159,7 +183,18 @@ function reroute(points:XY[],hits:Segment[][],obstacles:Segment[],adjacent:Segme
   g:Geometry,limits:{steps:number;searches:number}):XY[]|undefined{
   const scale=g.mmPerPoint;
   const windows:[number,number][]=[[0,points.length-1]];
-  if(points.length>2)hits.forEach((row,i)=>{if(row.length)windows.push([i,i+1])});
+  if(points.length>2){
+    const blocked=hits.flatMap((row,i)=>row.length?[i]:[]);
+    const first=blocked[0],last=blocked.at(-1);
+    const addWindow=(start:number,end:number)=>{
+      if(!windows.some(([a,b])=>a===start&&b===end))windows.push([start,end]);
+    };
+    if(first!==undefined&&last!==undefined){
+      addWindow(first,last+1);
+      addWindow(Math.max(0,first-1),Math.min(points.length-1,last+2));
+      for(const i of blocked)addWindow(i,i+1);
+    }
+  }
   const length=(path:XY[])=>path.slice(1).reduce((n,p,i)=>n+gap(path[i]!,p),0);
   const originalLength=length(points);
   for(const [start,end] of windows){

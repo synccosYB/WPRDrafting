@@ -26,10 +26,15 @@ type SaveRequest = Readonly<{
 }>;
 
 export async function saveRevision(db: Database, actorId: string, floorId: string, request: SaveRequest, ai?: AiRuntime) {
+  return db.transaction(tx=>saveRevisionInTransaction(tx,actorId,floorId,request,ai));
+}
+
+type RevisionTx=Parameters<Parameters<Database['transaction']>[0]>[0];
+export async function saveRevisionInTransaction(tx:RevisionTx,actorId:string,floorId:string,request:SaveRequest,ai?:AiRuntime){
   const actor = actorId.toLowerCase();
   const floorKey = floorId.toLowerCase();
   const requestId = request.requestId.toLowerCase();
-  return db.transaction(async (tx) => {
+
     const payload = JSON.stringify({
       action: 'saveRevision', floorId: floorKey, baseRevision: request.baseRevision,
       mappingVersion: request.mappingVersion, riserDraftId:request.riserDraftId, plotVersionId: request.plotVersionId, packageVersion: request.packageVersion, setupCalibrationId: request.setupCalibrationId, edits: request.edits, aiReview: request.aiReview,
@@ -129,5 +134,4 @@ export async function saveRevision(db: Database, actorId: string, floorId: strin
       requestId, actorId: actor, payloadHash: fingerprint.hash, result: saved,
     });
     return saved;
-  });
 }

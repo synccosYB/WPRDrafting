@@ -1,5 +1,6 @@
+import {matchFireGrid} from './fire-grid.ts';
 import {inside,type assemble} from './dwg-building.ts';
-import {engineering,type Study} from './engineering.ts';
+import {engineering,lightingCountLabel,resolveStudies,type Study} from './engineering.ts';
 import {trades} from './architecture.ts';
 import {systems} from './trade-routing.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
@@ -41,6 +42,7 @@ function bays(g:Geometry):Zone[]{
 }
 
 export function designFloor(level:Level,g:Geometry,studies:Study[]){
+  const resolve=resolveStudies(level,studies);
   const s=g.mmPerPoint;
   const zones:Zone[]=[],seen=new Set<string>();
   let held=level.coverage.skipped;
@@ -70,6 +72,7 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
     seeds.get(m.handle)===m.source&&['LT','SA','EX','SP'].includes(m.code)));
   const obstacles=[...g.walls,...(level.source.geometry?.building?.restrictions??[]).map(r=>[r.start,r.end] as [XY,XY])];
   const owned=new Map(level.assignments.map(a=>[a.handle,a.owner]));
+  const controlZones=new Map<string,string>();
   const counts=trades.map(()=>0);
   const anchors:{zone:Zone;points:XY[]}[]=[];
   let budget=15000000;
@@ -118,22 +121,55 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
     const need=(trade:string,code:string,options=perimeter)=>{
       if(!local.some(m=>m.trade===trade&&m.code===code))place(trade,code,z,options);
     };
-    const study=studies.find(t=>t.viewport===level.source.geometry?.viewport&&t.handle===z.room?.handles[0]);
-    const heads=study&&z.room?engineering(level,z.room,study.basis).reviews[3]?.points:undefined;
-    if(!local.some(m=>m.trade==='FP'&&m.code==='SP')){
-      if(heads?.length)for(const p of heads)place('FP','SP',z,clear(p)?[p]:[]);
-      else need('FP','SP',center);
+    if(/\bROOF\b/i.test(z.name)&&!/equipment|mechanical|stair|access|bulkhead/i.test(z.name)){
+      need('P','RD',center);
+      continue;
     }
+    const study=z.room?resolve(z.room).study:undefined;
+    const reviews=study&&z.room?engineering(level,z.room,study.basis).reviews:undefined;
+    const heads=reviews?.[3]?.layoutPoints;
+    const existingHeads=local.filter(m=>m.trade==='FP'&&m.code==='SP');
+    if(heads?.length){
+      const grid=matchFireGrid(heads,existingHeads,s);
+      if(grid.checks.size)held++;
+      else for(const p of grid.missing)place('FP','SP',z,clear(p)?[p]:[]);
+    }else if(!existingHeads.length)need('FP','SP',center);
+    if(study?.basis.values.returnFlow&&(wet||kitchen||local.some(m=>m.code==='WH')))
+      need('P','HR');
     if(wet)need('P','WC');
-    if(wet||kitchen)need('P','SK');
-    if(/laundry/i.test(z.name))need('P','WM');
+    if(wet||kitchen||/janitor|mop sink/i.test(z.name))need('P','SK');
+    if(/laundry|washer|\bW\/D\b/i.test(z.name))need('P','WM');
+    if(/dishwasher/i.test(z.name))need('P','DW');
+    if(/floor drain|shower room/i.test(z.name))need('P','DR');
     if(/bath/i.test(z.name)&&!local.some(m=>m.code==='TB'))need('P','SH');
-    if(exhaust)need('M','EX',center);
-    else if(!local.some(m=>['FC','PTAC'].includes(m.code))){
-      need('M','SA',center);need('M','RA');
+    const distribute=(trade:string,code:string,count:number)=>{
+      const existing=local.filter(m=>m.trade===trade&&m.code===code).length;
+      if(count>points.length)held++;
+      for(let n=existing;n<Math.min(count,points.length);n++){
+        const before=marks.length;
+        const outlets=marks.filter(m=>m.code===code&&contains(m.point,true));
+        const options=outlets.length?center.map(p=>({p,gap:Math.min(...outlets.map(m=>distance(p,m.point)))}))
+          .sort((a,b)=>b.gap-a.gap).map(a=>a.p):center;
+        place(trade,code,z,options);
+        if(marks.length===before)break;
+      }
+    };
+    if(exhaust||study?.basis.values.exhaustAir)need('M','EX',center);
+    if(!local.some(m=>['FC','PTAC'].includes(m.code))&&(!exhaust||reviews?.[1]?.output['Sensible supply · L/s'])){
+      distribute('M','SA',reviews?.[1]?.output['Minimum supply diffusers']??1);
+      if(!exhaust)need('M','RA');
     }
-    need('E','LT',center);
+    distribute('E','LT',reviews?.[2]?.output[lightingCountLabel]??1);
     need('E','RE');
+    need('E','SW');
+    if(study?.basis.values.equipmentWatts)need('E','EQ');
+    if(owner&&!z.room?.flags.length){
+      for(const m of marks)if(m.trade==='E'&&(m.code==='SW'||m.code==='LT')&&
+        (m.design?contains(m.point):level.assignments.some(a=>a.handle===m.handle&&!a.held&&a.owner===owner))){
+        const previous=controlZones.get(m.handle);
+        controlZones.set(m.handle,previous===undefined||previous===owner?owner:'');
+      }
+    }
 
   }
   // Resolve upstream dependencies (panel -> feeder, riser -> service)
@@ -141,9 +177,14 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
   anchors.sort((a,b)=>Number(utility.test(b.zone.name))-Number(utility.test(a.zone.name)));
   for(const [id,system] of Object.entries(systems)){
     const trade=id.split('-')[0]!,root=system.root;
-    if(!root||marks.some(m=>m.trade===trade&&m.code===root)||
+    if(!root||system.verticalOf||root==='OA'||root==='EA'||id==='P-DW'||marks.some(m=>m.trade===trade&&m.code===root)||
       !marks.some(m=>m.trade===trade&&system.codes.includes(m.code)))continue;
-    const anchor=anchors.find(a=>a.points.some(free));
+    const candidates=anchors.filter(a=>a.points.some(free)&&
+      (!/\bROOF\b/i.test(a.zone.name)||root==='ST'));
+    const demand=marks.filter(m=>m.trade===trade&&system.codes.includes(m.code));
+    const near=(a:typeof anchors[number])=>demand.reduce((d,m)=>d+distance(m.point,a.points[0]!),0);
+    const anchor=trade==='P'||trade==='M'?candidates.sort((a,b)=>Number(utility.test(b.zone.name))-Number(utility.test(a.zone.name))||
+      near(a)-near(b))[0]:candidates[0];
     if(anchor)place(trade,root,anchor.zone,anchor.points);
     else held++;
   }
@@ -151,6 +192,6 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
   const c=level.coverage;
   const message=rooms+' spaces processed · '+c.recovered+' reconstructed · '+c.open+' open outlines · '+
     c.owned+' CAD objects assigned · '+(c.review+c.unassigned)+' need ownership review · Proposed '+trades.map((t,i)=>t+' '+counts[i]).join(' · ')+
-    ' · '+held+' skipped areas or placements. Verify room use, equipment, connections and coverage. Without a checked study, a head is a placeholder only.';
-  return {marks,design:{counts,rooms,held,message}};
+    ' · '+held+' skipped areas or placements. Verify room use, equipment, connections and coverage. Head grids require verified spacing criteria. Confirm hydraulic demand separately.';
+  return {marks:marks.map(m=>m.trade==='E'?{...m,controlZone:controlZones.get(m.handle)}:m),design:{counts,rooms,held,message}};
 }

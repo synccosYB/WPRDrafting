@@ -1,3 +1,4 @@
+import {levelNote} from './plan-measurements.ts';
 import {uncertainDoor,buildingReview,trades as tradeCodes,disciplines,checkedRectangle,type Assessment,type BuildingEvidence,type Label} from './architecture.ts';
 import {sheetToWorldRaw,type Point,type Calibration} from './calibration.ts';
 import {gridToleranceMm as tolerance} from './grid-alignment.ts';
@@ -218,12 +219,19 @@ function level(v:DrawingView){
     // Reject points in a void or within its tolerance band.
     return rings.slice(1).every(r=>r.length>=3&&!inside(point,r,scale,true));
   };
+  const proposedOwners=new Map<string,string>();
   for(const mark of g?.marks??[]){
 
     const index=tradeCodes.findIndex(code=>code===mark.trade);
     if(mark.mode==='concept'){
       const owners=spaces.filter(s=>mark.design?contains(s,mark.point):s.handles.includes(mark.handle));
-      if(owners.length===1)owners[0]!.requirements[index]?.concepts.push(mark.code+' · '+mark.handle);
+      if(owners.length===1){
+        const owner=owners[0]!;
+        owner.requirements[index]?.concepts.push(mark.code+' · '+mark.handle);
+        const handle=owner.handles[0];
+        if(mark.design&&handle&&tagCount.get(handle)===1&&!owner.kind&&!owner.flags.length)
+          proposedOwners.set(mark.handle,handle);
+      }
       continue;
     }
     if(!mark.handle||duplicate.has(mark.handle)||mark.mode!=='block'){
@@ -313,10 +321,7 @@ function level(v:DrawingView){
   const title=g?.title||(g?.viewport?'Untitled '+g.viewport:v.sheet.floor||v.sheet.number);
   if(!g?.title&&g?.viewport)holds.push('Verify viewport floor assignment');
   const notes=evidence?.notes??[];
-  const elevations=notes.map(n=>{
-    const match=/^\s*(FFE|TOS|SLAB|CEILING|CLG|BEAM)\s*[:=]?\s*([+-]?\d+(?:\.\d+)?)\s*(MM|M)\s*$/i.exec(n.text);
-    return {...n,datum:match?.[1]?.toUpperCase(),mm:match?Number(match[2])*(match[3]!.toUpperCase()==='M'?1000:1):null};
-  });
+  const elevations=notes.map(n=>({...n,...levelNote(n.text)}));
   const heights=unique(elevations.filter(e=>e.datum==='FFE'&&e.mm!==null&&Number.isFinite(e.mm)).map(e=>e.mm!));
   const z=heights.length===1?heights[0]:undefined;
   if(z===undefined)holds.push('Missing or conflicting finished floor elevation');
@@ -329,7 +334,7 @@ function level(v:DrawingView){
     outlines:boundaries.map((group,i)=>({handles:group.map(t=>t.handle),
       points:spaces.find(s=>s.boundary===i)!.outline.map(projectPoint),
       voids:group[0]?.region?.rings.slice(1).map(r=>r.map(projectPoint))??[]}))};
-  return {id,title,coverage,geometry,apartments,unassigned,assignments,grid,registration,floorTransform,mm,columns,spaces,units,structural,holds:unique(holds),checksOk,review,elevations,z,source:v};
+  return {id,title,coverage,geometry,apartments,unassigned,assignments,proposedOwners,grid,registration,floorTransform,mm,columns,spaces,units,structural,holds:unique(holds),checksOk,review,elevations,z,source:v};
 }
 
 type Level=ReturnType<typeof level>;

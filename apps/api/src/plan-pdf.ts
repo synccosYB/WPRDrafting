@@ -29,14 +29,14 @@ function load(bytes: Buffer) {
 
 type Line = { text: string; left: number; right: number; top: number; bottom: number };
 
-function combineLines(items: TextItem[], viewport: ReturnType<PDFPageProxy['getViewport']>): Line[] {
+function combineLines(items: TextItem[], viewport: ReturnType<PDFPageProxy['getViewport']>,titleOnly=true): Line[] {
   const lines = new Map<number, Line[]>();
   for (const item of items) {
     const text = item.str.replace(/\s+/g, ' ').trim();
     if (!text) continue;
     const [left = 0, baseline = 0] = viewport.convertToViewportPoint(item.transform[4] ?? 0, item.transform[5] ?? 0);
     // Prefer the common right or bottom title-block regions over drawing notes.
-    if (left < viewport.width * 0.6 && baseline < viewport.height * 0.78) continue;
+    if (titleOnly && left < viewport.width * 0.6 && baseline < viewport.height * 0.78) continue;
     const height = Math.max(item.height, 1);
     const key = Math.round(baseline / 3);
     const part = { text, left, right: left + item.width, top: baseline - height, bottom: baseline };
@@ -48,7 +48,7 @@ function combineLines(items: TextItem[], viewport: ReturnType<PDFPageProxy['getV
     const groups: Line[] = [];
     for (const part of row.sort((a, b) => a.left - b.left)) {
       const previous = groups.at(-1);
-      if (previous && part.left - previous.right <= 24) {
+      if (previous && part.left - previous.right <= (titleOnly?24:4)) {
         previous.text += ` ${part.text}`;
         previous.right = Math.max(previous.right, part.right);
         previous.top = Math.min(previous.top, part.top);
@@ -295,5 +295,14 @@ export function renderPlanDetail(bytes: Buffer, number: number, crop: {
       }).promise;
       return canvas.toBuffer('image/png');
     } finally { canvas.width=1; canvas.height=1; page.cleanup(); }
+  });
+}
+
+export function measurementPage(bytes:Buffer,number:number){
+  return readPage(bytes,number,async page=>{
+    const view=page.getViewport({scale:1});
+    const content=await page.getTextContent();
+    const notes=combineLines(content.items.filter((v):v is TextItem=>'str' in v),view,false);
+    return {notes,lines:await readPageLines(page),width:view.width,height:view.height};
   });
 }

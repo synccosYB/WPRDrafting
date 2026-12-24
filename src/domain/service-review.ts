@@ -1,9 +1,10 @@
+import {systems} from './trade-routing.ts';
 import {quantizeMm} from './calibration.ts';
-import type {CoordinatedBuilding} from './coordination.ts';
+import {validServicePadding,type CoordinatedBuilding} from './coordination.ts';
 import {gridToleranceMm as band} from './grid-alignment.ts';
 
 type P={x:number;y:number;z:number};
-type Run={id:string;label:string;points:P[];pad:P;movable:boolean;duct?:boolean;ends?:Map<string,number>};
+type Run={id:string;label:string;points:P[];pad:P;movable:boolean;duct?:boolean;gravity?:boolean;ends?:Map<string,number>};
 const axes=['x','y','z'] as const;
 const zero={x:0,y:0,z:0};
 
@@ -54,7 +55,7 @@ function simple(run:Run){
 
 // Preserve each measured grade break. A constant-grade section can spend
 // only its original horizontal travel between the two fixed inverts.
-function graded(points:P[]){
+function graded(points:P[],run:Run,others:Run[]){
   const a=points[0]!,b=points[points.length-1]!,direct=flat(a,b);
   const spans=legs(points),travel=spans.reduce((n,[p,q])=>n+flat(p,q),0);
   if(direct<=band||travel-direct<1e-7||a.z===b.z)return [];
@@ -63,6 +64,37 @@ function graded(points:P[]){
   const ux=(b.x-a.x)/direct,uy=(b.y-a.y)/direct;
   const point=(s:number,t:number)=>({x:a.x+ux*s-uy*t,y:a.y+uy*s+ux*t,z:a.z});
   const options:P[][]=[];
+  // Redistribute an existing offset around obstacle boundaries without
+  // adding horizontal travel. This also covers a right-angle elbow swap.
+  const dx=Math.abs(b.x-a.x),dy=Math.abs(b.y-a.y);
+  if(Math.abs(travel-dx-dy)<1e-7&&dx>band&&dy>band){
+    options.push([a,{...a,x:b.x},b],[a,{...a,y:b.y},b]);
+    for(const axis of ['x','y'] as const){
+      const other=axis==='x'?'y':'x';
+      const lanes=new Set([(a[axis]+b[axis])/2]);
+      for(const o of others){
+        if(lanes.size>=64)break;
+        const extent=o.points.map(p=>p[axis]),gap=o.pad[axis]+run.pad[axis]+band;
+        for(const v of [Math.floor(Math.min(...extent)-gap)-1,Math.ceil(Math.max(...extent)+gap)+1])
+          if(v>Math.min(a[axis],b[axis])+band&&v<Math.max(a[axis],b[axis])-band)lanes.add(v);
+      }
+      for(const v of lanes)options.push([a,{...a,[axis]:v},{...a,[axis]:v,[other]:b[other]},b]);
+    }
+  }
+  const offset=(travel-direct)/2;
+  if(offset>band){
+    const stations=new Set([0,direct,direct/4,direct/2,3*direct/4]);
+    for(const o of others){
+      if(stations.size>=18)break;
+      const along=o.points.map(p=>(p.x-a.x)*ux+(p.y-a.y)*uy);
+      const margin=Math.abs(ux)*(run.pad.x+o.pad.x+band)+Math.abs(uy)*(run.pad.y+o.pad.y+band)+1;
+      for(const v of [Math.floor(Math.min(...along)-margin),Math.ceil(Math.max(...along)+margin)])
+        if(v>band&&v<direct-band)stations.add(v);
+    }
+    for(const left of stations)for(const right of stations)if(right-left>band)
+      for(const sign of [-1,1])options.push([a,...(left?[point(left,0)]:[]),
+        point(left,sign*offset),point(right,sign*offset),...(right<direct?[point(right,0)]:[]),b]);
+  }
   for(const sign of [-1,1]){
     // Diagonal entries, a parallel bypass and diagonal exit. Solve for
     // transverse distance from the remaining horizontal length.
@@ -145,8 +177,33 @@ function bypass(a:P,b:P,run:Run,others:Run[],budget:{left:number}){
   }
 }
 
+// A flat or reversing identified gravity run needs a fresh grade proposal.
+// Keep both measured inverts and distribute their fall by horizontal length.
+// Vertical drops and unknown flow directions stay on hold.
+function gradeIssue(run:Run){
+  if(!run.gravity)return false;
+  const direction=Math.sign(run.points[run.points.length-1]!.z-run.points[0]!.z);
+  return !direction||legs(run.points).some(([p,q])=>(q.z-p.z)*direction<=0);
+}
+function regrade(run:Run){
+  const first=run.points[0]!,last=run.points[run.points.length-1]!;
+  const spans=legs(run.points),total=spans.reduce((n,[p,q])=>n+flat(p,q),0);
+  if(!run.movable||Math.abs(first.z-last.z)<=band||spans.some(([p,q])=>flat(p,q)<=band))return;
+  let distance=0;
+  const points=[first,...spans.map(([p,q])=>{
+    distance+=flat(p,q);
+    return q===last?q:{...q,z:quantizeMm(first.z+(last.z-first.z)*distance/total)};
+  })];
+  const proposal={...run,points};
+  if(!gradeIssue(proposal))return proposal;
+}
 function solve(run:Run,others:Run[],budget:{left:number}){
   if(!run.movable||run.points.length<2)return;
+  if(gradeIssue(run)){
+    const proposed=regrade(run);
+    if(!proposed)return;
+    run=proposed;
+  }
   const original=run.points;
   let points=[...original];
   // Work backwards so replacing a later section leaves earlier indices intact.
@@ -158,8 +215,8 @@ function solve(run:Run,others:Run[],budget:{left:number}){
     if(!Number.isFinite(slope)){end--;continue}
     while(start>0&&(slope!==0||original[start-1]!.z===b.z)&&Math.abs(grade(original[start-1]!,original[start]!)-slope)<1e-12)start--;
     const section=original.slice(start,end+1),a=section[0]!;
-    if(others.some(o=>clash({...run,points:section},o))){
-      const choices=slope===0?[bypass(a,b,run,others,budget)]:graded(section);
+    if(!simple({...run,points:section})||others.some(o=>clash({...run,points:section},o))){
+      const choices=slope===0?[bypass(a,b,run,others,budget)]:graded(section,run,others.filter(o=>clash({...run,points:section},o)));
       // Coordinate on the same precision that the revision store persists.
       const stored=choices.map(path=>path?.map(p=>({x:quantizeMm(p.x),y:quantizeMm(p.y),z:quantizeMm(p.z)})));
       const next=stored.filter((p):p is P[]=>!!p&&p.length>1)
@@ -172,7 +229,7 @@ function solve(run:Run,others:Run[],budget:{left:number}){
     end=start;
   }
   const candidate={...run,points};
-  if(!simple(candidate)||others.some(o=>clash(candidate,o)))return;
+  if(gradeIssue(candidate)||!simple(candidate)||others.some(o=>clash(candidate,o)))return;
   return candidate;
 }
 
@@ -218,8 +275,11 @@ export function review3D(model:CoordinatedBuilding):ClearanceReport{
       if(o.needsReview||!o.points||o.points.length<2){unknown++;continue}
       const padding=evidence.get(o.key)?.padding;
       const pad={x:padding?.[0].valueMm??0,y:padding?.[1].valueMm??0,z:padding?.[2].valueMm??0};
-      if(axes.some(k=>pad[k]<=0))unsized++;
-      runs.push({id:o.key,label,points:o.points as P[],pad,duct:o.object.kind==='duct',movable:!linked.has(o.key)});
+      if(!padding||!padding.every(validServicePadding))unsized++;
+      const designation=(o.object.label??'').trim().toUpperCase();
+      const gravity=o.object.kind==='pipe'&&Object.entries(systems).some(([key,s])=>
+        s.gravity&&(designation===key||designation.startsWith(key+' ')||designation===s.name.toUpperCase()));
+      runs.push({gravity,id:o.key,label,points:o.points as P[],pad,duct:o.object.kind==='duct',movable:!linked.has(o.key)});
     }
     if(!service&&o.envelope){
       const {min,max}=o.envelope.bounds;
@@ -253,8 +313,9 @@ export function review3D(model:CoordinatedBuilding):ClearanceReport{
   const holds:string[]=[],resolved:string[]=[],proposals:string[]=[];
   const budget={left:30000};
   if(unknown||unsized)holds.push('Proposals held · Verify '+unknown+' missing paths or obstacle measurements and '+unsized+' service envelopes.');
-  for(const r of runs)if(!r.ends&&!simple(r))holds.push('Check short segments or self-contact · '+r.label);
+  const self=runs.filter(r=>!r.ends&&(!simple(r)||gradeIssue(r)));
   const affected=new Set([...before.values()].flat().filter(r=>r.movable));
+  for(const r of self)if(r.movable)affected.add(r);
   // Compare two orders without mixing proposals from different scenes.
   function plan(order:Run[],joint=false){
     const scene=[...original];
@@ -265,29 +326,37 @@ export function review3D(model:CoordinatedBuilding):ClearanceReport{
       // Restore every deferred path before the final whole-scene check.
       const others=scene.filter(o=>o.id!==run.id&&(!joint||!pending.has(o)));
       pending.delete(run);
-      if(!others.some(o=>clash(run,o)))continue;
+      if(!self.includes(run)&&!others.some(o=>clash(run,o)))continue;
       const proposal=solve(run,others,budget);
       if(proposal)scene[i]=proposal;
     }
     const after=contacts(scene,runs.length);
-    return {scene,after,total:scene.slice(0,runs.length).reduce((n,r)=>n+cost(r.points),0)};
+    const remaining=self.filter(r=>scene[original.indexOf(r)]===r);
+    return {scene,after,remaining,score:after.size+remaining.length,total:scene.slice(0,runs.length).reduce((n,r)=>n+cost(r.points),0)};
   }
   const order=unknown||unsized?[]:[...affected].sort((a,b)=>a.id.localeCompare(b.id));
   let best=plan(order);
-  if(best.after.size&&order.length>1&&budget.left>0){
+  if(best.score&&order.length>1&&budget.left>0){
     const alternative=plan(order.reverse());
-    if(alternative.after.size<best.after.size||
-      (alternative.after.size===best.after.size&&alternative.total<best.total))best=alternative;
+    if(alternative.score<best.score||
+      (alternative.score===best.score&&alternative.total<best.total))best=alternative;
   }
-  if(best.after.size&&order.length>1){
+  if(best.score&&order.length>1){
     const priority=[...order].sort((a,b)=>Number(!!a.duct)-Number(!!b.duct)||b.points.length-a.points.length);
-    for(let i=0;i<Math.min(8,priority.length)&&budget.left>0&&best.after.size;i++){
+    for(let i=0;i<Math.min(8,priority.length)&&budget.left>0&&best.score;i++){
       const alternative=plan(priority,true);
-      if([...alternative.after.keys()].every(k=>before.has(k))&&alternative.after.size<best.after.size)best=alternative;
+      if([...alternative.after.keys()].every(k=>before.has(k))&&alternative.score<best.score)best=alternative;
       priority.push(priority.shift()!);
     }
   }
-  if(budget.left<=0&&best.after.size)holds.push('Search limit reached · Review remaining contacts manually.');
+  if(budget.left<=0&&best.score)holds.push('Search limit reached · Review remaining contacts manually.');
+  for(const r of self){
+    if(gradeIssue(r)){
+      if(best.remaining.includes(r))holds.push('Gravity · Verify flow direction, endpoint inverts and required fall · '+r.label);
+      else resolved.push('Proposed continuous fall · Confirm flow direction and minimum slope · '+r.label);
+    }else if(best.remaining.includes(r))holds.push('Check short segments or self-contact · '+r.label);
+    else resolved.push('Self-contact clear in preview · '+r.label);
+  }
   for(const [key,[a,b]] of before){
     if(!best.after.has(key))resolved.push('Clear in preview · '+a.label+' × '+b.label);
   }
@@ -301,6 +370,6 @@ export function review3D(model:CoordinatedBuilding):ClearanceReport{
     changes.push({key:r.id,label:r.label,points:proposed.points});
     proposals.push(r.label+' · Preview XYZ mm · '+proposed.points.map(p=>[p.x,p.y,p.z].join(', ')).join(' → '));
   }
-  const summary='3D review · '+runs.length+' paths · '+resolved.length+' of '+before.size+' contacts clear in preview · '+holds.length+' holds';
+  const summary='3D review · '+runs.length+' paths · '+resolved.length+' of '+(before.size+self.length)+' issues clear in preview · '+holds.length+' holds';
   return {summary,holds,proposals,resolved,changes};
 }

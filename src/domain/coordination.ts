@@ -14,7 +14,7 @@ export type CoordinationDraft = {
 export type CoordinationRevision = { version: number; sourceSnapshotKey: string; draft: CoordinationDraft };
 export const emptyCoordination = (): CoordinationDraft => ({datums: [], elevations: [], links: []});
 
-function verify(e: Evidence) {
+export function verify(e: Evidence) {
   const source = e.source.trim().toLowerCase(), checkSource = e.checkSource.trim().toLowerCase();
   if (!source || !checkSource || source === checkSource) throw new RangeError('Provide two distinct independent evidence references.');
   if (!Number.isFinite(e.valueMm) || !Number.isFinite(e.checkMm) ||
@@ -133,3 +133,32 @@ export function coordinatedBuilding(snapshot: SavedBuildingSnapshot, record: Coo
     links,schedule};
 }
 export type CoordinatedBuilding = ReturnType<typeof coordinatedBuilding>;
+
+export function validServicePadding(e:Evidence|undefined){
+  return !!e&&Math.min(quantizeMm(e.valueMm),quantizeMm(e.checkMm))>0;
+}
+export function missingMeasurements(model:CoordinatedBuilding){
+  const items:{label:string;floorId:string;key?:string;fields:string[];service:boolean}[]=[];
+  const elevations=new Map(model.coordination.draft.elevations.map(e=>[e.key,e]));
+  for(const floor of model.floors){
+    if(floor.floorElevationMm===null){
+      items.push({label:floor.name+' · Floor datum',floorId:floor.floorId,fields:['Absolute Z'],service:false});
+      continue;
+    }
+    for(const o of floor.objects){
+      const service=['pipe','duct'].includes(o.object.kind);
+      if(!service&&o.object.kind==='note'&&!o.envelope)continue;
+      const entry=elevations.get(o.key);
+      const fields:string[]=[];
+      if(!entry)o.points?.forEach((p,i)=>fields.push('Z '+(i+1)+' · XY '+p.x+', '+p.y));
+      for(const [i,axis] of ['X','Y','Z'].entries()){
+        const pad=entry?.envelope?.padding[i];
+        if(!pad||(service&&!validServicePadding(pad)))
+          fields.push('Padding '+axis);
+      }
+      if(fields.length)items.push({label:[floor.name,o.object.discipline,o.object.label,o.object.id].filter(Boolean).join(' / '),
+        floorId:floor.floorId,key:o.key,fields,service});
+    }
+  }
+  return items;
+}

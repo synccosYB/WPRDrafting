@@ -1,3 +1,4 @@
+import {MeasurementReview} from './measurement-review.tsx';
 import {clearanceLines,heldReview,reviewNotice} from '../../../src/domain/service-review.ts';
 import {coordinateVertical,riserDiagram,spanLine,type VerticalContext,type VerticalInput} from '../../../src/domain/vertical-services.ts';
 import {useEffect,useRef,useState} from 'react';
@@ -43,6 +44,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
     return ()=>clearInterval(timer);
   },[started]);
   const apply=useWrite();
+  const [measuring,measure]=useState(false);
   const [savedVersion,saved]=useState<number>();
   const dialog=useRef<HTMLDialogElement>(null);
   const [stages,update]=useState<boolean[]>();
@@ -170,9 +172,13 @@ export function BuildingRun({path,sheets,floors,review}:Props){
   const label=progress?'Building progress':count?'Generated drawings':'Generation blocked';
   return <section className="drafts panel" aria-label="Building generation" style={{overflowWrap:'anywhere',marginBottom:12}}>
     <div className="drafts-head"><h2>All floors · four disciplines</h2>
-      <button type="button" onClick={()=>progress?dialog.current?.showModal():void run()}>{progress?'View progress':'Generate Complete Building'}</button>
-      {!progress&&!!rows.length&&<button type="button" className="secondary" onClick={()=>dialog.current?.showModal()}>View results</button>}
+      <button type="button" className="secondary" disabled={!!progress||apply.busy} aria-expanded={measuring} onClick={()=>measure(!measuring)}>{measuring?'Close measurements':'Review measurements'}</button>
+      <button type="button" disabled={measuring} onClick={()=>progress?dialog.current?.showModal():void run()}>{progress?'View progress':'Generate Complete Building'}</button>
+      {!measuring&&!progress&&!!rows.length&&<button type="button" className="secondary" onClick={()=>dialog.current?.showModal()}>View results</button>}
     </div>
+    {measuring&&<MeasurementReview path={path.replace(/architecture$/,'building-model')} onSave={()=>{
+      file('');showVertical(undefined);saved(undefined);show([]);update(undefined);
+    }}/>}
     <small>Proposes missing devices and connections from enclosed DWG spaces. Review orange concepts before use. For drawing reviewers, new unmatched symbols use billable AI recognition. Saved matches are reused.</small>
     <p>{sources.length} DWG layouts · {disciplines.join(' · ')}{duplicates?' · '+duplicates+' duplicate uploads grouped':''}</p>
     <p role="status">{status||(!sources.length?'No qualifying DWG yet. Open generation to see setup steps.':!rows.length?'Keep this page open during generation.':'Last run · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
@@ -187,6 +193,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
       {savedVersion!==undefined&&<p role="status">Reroutes saved · Coordination revision {savedVersion}. Reload open editors and generate the building again for updated results.</p>}
       {vertical&&<details open style={{overflowWrap:'anywhere'}}>
         <summary>{vertical.review.summary}</summary>
+        {!!vertical.review.holds.length&&!progress&&<button type="button" className="secondary" onClick={()=>{dialog.current?.close();measure(true)}}>Review measurements</button>}
         <p>{reviewNotice}</p>
         {(['holds','proposals','resolved'] as const).map(group=>{
           const rows=vertical.review[group];

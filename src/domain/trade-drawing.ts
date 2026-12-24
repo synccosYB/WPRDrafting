@@ -361,7 +361,8 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0,studies:S
   for(const view of coordinated.sheets)for(const n of view.networks)
     for(const branch of n.route.branches)for(const point of branch.points)include(point);
   // Validate the actual coordinated endpoints, including saved offsets.
-  const proposed=new Map(g.marks.filter(m=>m.design||m.trade!=='P').map(m=>[m.handle,m]));
+  const verifiedGeometry:Geometry=g;
+  const proposed=new Map(verifiedGeometry.marks.filter(m=>m.design||m.trade!=='P').map(m=>[m.handle,m]));
   if(proposed.size)for(const view of coordinated.sheets)for(const n of view.networks){
     for(const b of n.route.branches){
       for(const [handle,p] of [[b.from,b.points[0]],[b.to,b.points.at(-1)]] as const){

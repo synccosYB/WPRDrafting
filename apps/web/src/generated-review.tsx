@@ -1,16 +1,14 @@
 import {useState} from 'react';
-import {disciplines,trades} from '../../../src/domain/architecture.ts';
 import {decisionBlocker,type GeneratedDetail,type GeneratedRow} from '../../../src/domain/generated-review.ts';
 import {reviewLabels} from '../../../src/domain/review.ts';
 import {useLoad,useWrite} from './api.ts';
+import {SheetTabs} from './draft-review.tsx';
 import {LoadState} from './projects.tsx';
 import './generated-review.css';
 
 const dateFormat=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',dateStyle:'short'});
-const tone={draft:'',submitted:' info',approved:' success',rejected:' danger'} as const;
-const svgUrl=(svg:string)=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
 const plural=(n:number,one:string)=>n+' '+one+(n===1?'':'s');
-export const generatedUrl=(projectId:string,id:string)=>'/projects/'+encodeURIComponent(projectId)+'?'+new URLSearchParams({tab:'export',generated:id});
+export const generatedUrl=(projectId:string,id:string)=>'/projects/'+encodeURIComponent(projectId)+'?'+new URLSearchParams({tab:'review',generated:id});
 
 /** Sends one generated floor to a reviewer. The server names whatever is still missing. */
 export function SendForReview({projectId,pin,disabled}:{projectId:string;pin:{sheetId:string;viewport:string;source:string;version:number};disabled:boolean}){
@@ -24,24 +22,10 @@ export function SendForReview({projectId,pin,disabled}:{projectId:string;pin:{sh
   </>;
 }
 
-export function GeneratedList({projectId,open}:{projectId:string;open:string|undefined}){
-  const list=useLoad<{submissions:GeneratedRow[]}>('/projects/'+projectId+'/generated-reviews');
-  if(!list.data)return list.error?<LoadState {...list}/>:null;
-  if(!list.data.submissions.length)return null;
-  return <section className="saved-drawings generated-list" aria-label="Generated drawings">
-    <h2>Generated drawings</h2>
-    <ul>{list.data.submissions.map(row=><li key={row.id} aria-current={open===row.id?'true':undefined}><div>
-      <a href={generatedUrl(projectId,row.id)}><b>{row.title}</b><small>Four disciplines, sent {dateFormat.format(new Date(row.date))}{row.current?'':', older version'}</small></a>
-      <span className={'chip'+tone[row.status]}>{reviewLabels[row.status]}</span></div></li>)}</ul>
-  </section>;
-}
-
 export function GeneratedReview({id,decided}:{id:string;decided:()=>void}){
   const load=useLoad<GeneratedDetail>('/generated-reviews/'+encodeURIComponent(id),true);
-  const [sheet,show]=useState(0);
   if(!load.data)return <section className="revision-history"><LoadState {...load}/></section>;
-  const d=load.data,current=d.sheets[sheet]??d.sheets[0];
-  const name=(trade:string)=>disciplines[trades.findIndex(t=>t===trade)]??trade;
+  const d=load.data;
   const file='/api/generated-reviews/'+d.id+'/';
   return <section className="revision-history" aria-label={d.title+' generated drawings'}>
     <header className="revision-bar"><div><h2>{d.title}, generated drawings</h2>
@@ -49,11 +33,7 @@ export function GeneratedReview({id,decided}:{id:string;decided:()=>void}){
       {d.status==='approved'&&<div className="actions"><a className="button-link primary" href={file+'pdf'}>Download approved PDF</a><a className="button-link" href={file+'cad'}>CAD and PDF</a></div>}
     </header>
     <div className="revision-grid">
-      <div className="revision-drawing">
-        <div className="actions generated-tabs" role="group" aria-label="Discipline">{d.sheets.map((s,i)=>
-          <button key={s.id} type="button" aria-pressed={s===current} onClick={()=>show(i)}>{name(s.trade)}</button>)}</div>
-        {current&&<div className="generated-sheet"><img src={svgUrl(current.svg)} alt={name(current.trade)+' sheet for '+d.title}/></div>}
-      </div>
+      <SheetTabs sheets={d.sheets} title={d.title}/>
       <aside className="revision-checks" aria-label="Checks and decision">
         <h2>Checks</h2>
         <p>{plural(d.checked,'dimension')} checked. Largest error {d.maxError.toFixed(3)} mm, limit 2 mm.</p>

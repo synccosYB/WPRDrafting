@@ -35,7 +35,7 @@ function PreviousRevisions({ projectId, floor, value, select }: {
   </div>;
 }
 
-export function DrawingSetExport({ projectId, floors, open, children }: { projectId: string; floors: Floor[]; open?: string | undefined; children?: import('react').ReactNode }) {
+export function DrawingSetExport({ projectId, floors }: { projectId: string; floors: Floor[] }) {
   const [selected, setSelected] = useState<Selection>(()=>floors.filter(f=>f.number!==null).length<=maximumExportSheets?
     Object.fromEntries(floors.filter(f=>f.number!==null).map(f=>[f.id,f.number!])):{});
   const [openFloor, setOpenFloor] = useState('');
@@ -94,14 +94,13 @@ export function DrawingSetExport({ projectId, floors, open, children }: { projec
   const older=included.filter(f=>selected[f.id]!==f.number).length;
  const unapproved=included.filter(f=>selected[f.id]===f.number&&f.reviewStatus!=='approved').length;
  const kind = included.length + (included.length === 1 ? ' drawing' : ' drawings');
-  return <section className="split-side" aria-label="Saved drawings">
-    <div className="split-head"><div className="row spread"><h1>Saved drawings</h1>{latest}</div>
-      <p>{candidates.length ? 'Open a revision to review it. Select drawings for export.' : 'Save a drawing revision to review it and export it here.'}</p></div>
-    {children}
+  return <section className="split-side" aria-label="Drawn by hand">
+    <div className="split-head"><div className="row spread"><h2>Drawn by hand</h2>{latest}</div>
+      <p>Choose the drawings to put in one set.</p></div>
     <fieldset className="saved-drawings" disabled={!!busy}>
-      <ul>{[...floors].reverse().map(floor=>{
+      <ul>{[...candidates].reverse().map(floor=>{
         const checked=floor.id in selected;
-        return <li key={floor.id} aria-current={open===floor.id?'true':undefined}><div>
+        return <li key={floor.id}><div>
           <input type="checkbox" checked={checked} aria-label={'Include '+floor.name} disabled={!floor.number||(!checked&&included.length>=maximumExportSheets)}
             onChange={event=>choose(floor.id,event.target.checked?floor.number!:undefined)}/>
           {floor.number?<a href={`/projects/${projectId}/floors/${floor.id}/revisions?revision=${floor.number}`}><b>{floor.name}</b><small>Latest revision {floor.number}</small></a>:<span><b>{floor.name}</b><small>No revision yet</small></span>}
@@ -113,7 +112,7 @@ export function DrawingSetExport({ projectId, floors, open, children }: { projec
         </li>;
       })}</ul>
       {candidates.length>maximumExportSheets&&<p>Choose up to {maximumExportSheets} drawings.</p>}
-      {candidates.length>0&&<div className="export-box"><h2>Export {kind}</h2>
+      {candidates.length>0&&<div className="export-box"><h3>Export {kind}</h3>
  <div role="status" className="selection-note">
  {included.length} of {candidates.length} selected{unapproved>0&&<> · {unapproved} awaiting approval</>}{older>0&&<> · {older} earlier revisions. Verify their approval separately.</>}
  {!!included.length&&<button type="button" className="text" disabled={!!busy} onClick={()=>{setSelected({});setFeedback(undefined);setOpenFloor('')}}>Clear selection</button>}

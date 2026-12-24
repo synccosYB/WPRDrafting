@@ -36,7 +36,7 @@ test('autosaves and reopens a QA drawing with the numbered revision unchanged', 
     await target.getByLabel('Password', { exact: true }).fill(password);
     await target.getByRole('button', { name: 'Sign in', exact: true }).click();
     await target.getByRole('link', { name: /QA drawing package/ }).click();
-    await target.getByRole('link', { name: 'Open drawing for QA Plumbing floor' }).click();
+    await target.getByRole('link', { name: 'Draw QA Plumbing floor by hand' }).click();
   };
 
   await app(page, email);
@@ -54,7 +54,7 @@ test('autosaves and reopens a QA drawing with the numbered revision unchanged', 
   try {
     const recovery = await reopened.newPage();
     await recovery.goto(projectPath);
-    await recovery.getByRole('link', { name: 'Open drawing for QA Plumbing floor' }).click();
+    await recovery.getByRole('link', { name: 'Draw QA Plumbing floor by hand' }).click();
     await expect(recovery.getByRole('status').filter({ hasText: /^Draft reopened, 2 changes$/ })).toBeVisible();
     await expect(recovery.getByLabel('Drawing object')).toContainText('QA autosave recovery');
 

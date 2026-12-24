@@ -3,7 +3,8 @@ import {useLoad} from './api.ts';
 import {LoadState,ProjectForm,floorSetup,type ProjectDetails} from './projects.tsx';
 import {ProjectArchiveOpen} from './project-archive.tsx';
 import {Icon,Shell,type Props} from './shell.tsx';
-import {floorStage,inBuildingOrder,nextStep,savedAt,type FloorStage} from './progress.ts';
+import {projectFlow,type FlowFacts} from '../../../src/domain/project-flow.ts';
+import {floorStage,inBuildingOrder,savedAt,type FloorStage} from './progress.ts';
 import './dashboard.css';
 
 type Floor=ProjectDetails['floors'][number]&{lastSaved:string|null};
@@ -30,13 +31,16 @@ const pageSize=20;
 export function Dashboard(props:Props){
   const {actor,error}=props;
   const request=useLoad<Row[]>('/project-dashboard');
+  const flows=useLoad<FlowFacts[]>('/project-flow');
+  const facts=new Map(flows.data?.map(f=>[f.projectId,f]));
+  const step=(p:Project)=>{const f=facts.get(p.id);return f&&projectFlow(f,p.floors).next};
   const [query,search]=useState(''),[state,filter]=useState(''),[setup,byFloor]=useState('');
   const [create,creating]=useState(false),[page,turn]=useState(0);
   const [sort,order]=useState<Column>('date'),[dir,direction]=useState(-1);
   const projects=group(request.data??[]);
   const recent=projects.flatMap(p=>p.floors.filter(f=>f.lastSaved).map(floor=>({project:p,floor})))
     .sort((a,b)=>Date.parse(b.floor.lastSaved!)-Date.parse(a.floor.lastSaved!))[0];
-  const value=(p:Project)=>sort==='count'?p.floors.length:sort==='date'?p.saved:sort==='status'?nextStep(p.id,p.floors).text:p.name;
+  const value=(p:Project)=>sort==='count'?p.floors.length:sort==='date'?p.saved:sort==='status'?step(p)?.text??'':p.name;
   const filtered=projects.filter(p=>(!state||status(p)===state)&&(!setup||p.floors.some(f=>floorSetup(f)===setup))&&
     [p.code,p.name,p.address].join(' ').toLowerCase().includes(query.toLowerCase().trim()))
     .sort((a,b)=>dir*String(value(a)).localeCompare(String(value(b)),undefined,{numeric:true}));
@@ -61,12 +65,12 @@ export function Dashboard(props:Props){
           <thead><tr>{(Object.keys(columns) as Column[]).map(k=><th key={k} scope="col" aria-sort={sort===k?dir===1?'ascending':'descending':'none'} style={{width:{name:'34%',count:'24%',status:'25%',date:'17%'}[k]}}>
             <button onClick={()=>change(k)}>{columns[k]}{sort===k&&<Icon k={dir===1?'up':'down'}/>}</button></th>)}</tr></thead>
           <tbody>{rows.map(p=>{
-            const step=nextStep(p.id,p.floors),approved=p.floors.filter(f=>floorStage(f)==='approved').length;
+            const next=step(p),stage=(f:Floor)=>floorStage(f,facts.get(p.id)?.drafts),approved=p.floors.filter(f=>stage(f)==='approved').length;
             return <tr key={p.id}>
               <th scope="row"><a className="name" href={'/projects/'+p.id}>{p.name}</a><div className="meta"><span className="mono">{p.code}</span>{p.address}</div></th>
-              <td>{p.floors.length?<div className="progress"><span className="floor-bars" aria-hidden="true">{p.floors.map(f=><i key={f.id} className={'bar-'+floorStage(f)}/>)}</span>
+              <td>{p.floors.length?<div className="progress"><span className="floor-bars" aria-hidden="true">{p.floors.map(f=><i key={f.id} className={'bar-'+stage(f)}/>)}</span>
                 <span>{approved} of {p.floors.length} approved</span></div>:<span className="date">No floors yet</span>}</td>
-              <td><a className="next" href={step.href}>{step.text}</a></td>
+              <td>{next?<a className="next" href={next.href}>{next.text}</a>:flows.error?<button className="text" onClick={flows.reload}>Try again</button>:<span className="date">Checking…</span>}</td>
               <td className="date">{p.saved?savedAt(p.saved):'Not saved yet'}</td>
             </tr>;
           })}</tbody></table></div>:
@@ -86,8 +90,8 @@ function LastDrawing({project,floor}:{project:Project;floor:Floor}){
     <div className="last-plan">{source&&!failed?<img alt={'Sheet '+(source.sheetNumber??source.page)+' for '+floor.name} onError={()=>fail(true)}
       src={`/api/projects/${project.id}/plan-sets/${source.setId}/pages/${source.page}/image?width=800&plot=original`}/>:
       <span>{failed||details.data?'No plan preview for this floor':details.error?'The plan preview could not load':'Loading plan…'}</span>}</div>
-    <div className="last-text"><span>Last saved drawing</span><h2>{floor.name}, {project.name}</h2>
+    <div className="last-text"><span>Last drawing saved by hand</span><h2>{floor.name}, {project.name}</h2>
       <p>{source?.sheetNumber&&<>Sheet <span className="mono">{source.sheetNumber}</span>. </>}Revision {floor.number}, saved {savedAt(floor.lastSaved!).replace(/^[TY]/,c=>c.toLowerCase())}.</p>
-      <a className="button-link primary" href={'/projects/'+project.id+'/floors/'+floor.id+'/draft'}>Continue drawing<Icon k="right"/></a></div>
+      <a className="button-link primary" href={'/projects/'+project.id+'/floors/'+floor.id+'/draft'}>Open drawing<Icon k="right"/></a></div>
   </section>;
 }

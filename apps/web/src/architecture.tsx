@@ -36,14 +36,14 @@ export function Architecture({projectId,guided=false,floors=[]}:{projectId:strin
       {guided&&<BuildingRun path={path} sheets={list.data} floors={floors} review={(sheet,viewport)=>{
         select(sheet);focusView(viewport);openView(n=>n+1);reviewStart.current?.scrollIntoView({block:"start"});
       }}/>}
-      {!!list.data.length&&<div ref={reviewStart} style={{scrollMarginTop:80}}><label className="form-field source-floor">{guided?'Floor preview · source plan':'Source floor'}
+      {!!list.data.length&&<div ref={reviewStart} style={{scrollMarginTop:80}}><label className="form-field source-floor">{guided?'Or open one floor':'Source floor'}
         <select value={selected?.id??''} onChange={e=>{focusView("");select(e.target.value)}}>
-          {!automatic&&<option value="">Choose a DWG to scan</option>}
-          {(guided&&!sources.some(r=>r.ambiguous)?sources.map(r=>r.sheet):list.data).map(s=><option key={s.id} value={s.id}>{s.number} · {s.floor} · {s.sha.slice(0,8)}</option>)}
+          {!automatic&&<option value="">Choose a floor</option>}
+          {(guided&&!sources.some(r=>r.ambiguous)?sources.map(r=>r.sheet):list.data).map((s,_,all)=><option key={s.id} value={s.id}>{s.number} · {s.floor}{all.some(o=>o!==s&&o.number===s.number&&o.floor===s.floor)?' · '+s.sha.slice(0,8):''}</option>)}
         </select>
       </label></div>}</>}
-    {guided&&<PdfSymbols base={'/projects/'+encodeURIComponent(projectId)}/>}
     {selected&&<Review initialViewport={focus} guided={guided} sheets={list.data??[]} key={selected.id+":"+visit} path={path+'/'+selected.id}/>}
+    {guided&&<details className="pdf-tools" open={location.hash==='#pdf-symbols'||undefined}><summary>Check symbols on a PDF plan</summary><PdfSymbols base={'/projects/'+encodeURIComponent(projectId)}/></details>}
   </section>;
 }
 
@@ -118,10 +118,10 @@ function RevisionPanel({current,sheets,path}:{current:RevisionView;sheets:Sheet[
  const [choice,pick]=useState('');
  const alternatives=[...new Map(sheets.filter(s=>s.sha!==sheet.sha&&!candidates.some(c=>c.sha===s.sha&&c.page===s.page)).map(s=>[s.sha+'|'+s.page,s])).values()];
  const previous=choice?[...candidates,...alternatives].find(s=>s.id===choice):preceding(sheet,candidates);
+ if(!candidates.length&&!alternatives.length)return null;
  return <section className="panel" aria-label="Architectural revision comparison" style={{minWidth:0,overflowWrap:'anywhere'}}>
  <strong>Architectural revisions · {sheet.number} · {sheet.sha.slice(0,8)}</strong>
  {!candidates.length&&<p>First available version for this floor and layout. Add a revised DWG with the same sheet number, floor and layout to compare changes.</p>}
- {!!(candidates.length+alternatives.length)&&<>
  <label className="form-field">Compare against<select style={{maxWidth:'100%',width:'100%'}} value={choice} onChange={e=>pick(e.target.value)}>
  <option value="">Automatic · previous upload</option>
  {candidates.map(c=><option key={c.id} value={c.id}>{c.number} · {c.sha.slice(0,8)} · page {c.page}</option>)}
@@ -129,7 +129,6 @@ function RevisionPanel({current,sheets,path}:{current:RevisionView;sheets:Sheet[
  </select></label>
  {previous&&alternatives.includes(previous)&&<p role="status">Different sheet, floor or layout. Reference comparison only. Verify the source before treating differences as revisions.</p>}
  {previous?<CompareSource path={path} reference={alternatives.includes(previous)} key={previous.id} current={current} url={path.slice(0,path.lastIndexOf('/'))+'/'+previous.id}/>:candidates.length?<p>Choose a baseline. No unique earlier upload was identified.</p>:null}
- </>}
  </section>
 }
 function CompareSource({current,url,path,reference}:{current:RevisionView;url:string;path:string;reference:boolean}){

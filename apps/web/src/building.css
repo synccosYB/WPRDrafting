@@ -25,6 +25,7 @@
 .stack .done svg { color:#2F7D4F; stroke-width:2.4; }
 .quiet-link { color:var(--ink); text-decoration-color:#9FAEB8; }
 .project-dashboard .stack-note { margin:auto 0 0; padding:14px 20px; color:var(--muted); font-size:13.5px; }
+.no-floors { margin:auto; padding:40px 24px; color:var(--muted); text-align:center; }
 .facts { min-width:0; background:#fff; border:1px solid var(--line); border-radius:var(--panel-radius); padding:0 20px 6px; }
 .facts-head { display:flex; justify-content:space-between; align-items:center; height:48px; }
 .facts .facts-head button { height:32px; padding:0; }
@@ -42,7 +43,7 @@
 .side-panel-body>header { position:sticky; top:0; z-index:3; display:flex; align-items:center; justify-content:space-between; margin:-20px -24px 16px; padding:12px 16px 12px 24px; background:#fff; border-bottom:1px solid var(--line); }
 
 @media (min-width:1241px) {
-  #shell .building { grid-template-rows:auto auto minmax(0,1fr); align-content:stretch; }
+  #shell .building { grid-template-rows:auto minmax(0,1fr); align-content:stretch; }
   .building-floors, .facts { min-height:0; overflow:auto; }
   .stack thead th { position:sticky; top:0; z-index:1; background:#fff; }
   .building .stack-note { position:sticky; bottom:0; background:#fff; }
@@ -74,4 +75,3 @@
   .stack td .button-link { width:100%; }
   .stack td .actions .quiet-link { flex:none; }
 }
-.building-launch {grid-column:1 / -1;min-width:0}.building-launch .drafts-head {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.building-launch .drafts-head button {max-width:100%;white-space:normal}

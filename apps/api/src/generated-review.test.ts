@@ -3,11 +3,13 @@ import {randomUUID} from 'node:crypto';
 import test from 'node:test';
 import {and,eq} from 'drizzle-orm';
 import fastify from 'fastify';
+import type {FlowFacts} from '../../../src/domain/project-flow.ts';
 import type {GeneratedDetail,GeneratedRow,GeneratedSnapshot} from '../../../src/domain/generated-review.ts';
 import {RequestError} from './accounts.ts';
 import {openDatabase} from './db.ts';
 import {registerGeneratedReviews,submitGenerated} from './generated-review.ts';
 import {digest} from './password.ts';
+import {registerProjectFlow} from './project-flow.ts';
 import {draftRuns,planFiles,planSets,planSheets,projectMembers,projects,sessions,userPermissions,users} from './schema.ts';
 
 test('generated drawings go through an independent, immutable review',async t=>{
@@ -16,6 +18,7 @@ test('generated drawings go through an independent, immutable review',async t=>{
   const app=fastify();
   app.setErrorHandler((error,_,reply)=>reply.status(error instanceof RequestError?error.statusCode:500).send({message:(error as Error).message}));
   registerGeneratedReviews(app,db);
+  registerProjectFlow(app,db);
   t.after(async()=>{await app.close();await pool.end()});
   const projectId=randomUUID(),fileId=randomUUID(),setId=randomUUID(),sheetId=randomUUID();
   const [sender,reviewer,outsider,plain]=[randomUUID(),randomUUID(),randomUUID(),randomUUID()];
@@ -39,10 +42,21 @@ test('generated drawings go through an independent, immutable review',async t=>{
   };
   const decide=(user:string,id:string,decision:string,reason='',extra={})=>call(user,'POST','/generated-reviews/'+id+'/decision',{decision,reason,...extra});
 
+  const facts=async(user:string)=>(await call(user,'GET','/project-flow?project='+projectId)).body as unknown as FlowFacts[];
+  const draft=async(user=plain)=>(await facts(user))[0]?.drafts[0]?.status;
+  const saved=(user:string)=>call(user,'GET','/projects/'+projectId+'/drafts/'+sheetId+'?viewport=V1');
+  assert.equal(await draft(),undefined);
+  assert.equal((await saved(plain)).status,404);
+
   await generate('one');
+  assert.equal(await draft(),'draft');
+  assert.deepEqual(await facts(outsider),[],'other projects stay hidden');
+  assert.equal((await saved(outsider)).status,404);
+  assert.deepEqual((await saved(plain)).body.missing,['Plumbing','Mechanical','Electrical','Sprinkler']);
   await assert.rejects(submit('stale'),/Drawings changed/);
   const id=randomUUID();
   assert.deepEqual(await submit('one',id),{id});
+  assert.equal(await draft(),'submitted');
   assert.deepEqual(await submit('one',id),{id},'a retry returns the same submission');
   await assert.rejects(submit('one'),/already in review/);
 
@@ -68,13 +82,16 @@ test('generated drawings go through an independent, immutable review',async t=>{
   assert.equal((await decide(reviewer,id,'rejected','Move the riser')).status,200);
   await generate('one');
   await assert.rejects(submit('one'),/were returned/);
+  assert.equal(await draft(),'rejected');
 
   await generate('two');
+  assert.equal(await draft(),'draft','new drawings have to be sent again');
   const next=await submit('two'),request={requestId:randomUUID()};
   assert.equal((await decide(reviewer,next.id,'approved','Heights checked',request)).status,200);
   assert.equal((await decide(reviewer,next.id,'approved','Heights checked',request)).status,200,'a retry is safe');
   assert.equal((await decide(reviewer,next.id,'rejected','Changed my mind')).status,409);
   await assert.rejects(submit('two'),/already approved/);
+  assert.equal(await draft(),'approved');
   await db.delete(draftRuns).where(and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,'V1')));
   const kept=(await call(sender,'GET','/generated-reviews/'+next.id)).body as unknown as GeneratedDetail;
   assert.deepEqual([kept.status,kept.reviewer,kept.sheets.length],['approved','Person 1',4]);

@@ -1,5 +1,6 @@
 import {useEffect,useRef} from 'react';
 import type {ReactNode} from 'react';
+import {flowSteps,type Flow,type FlowStep} from '../../../src/domain/project-flow.ts';
 import type {Account} from './api.ts';
 import {AppFooter,Wordmark} from './brand.tsx';
 import './shell.css';
@@ -61,24 +62,49 @@ export function Shell({actor,signOut,signingOut,section,project,className='',foo
   </div>;
 }
 
-export const projectTabs=['Building','Plans','Auto drafting','Riser schedule','Review and export'] as const;
-export type ProjectTab=typeof projectTabs[number];
-/** On a phone the tabs scroll sideways, so bring the open one into view. */
+export type ProjectTab=FlowStep|'Riser schedule';
+/** On a phone the steps scroll sideways, so bring the open one into view. */
 function showTab(tab:HTMLAnchorElement|null){
   const row=tab?.parentElement;
   if(tab&&row)row.scrollLeft=tab.offsetLeft-row.offsetLeft-(row.clientWidth-tab.offsetWidth)/2;
 }
-export function projectUrl(id:string,tab:ProjectTab='Building'){
+export function projectUrl(id:string,tab:ProjectTab='Check floors'){
   const base='/projects/'+encodeURIComponent(id);
-  return {Building:base,Plans:base+'/plans','Auto drafting':base+'?tab=drafting','Riser schedule':base+'?tab=risers','Review and export':base+'?tab=export'}[tab];
+  return {Plans:base+'/plans','Check floors':base,Generate:base+'?tab=drafting',Review:base+'?tab=review',Export:base+'?tab=export','Riser schedule':base+'?tab=risers'}[tab];
 }
-/** Project name and the five places in a project. */
-export function ProjectBar({id,name,code,current,children}:{id:string;name?:string;code?:string;current:ProjectTab;children?:ReactNode}){
-  return <div className="projectbar">
+/** Everything the link asks for is already on screen. */
+const alreadyOpen=(href:string)=>{
+  const to=new URL(href,location.origin),here=new URLSearchParams(location.search);
+  // Review opens on the drawing that needs attention first, which is the same one.
+  if(to.searchParams.get('tab')==='review'&&here.get('tab')==='review'&&here.size===1)return to.pathname===location.pathname;
+  return to.pathname===location.pathname&&[...to.searchParams].every(([k,v])=>here.get(k)===v);
+};
+/** Project name, the five steps in order, and below them the one thing to do next. */
+export function ProjectBar({id,name,code,current,flow,editor,children}:{id:string;name?:string;code?:string;current:ProjectTab;flow?:Flow;editor?:string;children?:ReactNode}){
+  const next=flow?.next;
+  return <div className="projectbar-frame"><div className="projectbar">
     <a className="projectbar-name" href={projectUrl(id)}>{name??'Project'}{code&&<span className="mono">{code}</span>}</a>
-    <nav aria-label="Project sections">{projectTabs.map(tab=>
-      <a key={tab} href={projectUrl(id,tab)} aria-current={current===tab?'page':undefined}
-        ref={current===tab?showTab:undefined}>{tab}</a>)}</nav>
-    {children&&<div className="projectbar-actions">{children}</div>}
+    <nav aria-label="Project steps">{flowSteps.map((tab,i)=>{
+      const done=flow?.done.includes(tab);
+      return <a key={tab} href={projectUrl(id,tab)} aria-current={current===tab?'page':undefined} className={done?'done':next?.step===tab?'next':undefined}
+        aria-label={tab+(done?', done':next?.step===tab?', next':'')} ref={current===tab?showTab:undefined}><i aria-hidden="true">{done?<Icon k="tick"/>:i+1}</i>{tab}</a>;})}</nav>
+    <div className="projectbar-actions"><Menu>{editor&&<a href={editor}>Draw by hand</a>}<a href={projectUrl(id,'Riser schedule')} aria-current={current==='Riser schedule'?'page':undefined}>Riser schedule</a></Menu>{children}</div>
+  </div>
+  {next&&!alreadyOpen(next.href)&&<div className="next-action" role="region" aria-label="Next step"><p><b>Next: {next.text}</b> <span>{next.why}</span></p>
+    <div>{next.other&&<a href={next.other.href}>{next.other.text}</a>}<a className="next-button" href={next.href}>{next.button}</a></div></div>}
   </div>;
+}
+function Menu({children}:{children:ReactNode}){
+  const menu=useRef<HTMLDetailsElement>(null);
+  useEffect(()=>{
+    const close=(e:Event)=>{
+      const m=menu.current;
+      if(!m?.open||(e instanceof KeyboardEvent?e.key!=='Escape':e.target instanceof Node&&m.contains(e.target)))return;
+      m.open=false;
+      if(e instanceof KeyboardEvent)m.querySelector('summary')?.focus();
+    };
+    document.addEventListener('pointerdown',close);document.addEventListener('keydown',close);
+    return ()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',close)};
+  },[]);
+  return <details ref={menu} className="more-tools"><summary>More tools<Icon k="down"/></summary><div>{children}</div></details>;
 }

@@ -12,6 +12,7 @@ import { registerPlans } from './plans.ts';
 import { registerFloorSetup } from './floor-setup.ts';
 import { registerDrawingReview } from './drawing-review.ts';
 import { registerGeneratedReviews } from './generated-review.ts';
+import { registerProjectFlow } from './project-flow.ts';
 import { registerServiceHeights } from './service-heights.ts';
 import { registerSyncCosAdmin } from './synccos-admin.ts';
 import { registerAiUsage } from './ai-usage.ts';
@@ -79,6 +80,7 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
       registerSyncCosAdmin(api,accounts.db,runtime,coordinationAdvisor);
       registerDrawingReview(api, accounts.db);
       registerGeneratedReviews(api, accounts.db);
+      registerProjectFlow(api, accounts.db);
       registerServiceHeights(api, accounts.db);
       registerWprRules(api, accounts.db, runtime);
       registerRuleValidation(api, accounts.db, runtime);

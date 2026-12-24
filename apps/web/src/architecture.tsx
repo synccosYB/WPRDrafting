@@ -97,6 +97,7 @@ function RevisionPanel({current,sheets,path}:{current:RevisionView;sheets:Sheet[
 function CompareSource({current,url}:{current:RevisionView;url:string}){
  const before=useLoad<RevisionView>(url);
  const [limit,show]=useState(30);
+ const [pairs,pair]=useState<Record<number,string>>({});
  if(before.error)return <p role="alert">Baseline unavailable. <button type="button" onClick={before.reload}>Retry</button></p>;
  if(!before.data)return <p role="status">Comparing architectural plans…</p>;
  const old=[before.data,...(before.data.additional??[])],now=[current,...(current.additional??[])];
@@ -104,11 +105,21 @@ function CompareSource({current,url}:{current:RevisionView;url:string}){
  {now.map((v,i)=>{
  const g=v.geometry;
  const matches=old.length===1&&now.length===1?old:old.filter(o=>g?.title&&o.geometry?.title===g.title&&now.filter(n=>n.geometry?.title===g.title).length===1);
- const b=matches[0];
- if(!g||!b?.geometry||matches.length!==1)return <p key={i}>View {i+1} needs a matching architectural plan.</p>;
+ const automatic=matches.length===1?matches[0]:undefined;
+ const b=automatic??old.find((_,n)=>pairs[i]===String(n));
+ const manual=!automatic&&<label className="form-field">View {i+1} · {g?.title||'Untitled'} · manual reference only
+ <select style={{width:'100%',maxWidth:'100%'}} value={pairs[i]??''} onChange={e=>pair({...pairs,[i]:e.target.value})}>
+ <option value="">Choose a matching baseline view</option>
+ {old.map((o,n)=>{
+ const title=o.geometry?.title;
+ const taken=title&&old.filter(x=>x.geometry?.title===title).length===1&&now.filter(x=>x.geometry?.title===title).length===1;
+ return <option key={n} value={n} disabled={!!taken||!o.geometry||Object.entries(pairs).some(([k,v])=>Number(k)!==i&&v===String(n))}>View {n+1} · {title||'Untitled'}</option>
+ })}
+ </select></label>;
+ if(!g||!b?.geometry)return <div key={i}>{manual}<p>View {i+1} needs a matching architectural plan.</p></div>;
  const report=compareCad(b.geometry,g,b.grids.length===1?b.grids[0]:undefined,v.grids.length===1?v.grids[0]:undefined);
  const impacts=[...new Set(report.changes.map(c=>c.trade))];
- return <div key={i}><strong>{g.title||v.sheet.floor} · {report.changes.length} items to review</strong>
+ return <div key={i}>{manual}<strong>{g.title||v.sheet.floor} · {report.changes.length} items to review</strong>
  <p>{report.aligned?'Shared grid':'Unregistered preview · verify alignment before relying on offsets'} · {report.checked} baseline objects · {report.skipped} skipped across both scans</p>
  {impacts.length?<><p>Recheck {impacts.join(', ')} before regenerating drawings.</p>
  <details><summary>Review changes</summary>

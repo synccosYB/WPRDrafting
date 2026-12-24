@@ -253,6 +253,13 @@
       "when": 1797292800035,
       "tag": "0035_symbol_reviews",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797292800036,
+      "tag": "0036_generated_reviews",
+      "breakpoints": true
     }
   ]
 }

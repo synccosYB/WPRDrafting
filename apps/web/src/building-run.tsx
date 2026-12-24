@@ -10,13 +10,14 @@ import {coordinateVertical,riserDiagram,spanLine,type VerticalContext,type Verti
 import {useEffect,useRef,useState} from 'react';
 import {clarificationQueue,type Register} from '../../../src/domain/clarifications.ts';
 import {api,useLoad,useWrite} from './api.ts';
+import {SendForReview} from './generated-review.tsx';
 import {generateView,recover} from './generate-view.ts';
 import {buildingSources,describeDraft,floorLabel,sourceKey,type BuildingFloor,type ViewInfo} from '../../../src/domain/building-generation.ts';
 import {disciplines,type Sheet} from '../../../src/domain/architecture.ts';
 import {sheetIndex,sheetDirectory,buildingIndex,preliminaryDocument,preliminaryPages} from '../../../src/domain/trade-drawing.ts';
 
 type Manifest={register:Register;sheet:Sheet;source:string;version:number;views:ViewInfo[]};
-type Row={floorId?:string;label:string;sheet?:string;viewport?:string;reason?:string;questions?:number;waiting?:number;symbols?:number;result?:ReturnType<typeof describeDraft>};
+type Row={pin?:{sheetId:string;viewport:string;source:string;version:number};floorId?:string;label:string;sheet?:string;viewport?:string;reason?:string;questions?:number;waiting?:number;symbols?:number;result?:ReturnType<typeof describeDraft>};
 type Props={path:string;sheets:Sheet[];floors:BuildingFloor[];review:(id:string,viewport:string)=>void};
 const message=(e:unknown)=>e instanceof Error?e.message:'Could not read the DWG. Retry this run.';
 
@@ -171,7 +172,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
             }
             if(floor&&set.vertical)levels.push({...set.vertical,id:floor.id,name:floor.name,sheet:sheet.id,viewport});
             const q=clarificationQueue(primary?set.activeQuestions:[],scan.register);
-            add({...row,floorId:floor?.id,result,symbols:set.recognition?.pending??0,questions:q.ready.length,waiting:q.waiting.length});
+            add({...row,pin:{sheetId:sheet.id,viewport,source:scan.source,version:primary?scan.version:0},floorId:floor?.id,result,symbols:set.recognition?.pending??0,questions:q.ready.length,waiting:q.waiting.length});
           }catch(e){if(signal.aborted)return;add({...row,reason:message(e)})}
         }
       }
@@ -361,7 +362,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           </details>:null;
         })}
       </details>}
-      {rows.map(({label,sheet,viewport,result,reason,questions,waiting,symbols},i)=><div key={i} style={{borderTop:'1px solid #cad8e1',paddingBlock:8,overflowWrap:'anywhere'}}>
+      {rows.map(({pin,label,sheet,viewport,result,reason,questions,waiting,symbols},i)=><div key={i} style={{borderTop:'1px solid #cad8e1',paddingBlock:8,overflowWrap:'anywhere'}}>
         <strong>{label}</strong> {result&&<>· {result.count}/{disciplines.length} sheets · R{result.revision}</>}
         {reason&&<p>{reason}</p>}
         {result&&<><TradeProgress stages={disciplines.map(d=>!result.missing.includes(d))}/>
@@ -375,6 +376,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           {result.design&&<p>{result.design}</p>}
           <p>{symbols} symbols to check · {questions} questions · {waiting} awaiting review · {result.coordinationStatus} · {result.paths} path holds · {result.calculated} room calculations · {result.engineering} sizing holds</p></>}
         {sheet&&viewport&&<button type="button" className="secondary" disabled={!!progress} onClick={()=>{dialog.current?.close();review(sheet,viewport)}}>{reason?'Inspect view':questions?'Answer questions':'Review floor'}</button>}
+        {pin&&result&&!progress&&!questions&&!waiting&&!result.missing.length&&<SendForReview projectId={path.split('/')[2]!} pin={pin} disabled={exporting||apply.busy}/>}
       </div>)}
       {download&&<iframe title="Generated building drawings" sandbox="" src={download}/>}
       <p>Run started {started}. {progress?'Saved stages are reusable.':'Review the details below. After correcting a source, generate again to reuse valid saved stages.'}</p>

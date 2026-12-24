@@ -205,7 +205,7 @@ function solve(run:Run,others:Run[],budget:{left:number}){
     run=proposed;
   }
   const original=run.points;
-  let points=[...original];
+  const points=[...original];
   // Work backwards so replacing a later section leaves earlier indices intact.
   for(let end=original.length-1;end>0;){
     const b=original[end]!,prev=original[end-1]!;

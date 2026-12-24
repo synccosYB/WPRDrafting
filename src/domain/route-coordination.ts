@@ -107,7 +107,7 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
       const limits={steps:3000000,searches:2};
       for(const {run} of queue.slice(offset,offset+blockSize)){
       if(limits.steps<=0){summary.limited=true;break}
-      const {b,id}=run;
+      const {b}=run;
       const own=index.get(run)!;
       const peers:Segment[]=[],siblings:Segment[]=[],adjacent:Segment[]=[];
       for(const other of runs)if(other!==run){

@@ -64,10 +64,10 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
   const main=page.getByRole('main');
   await expect(page.getByRole('link',{name:/Assigned project/})).toBeVisible();
   await expect(main.getByRole('heading',{level:1,name:'Building · Floor progress',exact:true})).toBeVisible();
-  await expect(main.getByRole('link',{name:'Next · Link a sheet to Floor 1',exact:true})).toBeVisible();
   const stack=main.getByRole('region',{name:'Floors'}).locator('tbody tr');
   await expect(stack).toHaveCount(11);
   await expect(stack.first()).toContainText('Floor 11');
+  await expect(stack.last().getByRole('link',{name:'Link a sheet',exact:true})).toBeVisible();
   await expect(stack.last()).toContainText('Floor 1');
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   for(const [open,title] of [['Open table','Fixture units (WSFU)'],['Building model','Building model']] as const){
@@ -87,6 +87,8 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
     expect(await page.evaluate(()=>document.documentElement.scrollHeight-innerHeight)).toBeLessThanOrEqual(0);
   }
   // Only the content scrolls: the last floor is reachable and the project row has not moved.
+  // The web fonts change the width of the project name, so measure once they are in.
+  await page.evaluate(()=>document.fonts.ready.then(()=>undefined));
   const bar=await sections.boundingBox();
   await stack.first().hover();
   await page.mouse.wheel(0,2000);

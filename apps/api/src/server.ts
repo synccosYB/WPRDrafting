@@ -1,3 +1,4 @@
+import {pulse,storageProbe} from './runtime-health.ts';
 import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import rateLimit from '@fastify/rate-limit';
@@ -34,14 +35,18 @@ type ServerOptions = {
 };
 
 export function createServer({ commit, checkDatabase, logger = false, webRoot, accounts, planStorage, ai, coordinationAdvisor }: ServerOptions) {
+  const storageCheck=storageProbe(planStorage);
+  const jobs=pulse(),validation=pulse();
+  const enabled=!!(accounts&&planStorage&&ai);
   const app = fastify({ logger, bodyLimit: 32 * 1024 });
   if (accounts) {
     if (planStorage && ai) {
-      const stop = startAiWorker(accounts.db, planStorage, ai, () => app.log.warn('The AI worker could not process its queue.'));
+      const stop = startAiWorker(accounts.db, planStorage, ai, () => { jobs.record(false);app.log.warn('The AI worker could not process its queue.'); },()=>jobs.record(true));
       const stopValidation = startRuleValidationWorker(accounts.db, planStorage, ai, event => {
-        if(event.code==='RECOVERED')app.log.info({event},'Validation worker recovered');
+        if(event.code!=='RECOVERED')validation.record(false);
+      if(event.code==='RECOVERED')app.log.info({event},'Validation worker recovered');
         else app.log.warn({event},'Validation worker will retry');
-      });
+      },()=>validation.record(true));
       app.addHook('onClose', async () => { stop(); stopValidation(); });
     }
     app.register(async (api) => {
@@ -85,11 +90,14 @@ export function createServer({ commit, checkDatabase, logger = false, webRoot, a
       request.log.warn({ code: (error as { code?: string }).code }, 'Database readiness check failed');
       database = 'unavailable';
     }
-    const status = database === 'ready' ? 'ready' : 'not_ready';
+    reply.header('Cache-Control','no-store');
+    const storage=await storageCheck();
+    const worker=enabled?[jobs.status(),validation.status()].find(s=>s!=='ready')??'ready':'disabled';
+    const status = database === 'ready' && storage!=='unavailable' && (!enabled||worker==='ready') ? 'ready' : 'not_ready';
     return reply.code(status === 'ready' ? 200 : 503).send({
       status,
       commit,
-      checks: { database, storage: 'pending', worker: 'pending' },
+      checks: { database, storage, worker },
     });
   });
   if (webRoot) {

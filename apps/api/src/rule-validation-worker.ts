@@ -128,7 +128,7 @@ export async function runRuleValidation(db: Database, storage: PlanStorage, runt
   await db.update(wprValidations).set({ outcomes, status, attempts: 0, leaseUntil: null, fencingToken: null }).where(fence);
 }
 
-export function startRuleValidationWorker(db: Database, storage: PlanStorage, runtime: AiRuntime, report: (event:PollEvent) => void) {
+export function startRuleValidationWorker(db: Database, storage: PlanStorage, runtime: AiRuntime, report: (event:PollEvent) => void, success?:()=>void) {
   let stopped=false;
   let timer:ReturnType<typeof setTimeout>|undefined;
   const poll=validationPoll(async()=>{
@@ -136,7 +136,7 @@ export function startRuleValidationWorker(db: Database, storage: PlanStorage, ru
       select 1 from wpr_validations prior
       where prior.id = ${wprRuleActivations.validationId} and prior.model <> ${runtime.provider.model}
     )`);
-  },async()=>{if(!stopped)await runRuleValidation(db,storage,runtime);},report);
+  },async()=>{if(!stopped){await runRuleValidation(db,storage,runtime);success?.();}},report);
   async function tick(){
     const delay=await poll();
     if(!stopped){

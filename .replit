@@ -4,7 +4,7 @@ run = 'npm run setup:cad && npm run build && WPR_CAD_PYTHON="$PWD/.cad-venv/bin/
 [deployment]
 deploymentTarget = "autoscale"
 build = ["sh", "-c", "npm ci --include=dev && python3 -m venv --clear .cad-venv && npm run setup:cad && npm run build"]
-run = ["sh", "-c", 'npm run db:migrate && export RELEASE_COMMIT=2b733e895d18886d8ae6448f6c66d8ff8b086cc7 WPR_CAD_PYTHON="$PWD/.cad-venv/bin/python" && exec node dist/apps/api/src/main.js']
+run = ["sh", "-c", 'npm run db:migrate && export RELEASE_COMMIT=3130c4ce2e9afbeea1b2e5067e53f33054a681af WPR_CAD_PYTHON="$PWD/.cad-venv/bin/python" && exec node dist/apps/api/src/main.js']
 
 [deployment.database]
 replitManagedMigrations = false

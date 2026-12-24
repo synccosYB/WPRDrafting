@@ -910,6 +910,7 @@ def apartment_tags(drawing, labels, visible, project, boundary):
     by_id={h["handle"]:h for h in labels}
     numbers=Counter(h["reason"].upper() for h in labels)
     bubbles={}
+    bubble_parts={}
     pending=[]
     for e in drawing.modelspace():
         if e.dxftype()=="INSERT":
@@ -932,15 +933,26 @@ def apartment_tags(drawing, labels, visible, project, boundary):
                 and re.fullmatch(r"\d+[A-Z]",b["reason"],re.I) and re.fullmatch(r"\d+ BED",c["reason"],re.I)):
             bubbles[b["reason"].upper()]=b["handle"]
             b["unitBubble"]=True
+            bubble_parts[b["handle"]]=(a,b,c)
         if ("TAG-ROOM- KITCH_BATH" in name and a["reason"].upper()=="KITCHEN"
                 and re.fullmatch(r"\d+[A-Z]\d+",b["reason"],re.I) and re.fullmatch(r"TYPE \w+",c["reason"],re.I)
                 and a.get("region") and boundary(Vec2(block.dxf.insert)) is a["region"]):
             a.update(tagHandle=block.dxf.handle,anchor=project(Vec2(block.dxf.insert)),number=b["reason"].upper())
             c["annotation"]=True
+    # Retain the raw tags. Only a unique linked component can be excluded
+    # from the missing-room count. Orphan and duplicate labels stay visible.
+    owners=Counter(h["number"] for h in labels if h.get("number") and h.get("tagHandle"))
     for h in labels:
+        value=h["reason"].upper()
+        if owners[value]==1 and numbers[value]==1 and not h.get("region"):
+            h["annotation"]=True
         match=re.fullmatch(r"(\d+[A-Z])\d+",h.get("number",""))
         if match and match[1] in bubbles and numbers[match[1]]==numbers[match[0]]==1:
             h.update(apartment=match[1],bubble=bubbles[match[1]])
+            parts=bubble_parts[h["bubble"]]
+            if all(not part.get("region") for part in parts):
+                for part in parts:
+                    part["annotation"]=True
 
 
 def partition_witnesses(group, marks, walls, handles, scale):

@@ -10,7 +10,7 @@ import {api,useLoad,useWrite} from './api.ts';
 import {generateView,recover} from './generate-view.ts';
 import {buildingSources,describeDraft,floorLabel,sourceKey,type BuildingFloor,type ViewInfo} from '../../../src/domain/building-generation.ts';
 import {disciplines,type Sheet} from '../../../src/domain/architecture.ts';
-import {buildingIndex,preliminaryDocument,preliminaryPages} from '../../../src/domain/trade-drawing.ts';
+import {sheetIndex,sheetDirectory,buildingIndex,preliminaryDocument,preliminaryPages} from '../../../src/domain/trade-drawing.ts';
 
 type Manifest={register:Register;sheet:Sheet;source:string;version:number;views:ViewInfo[]};
 type Row={floorId?:string;label:string;sheet?:string;viewport?:string;reason?:string;questions?:number;waiting?:number;symbols?:number;result?:ReturnType<typeof describeDraft>};
@@ -66,6 +66,8 @@ export function BuildingRun({path,sheets,floors,review}:Props){
     const {signal}=controller;
     const levels:VerticalInput[]=[];
     const results:Row[]=[],pages:Blob[]=[];
+    const entries:ReturnType<typeof sheetIndex>=[];
+    const issued=new Set<string>();
     const seen=new Set<string>(),covered=new Set<string>(),names=new Set<string>();
     const add=(row:Row)=>{results.push(row);show([...results])};
     if(!dialog.current?.open)dialog.current?.showModal();
@@ -124,8 +126,16 @@ export function BuildingRun({path,sheets,floors,review}:Props){
             if(set.sha!==sheet.sha)throw Error('Source changed. Refresh plans.');
             const result=describeDraft(set);
             const floor=matches[0];
+
+            if(result.count){
+              const ids=sheetIndex(set);
+              if(ids.some(row=>issued.has(row.id))||new Set(ids.map(row=>row.id)).size!==ids.length)
+                throw Error('Duplicate sheet identifiers. Review the viewport assignment.');
+              const page=new Blob([preliminaryPages(set)]);
+              ids.forEach(row=>issued.add(row.id));
+              entries.push(...ids);pages.push(page);
+            }
             if(floor&&set.vertical)levels.push({...set.vertical,id:floor.id,name:floor.name,sheet:sheet.id,viewport});
-            if(result.count)pages.push(new Blob([preliminaryPages(set)]));
             const q=clarificationQueue(primary?set.activeQuestions:[],scan.register);
             add({...row,floorId:floor?.id,result,symbols:set.recognition?.pending??0,questions:q.ready.length,waiting:q.waiting.length});
           }catch(e){if(signal.aborted)return;add({...row,reason:message(e)})}
@@ -160,7 +170,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           return buildingIndex([kind+' schedule · '+lines.length+' saved crossings · No cutting authorization',
             ...verticalRun.penetrations.holds,...lines]);
         }).join('');
-        const html=preliminaryDocument('Building · preliminary review',index+diagrams+schedules);
+        const html=preliminaryDocument('Building · preliminary review',sheetDirectory(entries)+index+diagrams+schedules);
         const start=html.lastIndexOf('</body>');
         file(URL.createObjectURL(new Blob([html.slice(0,start),...pages,html.slice(start)],{type:'text/html;charset=utf-8'})));
       }

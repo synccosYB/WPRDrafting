@@ -80,7 +80,7 @@ const rules: [string,RegExp,Tasks][] = [
     'Check distribution, clearances and equipment feeds',
     'Review equipment hazards, penetrations and riser access']]
 ];
-export type Sheet = {id:string;number:string;floor:string;layout:string;sha:string;page:number};
+export type Sheet = {id:string;setId?:string;confirmedFloor?:string|null;number:string;floor:string;layout:string;sha:string;page:number};
 export function architectural(number:string|null,name:string,sha:string|null,purpose:string){
   return !!sha && /^[a-f0-9]{64}$/i.test(sha) && /^A-?\d{2,4}(?:[.-]\d+)?$/i.test(number?.trim()??'')
     && purpose==='floor_plan' && /\.dwg$/i.test(name)

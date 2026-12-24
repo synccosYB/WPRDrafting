@@ -108,7 +108,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
   }
 
   async function architectureSheets(projectId:string){
-    const rows=await db.select({id:planSheets.id,number:planSheets.sheetNumber,floor:planSheets.floorRange,reviewed:planSheets.reviewedAt,
+    const rows=await db.select({id:planSheets.id,setId:planSheets.planSetId,number:planSheets.sheetNumber,floor:planSheets.floorRange,reviewed:planSheets.reviewedAt,
       purpose:planSheets.purpose,page:planSheets.page,sha:planFiles.dwgSha256,name:planFiles.name,cad:planFiles.cadSheets,uploaded:planSets.createdAt})
       .from(planSheets).innerJoin(planSets,eq(planSets.id,planSheets.planSetId))
       .innerJoin(planFiles,eq(planSets.fileId,planFiles.id))
@@ -120,7 +120,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       const layout=cad?.layout;
       const frame=cad?.modelFrame?{modelFrame:cad.modelFrame,scale:cad.scale}:undefined;
       if(!layout||!r.number||!r.sha||!architectural(r.number,r.name,r.sha,r.purpose))return [];
-      return [{id:r.id,number:r.number,floor:r.floor||'Floor unresolved',layout,sha:r.sha,page:r.page,uploaded:r.uploaded,frame,confirmedFloor:r.reviewed?r.floor:null}];
+      return [{id:r.id,setId:r.setId,number:r.number,floor:r.floor||'Floor unresolved',layout,sha:r.sha,page:r.page,uploaded:r.uploaded,frame,confirmedFloor:r.reviewed?r.floor:null}];
     });
   }
 

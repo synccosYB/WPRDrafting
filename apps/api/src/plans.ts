@@ -1,3 +1,4 @@
+import {detectedFloors} from '../../../src/domain/detected-floors.ts';
 import {sharedWork} from '../../../src/domain/shared-work.ts';
 import {evidenceKey,evidenceProblem} from '../../../src/domain/evidence.ts';
 import {coordinationAppendix} from '../../../src/domain/coordination-appendix.ts';
@@ -24,7 +25,7 @@ import type {CoordinationAdvisor} from './coordination-advisor.ts';
 import {symbolCatalog,type Recognition} from '../../../src/domain/symbol-recognition.ts';
 import {symbolReviews} from './schema.ts';
 import {PassThrough} from 'node:stream';
-import {viewGrids,resolvePlanViews} from '../../../src/domain/building-generation.ts';
+import {floorLabel,viewGrids,resolvePlanViews} from '../../../src/domain/building-generation.ts';
 import {sizingSchedule} from '../../../src/domain/route-engineering.ts';
 import { draftRuns } from './schema.ts';
 import { assemble } from '../../../src/domain/dwg-building.ts';
@@ -90,6 +91,7 @@ const reviewInput = requestSchema.extend({
   createFloor: z.boolean().default(false),
   floorName: z.string().trim().max(120).optional(),
   createAdditionalFloor: z.boolean().optional(),
+  linkDetected:z.boolean().optional(),
 });
 
 export async function registerPlans(app: FastifyInstance, db: Database, storage?: PlanStorage,advisor?:CoordinationAdvisor) {
@@ -950,9 +952,25 @@ app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=
         .where(and(eq(floors.projectId, projectId), eq(floors.sourcePageId, sheet.id)));
       if (assigned.length > 1 && input.purpose !== 'floor_plan') throw new RequestError(409, 'Unlink the additional floors before changing the shared floor-plan purpose.');
       let floor: { id: string } | undefined = assigned.sort(compareFloorNames)[0];
-      if (input.createFloor && (!floor || input.createAdditionalFloor)) {
-        const [duplicate] = await tx.select({ id: floors.id }).from(floors)
-          .where(and(eq(floors.projectId, projectId), sql`lower(trim(${floors.name})) = lower(${input.floorName!})`)).limit(1);
+      if(input.linkDetected){
+      const names=detectedFloors(input.floorRange||input.title||'');
+      if(!names.length||input.createFloor||sheet.excludedFromDrafting||input.purpose!=='floor_plan')
+        throw new RequestError(409,'Review the detected floor names and drafting selection.');
+      const existing=await tx.select({id:floors.id,name:floors.name,source:floors.sourcePageId}).from(floors).where(eq(floors.projectId,projectId));
+      for(const name of names){
+        const matches=existing.filter(f=>floorLabel(f.name)===name);
+        if(matches.length>1||matches.some(f=>f.source!==sheet.id))
+          throw new RequestError(409,name+' already exists. Verify its link in Floor setup. No floors were changed.');
+        if(!matches.length){
+          const [added]=await tx.insert(floors).values({projectId,name,mappingVersion:1,
+            sourcePageId:sheet.id,sourceVersion:plan.version,sourceChecksum:plan.checksum}).returning({id:floors.id});
+          floor??=added;
+        }
+      }
+    }
+    if (input.createFloor && (!floor || input.createAdditionalFloor)) {
+        const duplicate=(await tx.select({name:floors.name}).from(floors).where(eq(floors.projectId,projectId)))
+          .some(f=>floorLabel(f.name)===floorLabel(input.floorName!));
         if (duplicate) throw new RequestError(409, 'A floor with this name already exists. Link it from Floor setup instead.');
         [floor] = await tx.insert(floors).values({
           projectId, name: input.floorName!, mappingVersion: 1,

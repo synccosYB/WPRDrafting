@@ -1,3 +1,4 @@
+import {detectedFloors} from '../../../src/domain/detected-floors.ts';
 import {floorBand} from './floor-band.ts';
 import {worldToSheet} from '../../../src/domain/calibration.ts';
 import type {Revision} from '../../../src/domain/revisions.ts';
@@ -334,6 +335,10 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, plotVersionId
 }) {
   const [purpose, setPurpose] = useState<SheetPurpose>(sheet.purpose);
   const [createFloor, setCreateFloor] = useState(false);
+  const [range,setRange]=useState(sheet.floorRange??'');
+  const [link,setLink]=useState(false);
+  const [caption,setCaption]=useState(sheet.title??'');
+  const foundFloors=detectedFloors(range.trim()||caption);
 
   const [evidence, setEvidence] = useState<SheetEvidence>();
   const [previewError, setPreviewError] = useState(false);
@@ -344,13 +349,14 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, plotVersionId
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const auto=link&&!createFloor&&purpose==="floor_plan"&&mayCreateFloor&&foundFloors.length>0;
     const shouldCreate = createFloor && purpose === 'floor_plan' && mayCreateFloor;
     const updated = { purpose, sheetNumber: String(form.get('sheetNumber') ?? '').trim() || null,
       title: String(form.get('title') ?? '').trim() || null, floorRange: String(form.get('floorRange') ?? '').trim() || null };
     void write.run<{ floorId: string | null }>(`${path}/sheets/${sheet.page}`, {
-      reviewVersion: sheet.reviewVersion, ...updated, createFloor: shouldCreate, floorName: form.get('floorName') ?? undefined,
+      reviewVersion: sheet.reviewVersion, ...updated, ...(auto?{linkDetected:true}:{}), createFloor: shouldCreate, floorName: form.get('floorName') ?? undefined,
       ...(shouldCreate && sheet.floorId ? { createAdditionalFloor: true } : {}),
-    }, (result) => { setCreateFloor(false); onSaved(shouldCreate && Boolean(result.floorId), updated); });
+    }, (result) => { setCreateFloor(false); setLink(false); onSaved((auto||shouldCreate) && Boolean(result.floorId), updated); });
   }
 
   function source(field: keyof ReadFromPlan) {
@@ -379,18 +385,19 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, plotVersionId
       <form className="form-stack" onSubmit={save}>
         <div className="sheet-fields">
           <div><label>Sheet number<input name="sheetNumber" defaultValue={sheet.sheetNumber ?? ''} maxLength={40} /></label>{source('sheetNumber')}</div>
-          <div><label>Title<input name="title" defaultValue={sheet.title ?? ''} maxLength={160} /></label>{source('title')}</div>
+          <div><label>Title<input name="title" value={caption} onChange={e=>{setCaption(e.target.value);setLink(false)}} maxLength={160} /></label>{source('title')}</div>
           <div><label>Purpose<select value={purpose} onChange={(event) => {
             const next = event.target.value as SheetPurpose;
-            setPurpose(next);
+            setPurpose(next);setLink(false);
             if (next !== 'floor_plan') setCreateFloor(false);
           }}>{sheetPurposes.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>{source('purpose')}</div>
-          <div><label>Floor or level range<input name="floorRange" defaultValue={sheet.floorRange ?? ''} maxLength={80} /></label>{source('floorRange')}</div>
+          <div><label>Floor or level range<input name="floorRange" value={range} onChange={e=>{setRange(e.target.value);setLink(false)}} maxLength={80} /></label>{source('floorRange')}</div>
         </div>
         {sheet.linkedFloors.length>0&&<p>Linked drafting floors ({sheet.linkedFloors.length})</p>}
         {mayCreateFloor && <>
+        {purpose==='floor_plan'&&!!foundFloors.length&&!sheet.linkedFloors.length&&<label className="inline"><input type="checkbox" checked={link} onChange={e=>{setLink(e.target.checked);setCreateFloor(false)}}/>Create and link detected floors · {foundFloors.join(', ')}</label>}
           <label className="inline"><input type="checkbox" checked={createFloor} disabled={purpose !== 'floor_plan'}
-            onChange={(event) => setCreateFloor(event.target.checked)} />{sheet.floorId ? 'Create another drafting floor from this sheet' : 'Create a drafting floor from this sheet'}</label>
+            onChange={(event) => {setLink(false);setCreateFloor(event.target.checked)}} />{sheet.floorId ? 'Create another drafting floor from this sheet' : 'Create a drafting floor from this sheet'}</label>
           {createFloor && <label>Floor name<input name="floorName" required maxLength={120} defaultValue={sheet.floorId ? '' : sheet.floorRange ?? ''} /></label>}
         </>}
         {write.error && <p className="error" role="alert">{write.error}</p>}

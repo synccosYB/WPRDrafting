@@ -1,3 +1,4 @@
+import {modelItems} from './takeoff.ts';
 import {penetrationRegister} from './penetrations.ts';
 import {review3D} from './service-review.ts';
 import {disciplines,trades} from './architecture.ts';
@@ -38,7 +39,8 @@ export function verticalFloor(level:Level,g:Geometry,answers:Answers,sheets:{net
 }
 // Expose only geometry required for coordination, never editable floor objects.
 export function verticalContext(model:CoordinatedBuilding){
-  return {penetrations:penetrationRegister(model),review:review3D(model),status:model.coordination.status,grid:model.gridStatus,
+  const penetrations=penetrationRegister(model);
+  return {penetrations,materials:modelItems(model,penetrations),review:review3D(model),status:model.coordination.status,grid:model.gridStatus,
     floors:model.floors.map(f=>({id:f.floorId,calibration:f.calibrationId,z:f.floorElevationMm})),
     links:model.links.map(l=>({discipline:l.discipline,points:l.points})),
     blockers:model.floors.flatMap(f=>f.objects.flatMap(o=>o.envelope&&

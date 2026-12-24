@@ -1,3 +1,5 @@
+import {Takeoff} from './takeoff.tsx';
+import {planItems,summarize,takeoffPages,type Item} from '../../../src/domain/takeoff.ts';
 import {Penetrations} from './penetrations.tsx';
 import {penetrationLine} from '../../../src/domain/penetrations.ts';
 import {buildingReview} from '../../../src/domain/engineering-review.ts';
@@ -38,6 +40,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
   const [rows,show]=useState<Row[]>([]);
   const [progress,report]=useState('');
   const [download,file]=useState('');
+  const [takeoff,publishTakeoff]=useState<{report:ReturnType<typeof summarize>;partial:boolean}>();
   const [started,stamp]=useState('');
   const [elapsed,tick]=useState(0);
   useEffect(()=>{
@@ -66,13 +69,15 @@ export function BuildingRun({path,sheets,floors,review}:Props){
     const {signal}=controller;
     const levels:VerticalInput[]=[];
     const results:Row[]=[],pages:Blob[]=[];
+    const materials:Item[]=[];
+    let modelAvailable=false;
     const entries:ReturnType<typeof sheetIndex>=[];
     const issued=new Set<string>();
     const seen=new Set<string>(),covered=new Set<string>(),names=new Set<string>();
     const add=(row:Row)=>{results.push(row);show([...results])};
     if(!dialog.current?.open)dialog.current?.showModal();
     saved(undefined);apply.clearError();
-    advance(0);update(undefined);show([]);showVertical(undefined);file('');tick(0);stamp(new Date().toLocaleString());
+    advance(0);update(undefined);show([]);showVertical(undefined);file('');publishTakeoff(undefined);tick(0);stamp(new Date().toLocaleString());
     try{
       if(!sources.length){
         add({label:'No eligible architectural DWG',reason:'Open Plans, include an architectural DWG, mark it as a floor plan and confirm its A-series sheet number and floor title.'});
@@ -132,6 +137,8 @@ export function BuildingRun({path,sheets,floors,review}:Props){
               if(ids.some(row=>issued.has(row.id))||new Set(ids.map(row=>row.id)).size!==ids.length)
                 throw Error('Duplicate sheet identifiers. Review the viewport assignment.');
               const page=new Blob([preliminaryPages(set)]);
+              const items=planItems(set,floor?.name??row.label);
+              for(const item of items)materials.push(item);
               ids.forEach(row=>issued.add(row.id));
               entries.push(...ids);pages.push(page);
             }
@@ -150,6 +157,8 @@ export function BuildingRun({path,sheets,floors,review}:Props){
             path.replace(/architecture$/,'vertical-context'),{signal:attempt,cache:'no-store'}));
           if(signal.aborted)return;
           verticalRun=coordinateVertical(levels,context,results.some(r=>!r.result||r.result.missing.length>0)||levels.length!==results.length);
+          for(const item of context.materials)materials.push(item);
+          modelAvailable=context.status==='current'&&context.grid==='confirmed';
         }catch(e){
           if(signal.aborted)return;
           verticalRun={penetrations:{rows:[],holds:['Structural review unavailable']},review:heldReview('Refresh building measurements and retry.'),spans:[],checks:['Vertical review unavailable · '+message(e)],blocked:true,held:0};
@@ -170,9 +179,12 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           return buildingIndex([kind+' schedule · '+lines.length+' saved crossings · No cutting authorization',
             ...verticalRun.penetrations.holds,...lines]);
         }).join('');
-        const html=preliminaryDocument('Building · preliminary review',sheetDirectory(entries)+index+diagrams+schedules);
+        const reportItems=summarize(materials);
+        const partial=!modelAvailable||verticalRun.blocked||results.some(r=>!r.result||r.result.missing.length>0);
+        const html=preliminaryDocument('Building · preliminary review',sheetDirectory(entries)+index+diagrams+schedules+takeoffPages(reportItems,partial));
         const start=html.lastIndexOf('</body>');
         file(URL.createObjectURL(new Blob([html.slice(0,start),...pages,html.slice(start)],{type:'text/html;charset=utf-8'})));
+        publishTakeoff({report:reportItems,partial});
       }
     }catch(e){
       if(!signal.aborted)add({label:'Building package',reason:message(e)});
@@ -199,10 +211,10 @@ export function BuildingRun({path,sheets,floors,review}:Props){
       {!structural&&!measuring&&!progress&&!!rows.length&&<button type="button" className="secondary" onClick={()=>dialog.current?.showModal()}>View results</button>}
     </div>
     {structural&&<Penetrations path={path.replace(/architecture$/,'building-model')} onSave={()=>{
-      file('');showVertical(undefined);saved(undefined);show([]);update(undefined);
+      file('');publishTakeoff(undefined);showVertical(undefined);saved(undefined);show([]);update(undefined);
     }}/>}
     {measuring&&<MeasurementReview path={path.replace(/architecture$/,'building-model')} onSave={()=>{
-      file('');showVertical(undefined);saved(undefined);show([]);update(undefined);
+      file('');publishTakeoff(undefined);showVertical(undefined);saved(undefined);show([]);update(undefined);
     }}/>}
     <small>Proposes missing devices and connections from enclosed DWG spaces. Review orange concepts before use. For drawing reviewers, new unmatched symbols use billable AI recognition. Saved matches are reused.</small>
     <p>{sources.length} DWG layouts · {disciplines.join(' · ')}{duplicates?' · '+duplicates+' duplicate uploads grouped':''}</p>
@@ -218,6 +230,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
         <strong>{engineering.status}</strong>
         <p>{engineering.next}</p>
       </div>}
+      {download&&takeoff&&!progress&&<Takeoff {...takeoff}/>}
       {stages&&<TradeProgress stages={stages}/>}
       {savedVersion!==undefined&&<p role="status">Reroutes saved · Coordination revision {savedVersion}. Reload open editors and generate the building again for updated results.</p>}
       {vertical&&<details open style={{overflowWrap:'anywhere'}}>
@@ -245,7 +258,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
               ['X','Y','Z'].map(axis=>Number(form.get([i,j,axis].join('-'))))));
             void apply.run<{version:number}>(path.replace(/architecture$/,'apply-reroutes'),{
               pin:vertical.review.pin,checks,approve:true,reference:form.get('reference')
-            },result=>{file('');showVertical(undefined);saved(result.version);});
+            },result=>{file('');publishTakeoff(undefined);showVertical(undefined);saved(result.version);});
           }}>
             <fieldset disabled={apply.busy} style={{minWidth:0,overflowWrap:'anywhere'}}>
               <legend>Independent review</legend>

@@ -22,7 +22,7 @@ async function pdfText(bytes: Buffer, number = 1) {
 }
 
 test('uploads, calibrates, drafts, saves and preserves the drawing after recalibration', async ({ page }) => {
-  test.setTimeout(180000);
+  test.setTimeout(180000); page.setDefaultTimeout(15000);
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('Run browser tests against the migrated test database');
   const { db, pool } = openDatabase(url);
@@ -727,7 +727,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.goto(referenceSetup!+'?step=3&grid=1');
   const confirmGrid=page.getByRole('button',{name:'Confirm reference floor'});
   await expect(confirmGrid).toBeDisabled();
-  await page.getByRole('checkbox',{name:/as the building reference/}).check();
+  await page.getByRole('checkbox',{name:/as the reference/}).check();
   await confirmGrid.click();
   await expect(page.getByText(/Reference floor confirmed/)).toBeVisible();
   await page.goto(`/projects/${id}?tab=plans`);

@@ -32,19 +32,38 @@ def convert(source,doc,original):
     # Upgrade minimal ASCII DXF to a complete exchange document for the writer.
     doc.dxfversion="AC1015"
     doc.units=4
+    # LibreDWG reserves 1F for model space. Relocate any colliding drawing primitive.
+    for entity in doc.modelspace():
+        if entity.dxf.handle.upper()=="1F":
+            if not doc.entitydb.reset_handle(entity,doc.entitydb.next_handle()):
+                raise ValueError("Cannot reserve model space handle")
     for entity in doc.modelspace():
         if entity.dxf.layer not in doc.layers: doc.layers.add(entity.dxf.layer)
     doc.saveas("exchange.dxf")
-    for name in ["result.dwg","check.dxf"]: Path(name).unlink(missing_ok=True)
+    for name in ["result.dwg","objects.json"]: Path(name).unlink(missing_ok=True)
     writer=["dxf2dwg","-o","result.dwg","exchange.dxf"] if shutil.which("dxf2dwg") else ["dwgwrite","-I","DXF","-o","result.dwg","exchange.dxf"]
-    reader=["dwg2dxf","-o","check.dxf","result.dwg"] if shutil.which("dwg2dxf") else ["dwgread","-O","DXF","-o","check.dxf","result.dwg"]
-    for command in [writer,reader]:
-        subprocess.run(command,check=True,timeout=25,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    subprocess.run(writer,check=True,timeout=25,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     binary=Path("result.dwg").read_bytes()
     if not binary.startswith(b"AC10"): raise ValueError("Invalid signature")
-    restored=ezdxf.readfile("check.dxf")
-    if restored.units!=4: raise ValueError("Unexpected units")
-    current=geometry(restored)
+    subprocess.run(["dwgread","-O","JSON","-o","objects.json","result.dwg"],check=True,
+                   timeout=25,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    decoded=json.loads(Path("objects.json").read_text())
+    objects=decoded["OBJECTS"]
+    handles=[item["handle"][-1] for item in objects]
+    if not handles or not all(handles) or len(handles)!=len(set(handles)):
+        raise ValueError("Invalid or duplicate DWG handle")
+    if decoded["HEADER"]["INSUNITS"]!=4: raise ValueError("Unexpected units")
+    layers={x["handle"][-1]:x["name"] for x in objects if x.get("object")=="LAYER"}
+    current=([],[])
+    for x in objects:
+        kind=x.get("entity")
+        if kind in (None,"BLOCK","ENDBLK"): continue
+        layer=layers[x["layer"][-1]]
+        if kind=="LINE":
+            current[0].append((layer,tuple(x["start"]),tuple(x["end"])))
+        elif kind=="TEXT":
+            current[1].append((layer,x["text_value"],(*x["ins_pt"],x.get("elevation",0)),float(x["height"])))
+        else: raise ValueError("Unexpected drawing entity")
     peak=0
     for i in range(2):
         before,after=sorted(original[i]),sorted(current[i])

@@ -35,7 +35,7 @@ function PreviousRevisions({ projectId, floor, value, select }: {
   </div>;
 }
 
-export function DrawingSetExport({ projectId, floors, open }: { projectId: string; floors: Floor[]; open?: string | undefined }) {
+export function DrawingSetExport({ projectId, floors, open, children }: { projectId: string; floors: Floor[]; open?: string | undefined; children?: import('react').ReactNode }) {
   const [selected, setSelected] = useState<Selection>(()=>floors.filter(f=>f.number!==null).length<=maximumExportSheets?
     Object.fromEntries(floors.filter(f=>f.number!==null).map(f=>[f.id,f.number!])):{});
   const [openFloor, setOpenFloor] = useState('');
@@ -97,6 +97,7 @@ export function DrawingSetExport({ projectId, floors, open }: { projectId: strin
   return <section className="split-side" aria-label="Saved drawings">
     <div className="split-head"><div className="row spread"><h1>Saved drawings</h1>{latest}</div>
       <p>{candidates.length ? 'Open a revision to review it. Select drawings for export.' : 'Save a drawing revision to review it and export it here.'}</p></div>
+    {children}
     <fieldset className="saved-drawings" disabled={!!busy}>
       <ul>{[...floors].reverse().map(floor=>{
         const checked=floor.id in selected;

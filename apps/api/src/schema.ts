@@ -513,3 +513,25 @@ export const symbolReviews=pgTable('symbol_reviews',{
   version:integer().notNull(),code:text().notNull(),
   actorId:uuid('actor_id').notNull().references(()=>users.id),createdAt:createdAt()
 },t=>[primaryKey({columns:[t.sheetId,t.source,t.viewport,t.handle,t.version]})]);
+
+/** One floor's generated sheets, frozen when they were sent for review. */
+export const generatedSubmissions=pgTable('generated_submissions',{
+  id:uuid().primaryKey(),
+  projectId:uuid('project_id').notNull().references(()=>projects.id,{onDelete:'cascade'}),
+  sheetId:uuid('sheet_id').notNull().references(()=>planSheets.id,{onDelete:'cascade'}),
+  viewport:text().notNull(),
+  fingerprint:text().notNull(),
+  title:text().notNull(),
+  snapshot:jsonb().notNull().$type<import('../../../src/domain/generated-review.ts').GeneratedSnapshot>(),
+  submittedBy:uuid('submitted_by').notNull().references(()=>users.id),
+  createdAt:createdAt(),
+},t=>[unique().on(t.sheetId,t.viewport,t.fingerprint)]);
+
+export const generatedDecisions=pgTable('generated_decisions',{
+  id:uuid().primaryKey(),
+  submissionId:uuid('submission_id').notNull().unique().references(()=>generatedSubmissions.id,{onDelete:'cascade'}),
+  reviewerId:uuid('reviewer_id').notNull().references(()=>users.id),
+  decision:text({enum:['approved','rejected']}).notNull(),
+  reason:text(),
+  createdAt:createdAt(),
+});

@@ -1,7 +1,7 @@
 import {sourceConnections} from '../../../src/domain/service-trace.ts';
 import {useMemo,useState} from 'react';
 import {coordinateRoutes,coordinationStatus} from '../../../src/domain/route-coordination.ts';
-import {trades,disciplines} from '../../../src/domain/architecture.ts';
+import {disciplines} from '../../../src/domain/architecture.ts';
 import {gridToleranceMm} from '../../../src/domain/grid-alignment.ts';
 import type {Geometry,XY} from '../../../src/domain/trade-drawing.ts';
 import type {Answers} from '../../../src/domain/trade-routing.ts';

@@ -10,6 +10,8 @@ import {takeoffPages} from '../../../src/domain/takeoff.ts';
 import {renderPackage} from './drawing-package.ts';
 import {planItems,summarize,takeoffCsv,type Item} from '../../../src/domain/takeoff.ts';
 import {engineeringReview} from '../../../src/domain/engineering-review.ts';
+import {generatedSnapshot,packageSheets,submissionBlocker} from '../../../src/domain/generated-review.ts';
+import {submitGenerated} from './generated-review.ts';
 import {checkpointPasses,minimumAcceptancePoints} from '../../../src/domain/plan-acceptance.ts';
 import {scanRaster} from './plan-ocr.ts';
 import {measurementSheets} from './measurement-sheets.ts';
@@ -33,7 +35,7 @@ import { gridToleranceMm } from '../../../src/domain/grid-alignment.ts';
 import {isDeepStrictEqual} from 'node:util';
 import {acceptable,type Field} from '../../../src/domain/engineering.ts';
 import {roomEngineering} from './schema.ts';
-import {openingDecision,questions,validateDecision} from '../../../src/domain/clarifications.ts';
+import {clarificationQueue,openingDecision,questions,validateDecision} from '../../../src/domain/clarifications.ts';
 import type {Answers} from '../../../src/domain/trade-routing.ts';
 import {clarifications} from './schema.ts';
 import { architectural, assess } from '../../../src/domain/architecture.ts';
@@ -276,7 +278,8 @@ app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=
       });
     }).then(result=>send({result})).catch(error=>{
       const status=error instanceof RequestError?error.statusCode:500;
-      request.log.warn({status,phase,viewport:input.viewport,reason:error instanceof RequestError?error.message:'Internal error'},'Generation stopped');
+      request.log.warn({status,phase,viewport:input.viewport,reason:error instanceof RequestError?error.message:'Internal error',
+        ...(error instanceof RequestError?{}:{err:error as unknown})},'Generation stopped');
       send({status,error:error instanceof RequestError?error.message:'Generation interrupted. Saved stages will be reused.'});
     }).finally(()=>{clearInterval(timer);stream.end()});
     return reply.header('Cache-Control','no-store').type('application/x-ndjson').send(stream);
@@ -371,6 +374,39 @@ app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=
   function packageFingerprint(source:string,{view,revision,studies,proposal,prepared}:Pick<Awaited<ReturnType<typeof prepareView>>,'view'|'revision'|'studies'|'proposal'|'prepared'>){
     return hashText(JSON.stringify([prepared.activeQuestions.some(q=>q.staleSource)?'four-trades-v34':'four-trades-v33',source,view,revision,studies,proposal,prepared.coordination,prepared.controls]));
   }
+  // Load the saved sheets of one view, only while they still match the current source, answers and engineering inputs.
+  async function currentSet(request:FastifyRequest,projectId:string,spec:{sheetId:string;viewport:string;version:number;source:string}){
+    const {sheetId,viewport}=spec;
+    const context=await loadArchitecture(request,false,undefined,{projectId,sheetId});
+    const result=await prepareView(context,spec,true);
+    const {prepared,proposal,studies,level}=result;
+    if(prepared.checked<minimumAcceptancePoints||!checkpointPasses(prepared.maxError))
+      throw new RequestError(422,'Recheck drawing controls within 2 mm.');
+    const where=and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,viewport));
+    const [run]=await db.select().from(draftRuns).where(where);
+    if(!run||run.fingerprint!==packageFingerprint(context.source,result)||run.stages.length!==trades.length)
+      throw new RequestError(409,'Drawing inputs changed. Generate the building again.');
+    const set={...prepared,drawings:run.stages,design:proposal?.design,recognizedMarks:proposal?.marks,
+      recognition:context.reports.get(viewport),studies,schedule:sizingSchedule(level,run.stages,studies)};
+    return {set,level,where,fingerprint:run.fingerprint,context,result};
+  }
+  app.post('/api/projects/:projectId/generated-reviews',async request=>{
+    const {projectId}=readInput(projectParams,request.params);
+    const actor=await requireProject(request,projectId);
+    const input=writeInput(requestSchema.extend({sheetId:uuid,viewport:z.string().min(1).max(256),
+      version:z.number().int().nonnegative(),source:z.string().length(64)}).strict(),request);
+    const {set,level,fingerprint,context,result}=await currentSet(request,projectId,input);
+    const primary=result.view===result.primary;
+    const rows=primary?await db.select().from(clarifications).where(context.scope).orderBy(asc(clarifications.version)):[];
+    if((rows.at(-1)?.version??0)!==result.revision)throw new RequestError(409,'Answers changed. Generate the building again.');
+    const queue=clarificationQueue(set.activeQuestions,register(rows,context.canEdit,context.source,actor.id));
+    // A secondary view keeps no answers of its own, so its questions cannot be cleared from here.
+    if(!primary&&set.activeQuestions.length)throw new RequestError(409,'This view shares its DWG layout with another floor, so its routing questions cannot be answered. Upload this floor as its own layout, then generate again.');
+    const blocker=submissionBlocker(set,queue);
+    if(blocker)throw new RequestError(409,blocker);
+    return submitGenerated(db,{id:input.requestId,projectId,sheetId:input.sheetId,viewport:input.viewport,fingerprint,
+      title:level.title,snapshot:generatedSnapshot(set,fingerprint),submittedBy:actor.id});
+  });
   app.post('/api/projects/:projectId/drawing-package',async(request,reply)=>{
     const {projectId}=readInput(projectParams,request.params);
     await requireProject(request,projectId);
@@ -382,31 +418,17 @@ app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=
     const levels:VerticalInput[]=[],pages:string[]=[],entries:ReturnType<typeof sheetIndex>=[];
     for(const spec of input.views){
       const {sheetId,viewport}=spec;
-      const context=await loadArchitecture(request,false,undefined,{projectId,sheetId});
-      const result=await prepareView(context,spec,true);
-      const {prepared,proposal,studies,level}=result;
-      if(prepared.checked<minimumAcceptancePoints||!checkpointPasses(prepared.maxError))
-        throw new RequestError(422,'Recheck drawing controls within 2 mm.');
-      const where=and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,viewport));
-      const [run]=await db.select().from(draftRuns).where(where);
-      if(!run||run.fingerprint!==packageFingerprint(context.source,result)||run.stages.length!==trades.length)
-        throw new RequestError(409,'Drawing inputs changed. Generate the building again.');
-      pins.push({where,fingerprint:run.fingerprint});
-      const set={...prepared,drawings:run.stages,design:proposal?.design,recognizedMarks:proposal?.marks,
-        recognition:context.reports.get(viewport),studies,schedule:sizingSchedule(level,run.stages,studies)};
+      const {set,level,where,fingerprint}=await currentSet(request,projectId,spec);
+      pins.push({where,fingerprint});
       if(set.vertical.floor)levels.push({...set.vertical,id:set.vertical.floor,name:level.title,sheet:sheetId,viewport});
       if(!input.pdfOnly){pages.push(preliminaryPages(set));entries.push(...sheetIndex(set))}
       const audit=engineeringReview(set);
       for(const group of audit.groups)for(const line of group.details)holds.add(set.source+' / '+group.name+' / '+line);
       for(const item of planItems(set,level.title))items.push(item);
-      for(const stage of run.stages){
-        if(!stage)continue;
-        const plan=stage.plan;
-        if(seen.has(plan.sheetId))throw new RequestError(409,'Duplicate sheet. Review floor assignments.');
-        seen.add(plan.sheetId);
-        sheets.push({id:plan.sheetId,trade:plan.trade,revision:set.revision,source:set.source,sha:set.sha,
-          fingerprint:run.fingerprint,error:set.maxError,controls:set.controls,dxf:plan.dxf,svg:plan.svg,
-          dimensions:plan.dimensionRows,devices:plan.devices});
+      for(const sheet of packageSheets(set,fingerprint)){
+        if(seen.has(sheet.id))throw new RequestError(409,'Duplicate sheet. Review floor assignments.');
+        seen.add(sheet.id);
+        sheets.push(sheet);
       }
     }
     if(!sheets.length)throw new RequestError(422,'Generate at least one drawing.');

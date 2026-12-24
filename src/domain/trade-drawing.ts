@@ -20,9 +20,11 @@ import {endpointMatches,type Answers,type PreviewPoints} from './trade-routing.t
 import {copperReview} from './fabrication.ts';
 import {coordinateRoutes,coordinationStatus} from './route-coordination.ts';
 import type {proposeRoutes} from './trade-routing.ts';
+import {heightFor,heightLine,type ServiceHeights} from './service-heights.ts';
 export type XY={x:number;y:number};
 export type Geometry={
   building?:{restrictions:{start:XY;end:XY}[]};
+  heights?:ServiceHeights;
   layout:string;mmPerPoint:number;wallHandles?:string[];walls:[XY,XY][];skipped:number;
   marks:{controlZone?:string;trade:string;code:string;point:XY;strokeCenter?:XY;handle:string;source:string;mode:'block'|'concept';design?:true}[];
 };
@@ -169,6 +171,9 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   const checks=networks.flatMap(({id,route})=>connectionChecks(g,route).map(c=>({...c,service:id})));
   const routeTitle=routing.name+' / schematic only / '+checks.length+' path holds · '+routing.conflicts+' wall contacts';
   note({x:left,y:top-10},routeTitle,6,'QA');
+  // The conflict check relied on these heights, so the sheet states them.
+  const heightNote=g.heights?'SERVICE HEIGHTS / '+networks.map(n=>heightLine(n.id,heightFor(g.heights!,n.id))).join(' / '):'';
+  if(heightNote)note({x:left,y:top+height-25},heightNote,5,'QA');
   // Emit shared trunks once per service in both SVG and DXF. Draw the
   // most restrictive status first so an overlapping run cannot clear it.
   const dimensions:DimensionRun[]=[];
@@ -297,7 +302,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   }
   cad.push('0','ENDSEC','0','EOF');
   const frame=[x0,y0,x1-x0,y1-y0] as const;
-  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+frame.join(' ')+'" font-family="sans-serif"><rect x="'+x0+'" y="'+y0+'" width="'+frame[2]+'" height="'+frame[3]+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+teeSymbols+annotations+markers+details.svg+'</svg>';
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+frame.join(' ')+'" font-family="sans-serif"><rect x="'+x0+'" y="'+y0+'" width="'+frame[2]+'" height="'+frame[3]+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+(heightNote?'<text x="'+left+'" y="'+(top+height-25)+'" font-size="5">'+escapeXml(heightNote)+'</text>':'')+symbols+teeSymbols+annotations+markers+details.svg+'</svg>';
   return {sheetId,dimensionRows,devices,wallReview:wallReview.map(r=>({tag:r.tag,service:r.service,x:r.point.x*g.mmPerPoint,y:-r.point.y*g.mmPerPoint})),networks,lengths,checks,...(fabrication?{vertical,domestic,demand,mains,frame}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
 }
 

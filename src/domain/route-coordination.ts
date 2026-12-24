@@ -1,14 +1,18 @@
 import {trades} from './architecture.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
-import {systems,pathIsClear,clearPath,entryKey,routeNetworks,type Answers,type PreviewPoints} from './trade-routing.ts';
+import {systems,atPoint,pathIsClear,clearPath,entryKey,routeNetworks,type Answers,type PreviewPoints} from './trade-routing.ts';
+import {dropReachMm,heightFor,rangesApart,type ServiceHeights} from './service-heights.ts';
 import type {Geometry,XY} from './trade-drawing.ts';
 
 type Trade=typeof trades[number];
 type Segment=[XY,XY];
 type Network=ReturnType<typeof routeNetworks>[number];
 type Run={trade:Trade;id:string;b:Network['route']['branches'][number]};
-type Contact={review?:string;key:string;pair:[Trade,Trade];paths:string[];point:XY;gapMm:number};
-type CoordinationSummary={attempts?:number;contacts:Contact[];moved:string[];incomplete:boolean;reason?:string;before?:number;limited?:boolean};
+type HeightIssue='unset'|'overlap'|'drop';
+type Contact={height?:HeightIssue;review?:string;key:string;pair:[Trade,Trade];paths:string[];point:XY;gapMm:number};
+type CoordinationSummary={attempts?:number;contacts:Contact[];moved:string[];incomplete:boolean;reason?:string;before?:number;limited?:boolean;
+  // Present only when WPR has set service heights.
+  heights?:{separated:number;unset:number}};
 
 export function coordinationStatus(s:CoordinationSummary){
   const final=s.contacts.length;
@@ -16,7 +20,9 @@ export function coordinationStatus(s:CoordinationSummary){
   const change=resolved===undefined?'':resolved+' of '+s.before+' plan conflicts cleared · ';
   return change+s.moved.length+' paths rerouted · '+final+
     (s.incomplete?' conflicts recorded · Check incomplete':final===1?' conflict remaining':' conflicts remaining')+
-    (s.limited&&final?' · Search limit reached':'');
+    (s.limited&&final?' · Search limit reached':'')+
+    (s.heights?' · '+s.heights.separated+' crossings separated by height'+
+      (s.heights.unset?' · '+s.heights.unset+' need service heights':''):'');
 }
 const segments=(r:Run):Segment[]=>r.b.points.slice(1).map((p,i)=>[r.b.points[i]!,p]);
 const label=(r:Run)=>r.id+' '+r.b.from+' → '+r.b.to;
@@ -35,6 +41,28 @@ function contact([a,b]:Segment,[c,d]:Segment,scale:number){
   return gapMm<=gridToleranceMm?{point:{x:x.value,y:y.value},gapMm}:null;
 }
 
+// Compare two touching segments in height. Two services pass each other only
+// when both ranges are known and apart, and neither run drops at the contact.
+type Clash=(a:Run,s:Segment,b:Run,t:Segment)=>{hit:NonNullable<ReturnType<typeof contact>>;issue?:HeightIssue;separated?:true}|null;
+function clashTest(scale:number,heights?:ServiceHeights,entry:(r:Run)=>XY|undefined=()=>undefined):Clash{
+  return (a,s,b,t)=>{
+    const hit=contact(s,t,scale);
+    if(!hit||!heights)return hit&&{hit};
+    const p=heightFor(heights,a.id),q=heightFor(heights,b.id);
+    if(!p||!q)return {hit,issue:'unset'};
+    if(!rangesApart(p,q,heights.gapMm))return {hit,issue:'overlap'};
+    const reach=dropReachMm(p,q,heights.gapMm);
+    const drops=(r:Run,[c,d]:Segment)=>[r.b.points[0]!,r.b.points.at(-1)!,entry(r)].some(v=>v&&
+      Math.hypot(closest(v.x,v.x,c.x,d.x).gap,closest(v.y,v.y,c.y,d.y).gap)*scale<reach);
+    return drops(a,t)||drops(b,s)?{hit,issue:'drop'}:{hit,separated:true};
+  };
+}
+const heightReview:Record<HeightIssue,(a:string,b:string)=>string>={
+  unset:(a,b)=>'Set the heights of '+a+' and '+b+' in WPR Rules.',
+  overlap:(a,b)=>'The height ranges of '+a+' and '+b+' overlap.',
+  drop:(a,b)=>'A drop of '+a+' or '+b+' is too close to the other service.'
+};
+
 export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPoints={}){
   const sheets=trades.map(trade=>({trade,networks:routeNetworks(g,trade,answers,preview)}));
   const runs:Run[]=sheets.flatMap(({trade,networks})=>networks.flatMap(({id,route})=>
@@ -43,6 +71,11 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
   const summary:CoordinationSummary={contacts,moved,incomplete:false};
   const scale=g.mmPerPoint;
   const spans=runs.flatMap(segments);
+  // A reviewed entry can sit at its own height, so treat it like a drop.
+  const clash=clashTest(scale,g.heights,({id,b})=>{
+    const key=entryKey(id,b.from,b.to),p=answers[key]??preview[key];
+    return p&&atPoint(p,g);
+  });
 
   const ambiguous=trades.some(t=>{
     const marks=g.marks.filter(m=>m.trade===t);
@@ -66,7 +99,7 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
   if(new Set(runs.map(r=>r.trade)).size<2)return {sheets,summary};
   // Count with the same service identities and tolerance used for final
   // markers. Do not leave holds from the original geometry on solved paths.
-  const initial=registerContacts(runs,scale,false);
+  const initial=registerContacts(runs,scale,false,clash);
   if(!initial.incomplete)summary.before=initial.contacts.length;
   if(initial.incomplete)return holdAll('Split this view to verify all cross-trade contacts.');
   const baseline=runs.map(r=>r.b.points);
@@ -78,6 +111,11 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
   const originals=new Map<Run,XY[]>();
   const index=new Map(runs.map(r=>[r,segments(r)] as const));
 
+  const touches=(a:Run,s:Segment,b:Run,t:Segment)=>{const c=clash(a,s,b,t);return !!c&&!c.separated};
+  const passes=(a:Run,b:Run)=>{
+    const p=g.heights&&heightFor(g.heights,a.id),q=g.heights&&heightFor(g.heights,b.id);
+    return !!(p&&q&&rangesApart(p,q,g.heights!.gapMm));
+  };
   const eligible=runs.filter(run=>{
     const {id,b}=run;
     const key=entryKey(id,b.from,b.to);
@@ -98,7 +136,7 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
     let changed=false;
     const queue=eligible.map(run=>{
       const own=index.get(run)!;
-      const hits=own.filter(s=>runs.some(r=>r.trade!==run.trade&&index.get(r)!.some(t=>contact(s,t,scale))));
+      const hits=own.filter(s=>runs.some(r=>r.trade!==run.trade&&index.get(r)!.some(t=>touches(run,s,r,t))));
       return {run,hits};
     }).filter(item=>item.hits.length).sort((a,b)=>b.hits.length-a.hits.length||
       priority.indexOf(a.run.trade)-priority.indexOf(b.run.trade));
@@ -110,9 +148,17 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
       const {b}=run;
       const own=index.get(run)!;
       const peers:Segment[]=[],siblings:Segment[]=[],adjacent:Segment[]=[];
+      const blocked:Segment[][]=own.map(()=>[]);
       for(const other of runs)if(other!==run){
+        const free=other.trade!==run.trade&&passes(run,other);
         for(const s of index.get(other)!){
-          if(other.trade!==run.trade){peers.push(s);continue}
+          if(other.trade!==run.trade){
+            const hits=own.flatMap((o,i)=>touches(run,o,other,s)?[i]:[]);
+            for(const i of hits)blocked[i]!.push(s);
+            // A service at another height blocks a detour only where a drop meets it.
+            if(!free||hits.length)peers.push(s);
+            continue;
+          }
           const shared=[b.from,b.to].some((handle,i)=>{
             const node=i?b.points.at(-1)!:b.points[0]!;
             return (other.b.from===handle||other.b.to===handle)&&s.some(v=>!gap(v,node));
@@ -120,7 +166,6 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
           (shared?adjacent:siblings).push(s);
         }
       }
-      const blocked=own.map(s=>peers.filter(t=>contact(s,t,scale)));
       if(!blocked.some(row=>row.length))continue;
       const obstacles=[...fixed,...peers,...siblings];
       const local={steps:Math.floor(limits.steps/(Math.min(blockSize,queue.length-offset))),searches:0};
@@ -142,7 +187,7 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
       if(!changed)break;
   }
 
-  const after=originals.size?registerContacts(runs,scale,false):initial;
+  const after=originals.size?registerContacts(runs,scale,false,clash):initial;
   if(!after.incomplete&&after.contacts.length<best){
     selected=runs.map(r=>r.b.points);
     best=after.contacts.length;
@@ -161,7 +206,7 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
   }
   summary.attempts=attempts.size;
   runs.forEach((r,i)=>{r.b.points=selected[i]!});
-  const result=registerContacts(runs,scale);
+  const result=registerContacts(runs,scale,true,clash);
   if(result.incomplete||result.contacts.length!==best){
     runs.forEach((r,i)=>{r.b.points=baseline[i]!});
     return holdAll('Recheck the complete route set before accepting detours.');
@@ -171,10 +216,13 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
     run.b.alternative='Automatic coordination detour';
     if(!moved.includes(label(run)))moved.push(label(run));
   });
+  if(g.heights)summary.heights={separated:result.separated,unset:result.contacts.filter(c=>c.height==='unset').length};
   summary.limited=!!summary.limited&&best>0;
   for(const c of result.contacts){
     const reasons=new Set(c.paths.map(path=>fixedReasons.get(path)).filter(Boolean));
-    c.review=reasons.size?[...reasons].join(' '):'Compare both routes and verify elevations or select a different corridor.';
+    const [a,b]=c.paths.map(path=>systems[path.split(' ')[0]!]?.name??path);
+    c.review=[c.height&&heightReview[c.height](a!,b!),
+      ...reasons.size?reasons:c.height?[]:['Compare both routes and verify elevations or select a different corridor.']].filter(Boolean).join(' ');
     contacts.push(c);
   }
   if(result.incomplete)return holdAll('Split this view. The unique contact limit was exceeded.');
@@ -306,8 +354,11 @@ function reroute(points:XY[],hits:Segment[][],obstacles:Segment[],adjacent:Segme
 // Sweep the final centerlines in X. Only overlapping envelopes reach the
 // exact distance test. Canonical trade order keeps service pairs stable
 // when the direction of a segment or the sweep order changes.
-export function registerContacts(runs:Run[],scale:number,apply=true){
+export function registerContacts(runs:Run[],scale:number,apply=true,clash:Clash=clashTest(scale)){
   const contacts:Contact[]=[];
+  // Crossings separated by height merge at the same 2 mm, but need no marker or review item.
+  const passed=new Map<string,XY[]>();
+  let separated=0;
   const cells=new Map<string,Contact[]>();
   const band=gridToleranceMm/scale;
   const spans=runs.flatMap(r=>segments(r).map(s=>({
@@ -323,13 +374,20 @@ export function registerContacts(runs:Run[],scale:number,apply=true){
       active=active.filter(other=>current.left-other.right<=band);
       for(const other of active){
         if(other.r.trade===current.r.trade||current.top-other.bottom>band||other.top-current.bottom>band)continue;
-        const hit=contact(other.s,current.s,scale);
-        if(!hit)continue;
+        const found=clash(other.r,other.s,current.r,current.s);
+        if(!found)continue;
         const [a,b]=trades.indexOf(other.r.trade)<trades.indexOf(current.r.trade)?
           [other.r,current.r]:[current.r,other.r];
-        if(apply)a.b.coordinationHold=b.b.coordinationHold=true;
+        const {hit}=found;
         const x=Math.floor(hit.point.x/band),y=Math.floor(hit.point.y/band);
         const key=(dx:number,dy:number)=>[a.id,b.id,x+dx,y+dy].join('/');
+        if(found.separated){
+          if([-1,0,1].some(dx=>[-1,0,1].some(dy=>passed.get(key(dx,dy))?.some(p=>gap(p,hit.point)*scale<=gridToleranceMm))))continue;
+          passed.set(key(0,0),[...passed.get(key(0,0))??[],hit.point]);
+          separated++;
+          continue;
+        }
+        if(apply)a.b.coordinationHold=b.b.coordinationHold=true;
         let existing:Contact|undefined;
         for(const dx of [-1,0,1])for(const dy of [-1,0,1]){
           existing??=cells.get(key(dx,dy))?.find(row=>gap(row.point,hit.point)*scale<=gridToleranceMm);
@@ -338,9 +396,9 @@ export function registerContacts(runs:Run[],scale:number,apply=true){
           existing.gapMm=Math.min(existing.gapMm,hit.gapMm);
           for(const r of [a,b])if(!existing.paths.includes(label(r)))existing.paths.push(label(r));
         }else{
-          if(contacts.length>=50000)return {contacts,incomplete:true};
+          if(contacts.length>=50000)return {contacts,separated,incomplete:true};
           const row:Contact={key:'C'+(contacts.length+1),pair:[a.trade,b.trade],
-            paths:[label(a),label(b)],...hit};
+            paths:[label(a),label(b)],...hit,...(found.issue?{height:found.issue}:{})};
           const bucket=key(0,0);
           const rows=cells.get(bucket)??[];
           rows.push(row);cells.set(bucket,rows);contacts.push(row);
@@ -349,5 +407,5 @@ export function registerContacts(runs:Run[],scale:number,apply=true){
       active.push(current);
     }
   }
-  return {contacts,incomplete:false};
+  return {contacts,separated,incomplete:false};
 }

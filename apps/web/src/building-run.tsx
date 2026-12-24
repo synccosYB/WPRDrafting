@@ -1,3 +1,4 @@
+import {buildingReview} from '../../../src/domain/engineering-review.ts';
 import {MeasurementReview} from './measurement-review.tsx';
 import {clearanceLines,heldReview,reviewNotice} from '../../../src/domain/service-review.ts';
 import {coordinateVertical,riserDiagram,spanLine,type VerticalContext,type VerticalInput} from '../../../src/domain/vertical-services.ts';
@@ -141,7 +142,8 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           verticalRun={review:heldReview('Refresh building measurements and retry.'),spans:[],checks:['Vertical review unavailable · '+message(e)],blocked:true,held:0};
         }
         showVertical(verticalRun);
-        const index=buildingIndex([...results.map(r=>r.label+' · '+(r.reason??(r.result?
+        const reviewState=buildingReview(results,verticalRun);
+        const index=buildingIndex([reviewState.status,reviewState.next,...results.map(r=>r.label+' · '+(r.reason??(r.result?
           r.result.count+' sheets · R'+r.result.revision+(r.result.missing.length?' · Missing '+r.result.missing.join(', '):''):'Held'))),
           'Vertical coordination · '+verticalRun.spans.length+' preliminary spans · floor elevations only. Verify penetrations and service heights.',
           ...clearanceLines(verticalRun.review),...verticalRun.checks,...verticalRun.spans.map(s=>spanLine(s,floors)+' · '+s.checks.join(' · ')+
@@ -165,6 +167,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
       }
     }
   }
+  const engineering=buildingReview(rows,vertical);
   const count=rows.reduce((n,r)=>n+(r.result?.count??0),0);
   const holds=rows.filter(r=>!r.result||r.result.missing.length).length;
   const questions=rows.reduce((n,r)=>n+(r.questions??0),0);
@@ -189,6 +192,10 @@ export function BuildingRun({path,sheets,floors,review}:Props){
       </div>
       <p role="status">{status||('Preliminary set · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
       {progress&&<progress aria-label="DWG layouts processed" value={position} max={sources.length}/>}
+      {!progress&&rows.length>0&&savedVersion===undefined&&<div role="status" style={{overflowWrap:'anywhere'}}>
+        <strong>{engineering.status}</strong>
+        <p>{engineering.next}</p>
+      </div>}
       {stages&&<TradeProgress stages={stages}/>}
       {savedVersion!==undefined&&<p role="status">Reroutes saved · Coordination revision {savedVersion}. Reload open editors and generate the building again for updated results.</p>}
       {vertical&&<details open style={{overflowWrap:'anywhere'}}>
@@ -263,16 +270,23 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           </details>:null;
         })}
       </details>}
-      {download&&<iframe title="Generated building drawings" sandbox="" src={download}/>}
-      <p>Run started {started}. {progress?'Saved stages are reusable.':'Review the details below. After correcting a source, generate again to reuse valid saved stages.'}</p>
       {rows.map(({label,sheet,viewport,result,reason,questions,waiting,symbols},i)=><div key={i} style={{borderTop:'1px solid #cad8e1',paddingBlock:8,overflowWrap:'anywhere'}}>
         <strong>{label}</strong> {result&&<>· {result.count}/{disciplines.length} sheets · R{result.revision}</>}
         {reason&&<p>{reason}</p>}
         {result&&<><TradeProgress stages={disciplines.map(d=>!result.missing.includes(d))}/>
+          <details>
+            <summary>{result.audit.summary}</summary>
+            {result.audit.groups.map(group=><details key={group.name}>
+              <summary>{group.name} · {group.details.length}</summary>
+              {group.details.map(detail=><p key={detail}>{detail}</p>)}
+            </details>)}
+          </details>
           {result.design&&<p>{result.design}</p>}
           <p>{symbols} symbols to check · {questions} questions · {waiting} awaiting review · {result.coordinationStatus} · {result.paths} path holds · {result.calculated} room calculations · {result.engineering} sizing holds</p></>}
         {sheet&&viewport&&<button type="button" className="secondary" disabled={!!progress} onClick={()=>{dialog.current?.close();review(sheet,viewport)}}>{reason?'Inspect view':questions?'Answer questions':'Review floor'}</button>}
       </div>)}
+      {download&&<iframe title="Generated building drawings" sandbox="" src={download}/>}
+      <p>Run started {started}. {progress?'Saved stages are reusable.':'Review the details below. After correcting a source, generate again to reuse valid saved stages.'}</p>
       {!!holds&&<a className="button-link" href={path.replace(/\/architecture$/,'?tab=drafting#pdf-symbols')}>Review PDF symbols</a>}
       {!!holds&&<a className="button-link primary" href={path.replace(/architecture$/,'plans')}>Open plans and fix setup</a>}
       {!!holds&&<p>Check <a href={path.replace(/\/architecture$/,'/plans')}>Plans</a> for missing floor assignments or source geometry.</p>}

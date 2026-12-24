@@ -1,3 +1,4 @@
+import {engineeringReview} from './engineering-review.ts';
 import {verticalFloor,riserSymbols} from './vertical-services.ts';
 import {fireAccessories,fireColors,firePlan} from './fire-design.ts';
 import {serviceTrace} from './service-trace.ts';
@@ -412,6 +413,7 @@ export function compactStage(item:Item|null):DraftStage{
 }
 
 export function preliminaryPages(set:DraftPackage){
+  const audit=engineeringReview(set);
   const source=escapeXml(set.source);
   const design=set.design?'<p>'+escapeXml(set.design.message)+'</p>':'';
   const pages=set.drawings.map((item,i)=>{
@@ -449,7 +451,9 @@ export function preliminaryPages(set:DraftPackage){
       plan.checks.map(c=>'<p>'+escapeXml(c.service+' '+c.from+' → '+c.to+' · '+c.need)+'</p>').join('')+
       '<p>Outside routing scope · '+escapeXml(connections.outside.join(', ')||'None')+'</p><p>Source SHA-256 · '+escapeXml(set.sha)+'</p></details></article>';
   });
-  return pages.join('');
+  return '<article><h2>'+source+' · Engineering review</h2><p>'+escapeXml(audit.summary)+'</p><p>'+escapeXml(audit.next)+'</p>'+
+    audit.groups.map(group=>'<details><summary>'+escapeXml(group.name)+' · '+group.details.length+'</summary>'+
+      group.details.map(line=>'<p>'+escapeXml(line)+'</p>').join('')+'</details>').join('')+'</article>'+pages.join('');
 }
 
 export function preliminaryHtml(set:DraftPackage){

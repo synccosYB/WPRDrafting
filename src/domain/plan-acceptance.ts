@@ -26,7 +26,7 @@ export function checkpointError(check: AcceptanceCheck, transform: Calibration):
 }
 
 export function checkpointPasses(errorMm: number): boolean {
-  return Number.isFinite(errorMm) && errorMm <= acceptanceToleranceMm + 1e-8;
+  return Number.isFinite(errorMm) && errorMm >= 0 && errorMm <= acceptanceToleranceMm;
 }
 
 export function acceptanceBlocker(checks: PlanAcceptance['checks']): string | null {

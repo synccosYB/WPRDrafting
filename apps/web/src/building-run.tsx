@@ -217,6 +217,24 @@ export function BuildingRun({path,sheets,floors,review}:Props){
       }
     }
   }
+  function downloadHolds(){
+    const lines=new Set<string>();
+    for(const row of rows){
+      const add=(group:string,detail:string)=>lines.add([row.label,group,detail].join(' · '));
+      if(row.reason)add('Incomplete',row.reason);
+      for(const trade of row.result?.missing??[])add('Missing drawing',trade);
+      for(const group of row.result?.audit.groups??[])for(const detail of group.details)add(group.name,detail);
+      if(row.questions)add('Open questions',String(row.questions));
+      if(row.waiting)add('Pending review',String(row.waiting));
+    }
+    if(vertical){
+      for(const item of [...vertical.review.holds,...vertical.checks])lines.add('Building · '+item);
+      for(const span of vertical.spans)for(const issue of span.checks)lines.add(spanLine(span,floors)+' · '+issue);
+    }
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([['Preliminary review · '+started,...lines].join('\n')],{type:'text/plain;charset=utf-8'}));
+    a.download='WPR-engineering-review.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+  }
   const engineering=buildingReview(rows,vertical);
   const count=rows.reduce((n,r)=>n+(r.result?.count??0),0);
   const holds=rows.filter(r=>!r.result||r.result.missing.length).length;
@@ -246,6 +264,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
     {!!sources.length&&<small>New symbol recognition may incur AI charges. Saved matches are reused. Orange proposals require review. For a single floor, use the preview below.</small>}
  <dialog className="building-results" ref={dialog} aria-label="Building progress and drawings">
       <div className="drafts-head"><h2>{label}</h2>
+    {!progress&&!!rows.length&&<button type="button" className="secondary" onClick={downloadHolds}>Download review items</button>}
         {download&&<a className="button-link" download="WPR-building-preliminary.html" href={download}>Preview HTML · {count} sheets</a>}
         <button type="button" className="secondary" onClick={()=>dialog.current?.close()}>{progress?'Minimize':'Close'}</button>
       </div>

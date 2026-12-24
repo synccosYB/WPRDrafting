@@ -1,3 +1,4 @@
+import {connectAtStartup} from './runtime-health.ts';
 import { fileURLToPath } from 'node:url';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -9,7 +10,7 @@ if (!url) throw new Error('Set DATABASE_URL to run database migrations.');
 
 const { pool } = openDatabase(url);
 try {
-  const client = await pool.connect();
+  const client = await connectAtStartup(()=>pool.connect());
   try {
     const db = drizzle(client);
     await db.execute(sql`select pg_advisory_lock(818224444)`);

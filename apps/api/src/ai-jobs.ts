@@ -347,12 +347,12 @@ export async function runAiJob(db: Database, storage: PlanStorage, runtime: AiRu
   return true;
 }
 
-export function startAiWorker(db: Database, storage: PlanStorage, runtime: AiRuntime, onError: () => void) {
+export function startAiWorker(db: Database, storage: PlanStorage, runtime: AiRuntime, onError: () => void, success?:()=>void) {
   let running = false;
   const timer = setInterval(() => {
     if (running) return;
     running = true;
-    void runAiJob(db, storage, runtime).catch(onError).finally(() => { running = false; });
+    void runAiJob(db, storage, runtime).then(()=>success?.()).catch(onError).finally(() => { running = false; });
   }, 2500);
   timer.unref();
   return () => clearInterval(timer);

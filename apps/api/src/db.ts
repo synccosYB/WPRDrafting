@@ -8,6 +8,7 @@ export function openDatabase(connectionString: string) {
     query_timeout: 5000,
     statement_timeout: 5000,
   });
+  pool.on('error',()=>console.warn('An idle database connection closed. The pool will replace it.'));
   return { db: drizzle(pool), pool };
 }
 

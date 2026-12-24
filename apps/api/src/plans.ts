@@ -374,7 +374,7 @@ app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=
     return {...header,recognition:report,recognizedMarks:proposal!.marks,design:proposal!.design,drawings,studies,schedule:sizingSchedule(level,drawings,studies)};
   }
   function packageFingerprint(source:string,{view,revision,studies,proposal,prepared}:Pick<Awaited<ReturnType<typeof prepareView>>,'view'|'revision'|'studies'|'proposal'|'prepared'>){
-    return hashText(JSON.stringify([prepared.activeQuestions.some(q=>q.staleSource)?'four-trades-v34':'four-trades-v33',source,view,revision,studies,proposal,prepared.coordination,prepared.controls]));
+    return hashText(JSON.stringify([prepared.activeQuestions.some(q=>q.staleSource)?'four-trades-v36':'four-trades-v35',source,view,revision,studies,proposal,prepared.coordination,prepared.controls]));
   }
   // Load the saved sheets of one view, only while they still match the current source, answers and engineering inputs.
   async function currentSet(request:FastifyRequest,projectId:string,spec:{sheetId:string;viewport:string;version:number;source:string}){

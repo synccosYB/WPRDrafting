@@ -1462,6 +1462,18 @@ def dimension_values(label):
     return numbers if all(v is not None and math.isfinite(v) for v in numbers) else []
 
 
+def revit_dimension_id(entity):
+    if not entity.has_xdata("REVIT"):
+        return None
+    tags=entity.get_xdata("REVIT")
+    ids=[tags[i+2].value for i in range(len(tags)-3)
+         if tuple(tags[i])==(1002,"{") and tuple(tags[i+1])==(1070,1)
+         and tags[i+2].code==1000 and tuple(tags[i+3])==(1002,"}")]
+    if len(ids)==1 and re.fullmatch(r"[1-9][0-9]*",ids[0]):
+        return ids[0]
+    return None
+
+
 def check_equal_chains(checks, drawing, mm, paper_scale, separate=False):
     """Only a contiguous, unbranched dimension string establishes EQ."""
     groups = {}
@@ -1502,6 +1514,23 @@ def check_equal_chains(checks, drawing, mm, paper_scale, separate=False):
             high=max(high,row[1])
         for chain in chains:
             if len(chain)<2 or any(abs(r[1]-s[0])>1e-5 for r,s in zip(chain,chain[1:])):
+                continue
+            # Adjacent Revit dimensions can share both baseline and witnesses.
+            # Partition by explicit source identity only when every segment
+            # belongs to a complete, contiguous multi-segment dimension.
+            sources={}
+            for row in chain:
+                source=revit_dimension_id(drawing.entitydb[row[-1]["handle"]])
+                sources.setdefault(source,[]).append(row)
+            if len(sources)>1 and None not in sources and all(
+                len(rows)>1 and all(abs(a[1]-b[0])<=1e-5 for a,b in zip(rows,rows[1:]))
+                for rows in sources.values()
+            ):
+                for source,segments in sources.items():
+                    measurements=[v for row in segments for v in row[2:5]]
+                    for *_,c in segments:
+                        c["delta"]=max(measurements)-min(measurements)
+                        c["display"]=f"EQ · Revit {source} · chain of {len(segments)}"
                 continue
             values=[v for row in chain for v in row[2:5]]
             if not separate:

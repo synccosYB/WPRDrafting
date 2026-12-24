@@ -57,7 +57,7 @@ export function DraftPreview({projectId,draft}:{projectId:string;draft:FlowDraft
       <SheetTabs sheets={sheets} title={draft.title}/>
       <aside className="revision-checks" aria-label="Send for review">
         <h2>{missing.length?'Not complete yet':'Ready to send?'}</h2>
-        {missing.length?<><p>Missing: {missing.join(', ')}. Open the floor to see what it needs, then generate it again.</p>
+        {missing.length?<><p>Missing: {missing.join(', ')}. This usually means no symbols were recognized for it. Open the floor and check its symbols, then generate again.</p>
           <a className="button-link primary" href={generate}>Open this floor</a></>:
         <><p>Look through the four drawings. If they look right, send them to a reviewer.</p>
           <div className="actions"><button type="button" disabled={busy} onClick={()=>void send()}>{busy?'Checking and sending…':'Send for review'}</button></div>

@@ -1,3 +1,4 @@
+import {drawingChecks} from "./drawing-checks.ts";
 import {systems} from './trade-routing.ts';
 import {trades,disciplines} from './architecture.ts';
 import type {DraftPackage} from './trade-drawing.ts';
@@ -53,6 +54,7 @@ export function engineeringReview(set:DraftPackage){
     if(!row.calculated&&!row.checks.length)add(row.trade,room+' · Verify room calculation inputs.');
     for(const check of row.checks)add(row.trade,room+' · '+check);
   }
+ drawingChecks(set,add);
   const groups=[...issues].map(([name,details])=>({name,details:[...details]}));
   const count=groups.reduce((sum,g)=>sum+g.details.length,0);
   const c=set.coordination;

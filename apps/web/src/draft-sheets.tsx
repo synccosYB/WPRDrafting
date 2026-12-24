@@ -23,6 +23,24 @@ import {preliminaryHtml,drawable,type DraftPackage} from '../../../src/domain/tr
 import {Icon} from './shell.tsx';
 
 type Level=ReturnType<typeof assemble>['levels'][number];
+import {engineeringReview} from '../../../src/domain/engineering-review.ts';
+function QualityReview({set}:{set:DraftPackage}){
+ const audit=useMemo(()=>engineeringReview(set),[set]);
+ const quality=audit.groups.find(g=>g.name==='Drawing quality');
+ return <details className="panel" style={{overflowWrap:'anywhere'}}>
+ <summary>Construction drawing QC · {quality?.details.length??0} drawing flags · {audit.count} total review items</summary>
+ <p>Revision {set.revision} · {set.checked} checkpoints · maximum error {set.maxError.toFixed(3)} mm · 2 mm limit</p>
+ <p>Next · {quality?.details[0]??audit.next}</p>
+ <small>Check suspected label overlaps visually. Review only · Approval and engineering holds remain in effect.</small>
+ {[...(quality?[quality]:[]),...audit.groups.filter(g=>g!==quality)].map(g=><QualityGroup key={g.name} group={g}/>)}
+ </details>
+}
+function QualityGroup({group}:{group:{name:string;details:string[]}}){
+ const [limit,show]=useState(12);
+ return <details><summary>{group.name} · {group.details.length}</summary>
+ <ol>{group.details.slice(0,limit).map(d=><li key={d}>{d}</li>)}</ol>
+ {group.details.length>limit&&<button type="button" onClick={()=>show(limit+12)}>Show more checks</button>}</details>
+}
 import {useWrite} from './api.ts';
 import {evidenceKey,evidenceProblem,type Evidence} from '../../../src/domain/evidence.ts';
 function EvidenceForm({level,path,register,update,base}:{level:Level;path:string;register:Register;update:(r:Register)=>void;base:Evidence}){
@@ -263,6 +281,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
     {error&&blocked&&!!(failed.length+unknown.length)&&<details><summary>Review dimension holds</summary>
       {[...failed,...unknown].map((c,i)=><p key={i}>CAD {c.handle} · {c.label} · {c.delta===null?'Unreadable':c.delta.toFixed(3)+' mm difference'}</p>)}
     </details>}
+ {set&&<QualityReview set={set}/>}
  {drawable(geometry)&&<Overlay key={level.id+":"+version+":"+Boolean(set)} g={geometry} answers={primary?answers.answers:undefined} generated={!!set} verified={level.checksOk&&!!level.floorTransform}/>}
     {<FloorCoverage key={level.id} level={level} path={path} register={primary?answers:{...answers,canEdit:false}} update={next=>{if(next.version!==version)supplied.current=next.version;save(next);remember(next);}}/>}
     {set?.recognition&&viewport&&drawable(geometry)&&<>

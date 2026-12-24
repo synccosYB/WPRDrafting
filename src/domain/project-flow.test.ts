@@ -4,7 +4,7 @@ import {floorReview,projectFlow,type FlowDraft,type FlowFacts,type FlowFloor} fr
 
 const sheet=(id:string)=>({id,number:'A-10'+id,floor:'FLOOR '+id,layout:'L'+id,sha:id.repeat(64),page:1,setId:'set',confirmedFloor:'FLOOR '+id});
 const floor=(id:string,extra:Partial<FlowFloor>={}):FlowFloor=>({id:'f'+id,name:'Floor '+id,linkedSheet:id,detailsConfirmed:true,calibrated:true,number:null,reviewStatus:'draft',...extra});
-const draft=(id:string,status:FlowDraft['status']='draft'):FlowDraft=>({sheetId:id,viewport:'V1',title:'Floor '+id,status,submissionId:status==='draft'?null:'s'+id});
+const draft=(id:string,status:FlowDraft['status']='draft'):FlowDraft=>({sheetId:id,viewport:'V1',title:'Floor '+id,trades:['P','M','E','FP'],status,submissionId:status==='draft'?null:'s'+id});
 const dwg:FlowFacts={projectId:'p',plans:[{id:'set',name:'A-101.dwg'}],sheets:[sheet('1'),sheet('2')],drafts:[]};
 const pdf:FlowFacts={projectId:'p',plans:[{id:'set',name:'Arch.pdf'}],sheets:[],drafts:[]};
 const next=(facts:FlowFacts,floors:FlowFloor[])=>projectFlow(facts,floors).next;

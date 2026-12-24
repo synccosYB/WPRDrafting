@@ -38,7 +38,9 @@ export function registerProjectFlow(app:FastifyInstance,db:Database){
         .innerJoin(planFiles,eq(planFiles.id,planSets.fileId))
         .where(and(scope,eq(planSheets.excludedFromDrafting,false),eq(planSheets.purpose,'floor_plan'),sql`${planFiles.dwgSha256} is not null`))
         .orderBy(asc(planSheets.sheetNumber),asc(planSheets.id)),
-      db.select({...saved,projectId:planSets.projectId,submissionId:submissions.id,decision:decisions.decision}).from(draftRuns)
+      db.select({...saved,projectId:planSets.projectId,submissionId:submissions.id,decision:decisions.decision,
+        // A withheld sheet is saved as null. Leave the large drawings in the database.
+        trades:sql<string[]>`array(select s->'plan'->>'trade' from jsonb_array_elements(${draftRuns.stages}) s where s->'plan'->>'trade' is not null)`}).from(draftRuns)
         .innerJoin(planSheets,eq(planSheets.id,draftRuns.sheetId)).innerJoin(planSets,eq(planSets.id,planSheets.planSetId))
         .innerJoin(projects,eq(projects.id,planSets.projectId))
         .leftJoin(submissions,and(eq(submissions.sheetId,draftRuns.sheetId),eq(submissions.viewport,draftRuns.viewport),eq(submissions.fingerprint,draftRuns.fingerprint)))
@@ -52,7 +54,7 @@ export function registerProjectFlow(app:FastifyInstance,db:Database){
       facts.get(r.projectId)?.sheets.push(sheet);
     }
     for(const r of drafts){
-      const draft:FlowDraft={sheetId:r.sheetId,viewport:r.viewport,title:title(r),submissionId:r.submissionId,
+      const draft:FlowDraft={sheetId:r.sheetId,viewport:r.viewport,title:title(r),trades:r.trades,submissionId:r.submissionId,
         status:r.submissionId?r.decision??'submitted':'draft'};
       facts.get(r.projectId)?.drafts.push(draft);
     }

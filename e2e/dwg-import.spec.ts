@@ -38,13 +38,17 @@ test('imports a QA DWG and matches its native dimensions at the authored scale',
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('link', { name: /CAD DWG import QA/ }).click();
   await page.getByRole('link', { name: 'Plans', exact: true }).click();
+  await page.getByRole('button',{name:'Upload plans'}).click();
   await page.getByLabel('Choose DWGs').setInputFiles({
     name: 'QA drawing.dwg', mimeType: 'application/octet-stream', buffer: await readFile(sourceFile),
   });
+  await page.getByRole('button',{name:'Inspect alignment'}).click({timeout:90000});
   await expect(page.getByText(`Main viewport 1:${check.scale}`, { exact: false })).toBeVisible({ timeout: 90_000 });
+  await page.getByRole('button',{name:'Close alignment'}).click();
+  if(page.viewportSize()!.width<=940)await page.getByRole('button',{name:'Sheets',exact:true}).click();
   await expect(page.getByRole('navigation', { name: 'Sheet index' }).getByText(check.sheetNumber, { exact: true })).toBeVisible();
-  await expect(page.getByAltText('Drawing on page 1')).toBeVisible();
-  await expect.poll(() => page.getByAltText('Drawing on page 1').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.getByAltText('Source plan page 1')).toBeVisible();
+  await expect.poll(() => page.getByAltText('Source plan page 1').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
 
   const setId = new URL(page.url()).searchParams.get('set');
   const sheetsUrl = `/api/projects/${id}/plan-sets/${setId}/sheets`;

@@ -132,8 +132,8 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('FIRST FLOOR PLAN');
   await page.getByRole('button', { name: 'Read from plan', exact: true }).first().click();
   await expect(page.getByText('Page 1 · SHEET NO: A-101', { exact: true })).toBeVisible();
-  await expect(page.getByRole('img', { name: 'Drawing on page 1' })).toBeVisible();
-  await expect.poll(() => page.getByRole('img', { name: 'Drawing on page 1' }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.getByRole('img', { name: 'Source plan page 1' })).toBeVisible();
+  await expect.poll(() => page.getByRole('img', { name: 'Source plan page 1' }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   const openLinkedDrawing = page.getByRole('link', { name: 'Open drawing', exact: true });
   const linkedFloorSetup = page.getByRole('link', { name: 'Floor setup', exact: true });
   await expect(openLinkedDrawing).toHaveCount(0);
@@ -260,10 +260,11 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
     await page.getByRole('button', { name: 'Place point' }).click();
   }
   await place(1200.12, -3200.25);
-  await expect(page.locator('.drawing-placement')).toContainText('2 of 2');
+  await expect(page.locator('.drawing-placement')).toContainText('Tap the second endpoint');
   await expect(page.getByLabel('Drawing object')).toHaveCount(0);
   await expect(save).toBeDisabled();
   await place(2200.22, -3200.25);
+  await page.getByRole('button',{name:'Finish run',exact:true}).click();
   expect(await page.locator('.drawing-inspector-body').evaluate((panel) => ({
     overflow: getComputedStyle(panel).overflowY, clipped: panel.scrollHeight > panel.clientHeight,
   }))).toEqual({ overflow: 'visible', clipped: false });
@@ -277,6 +278,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
 
   await chooseTool('Duct');
+  await page.getByText('Enter coordinates').click();
   await place(4000, -5000);
   await place(4200, -5000);
   const selectedObject = page.getByLabel('Drawing object').locator('option:checked');
@@ -364,6 +366,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
 
   await details('AI');
   await page.getByRole('button', { name: 'Find fixtures', exact: true }).click();
+  await page.getByText('Advanced · custom prompts and reference sheets').click();
   const referenceMode = page.getByRole('combobox', { name: 'Reference pages', exact: true });
   await expect(referenceMode).toHaveValue('recommended');
   await referenceMode.selectOption('all');
@@ -378,6 +381,7 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByRole('button',{name:'Auto-Detect Fixtures',exact:true}).click();
   await expect(page.getByRole('region',{name:'Detection results'})).toContainText('1 AI',{timeout:20000});
   await expect(page.getByText('Location check required',{exact:false})).toBeVisible();
+  await page.getByText('Enter measured coordinates manually').first().click();
   await expect(page.getByLabel('Check X (mm)',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Apply as pending edits'})).toBeDisabled();
   await expect(page.getByText('Analysis ready to review', { exact: true })).toBeVisible({ timeout: 12000 });

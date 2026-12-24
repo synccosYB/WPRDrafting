@@ -38,7 +38,7 @@ test('one saved view generates four review sheets and enforces the dimension gat
   assert.equal(batch.maxError,2);
   assert.deepEqual(batch.drawings.map(x=>x?.plan.trade),trades);
   for(const [i,item] of batch.drawings.entries()){
-    assert.equal(item?.plan.dxf,drawTrade(data,i,sheet,{},7)?.dxf);
+    assert.equal(item?.plan.dxf,drawTrade(data,i,sheet,{},7,{},{},[],undefined,undefined,undefined,{viewport:'V',title:'Floor 1',rooms:[]})?.dxf);
     assert.equal(item?.plan.routing.approved,false);
   }
   const html=preliminaryHtml(batch);

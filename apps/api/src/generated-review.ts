@@ -83,7 +83,7 @@ export function registerGeneratedReviews(app:FastifyInstance,db:Database){
     return {...present({id:row.id,projectId:row.projectId,projectName,title:row.title,source:snapshot.source,revision:snapshot.revision,
       submittedBy,createdAt:row.createdAt,decision,current}),reason,reviewer,
       canDecide:!decision&&actor.canReviewDrawings&&actor.id!==row.submittedBy,maxError:snapshot.maxError,checked:snapshot.checked,
-      crossings:snapshot.crossings,openItems:openItems(snapshot),items:snapshot.items,
+      crossings:snapshot.crossings,openItems:openItems(snapshot),noPlumbing:snapshot.noPlumbing??null,items:snapshot.items,
       sheets:snapshot.sheets.map(({id,trade,svg})=>({id,trade,svg}))};
   });
 

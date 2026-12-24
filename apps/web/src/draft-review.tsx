@@ -45,6 +45,7 @@ export function DraftPreview({projectId,draft}:{projectId:string;draft:FlowDraft
   const load=useLoad<{title:string;number:string|null;sheets:DraftSheet[];missing:string[]}>(base+'/drafts/'+draft.sheetId+'?'+new URLSearchParams({viewport:draft.viewport}));
   const write=useWrite();
   const [reading,read]=useState(false),[problem,explain]=useState('');
+  const [dry,confirm]=useState(false),[reason,because]=useState('');
   const generate=base+'?'+new URLSearchParams({tab:'drafting',sheet:draft.sheetId,viewport:draft.viewport});
   async function send(){
     explain('');read(true);
@@ -52,13 +53,15 @@ export function DraftPreview({projectId,draft}:{projectId:string;draft:FlowDraft
       // The server checks these against the saved drawings, so an outdated floor is never sent.
       const now=await api<Manifest>(base+'/architecture/'+draft.sheetId+'?manifest=1',{cache:'no-store'});
       const primary=now.views.find(v=>v.viewport===draft.viewport)?.primary;
-      await write.run<{id:string}>(base+'/generated-reviews',{sheetId:draft.sheetId,viewport:draft.viewport,source:now.source,version:primary?now.version:0},
+      await write.run<{id:string}>(base+'/generated-reviews',{sheetId:draft.sheetId,viewport:draft.viewport,source:now.source,version:primary?now.version:0,...(dry?{noPlumbing:reason.trim()}:{})},
         ({id})=>location.assign(generatedUrl(projectId,id)));
     }catch(e){explain(e instanceof Error?e.message:'Could not read the plan. Try again.')}
     finally{read(false)}
   }
   if(!load.data)return <section className="revision-history"><LoadState {...load}/></section>;
   const {sheets,missing,number}=load.data,busy=reading||write.busy,error=problem||write.error;
+  const onlyPlumbing=missing.length===1&&missing[0]===disciplines[0];
+  const sendButton=<div className="actions"><button type="button" disabled={busy||onlyPlumbing&&!reason.trim()} onClick={()=>void send()}>{busy?'Checking and sending…':'Send for review'}</button></div>;
   return <section className="revision-history" aria-label={draft.title+' generated drawings'}>
     <header className="revision-bar"><div><h2>{draft.title}</h2><p>Generated{number?' from sheet '+number:''}. Not sent for review yet.</p></div></header>
     <div className="revision-grid">
@@ -66,9 +69,15 @@ export function DraftPreview({projectId,draft}:{projectId:string;draft:FlowDraft
       <aside className="revision-checks" aria-label="Send for review">
         <h2>{missing.length?'Not complete yet':'Ready to send?'}</h2>
         {missing.length?<><p>Missing: {missing.join(', ')}. This usually means no symbols were recognized for it. Open the floor and check its symbols, then generate again.</p>
-          <a className="button-link primary" href={generate}>Open this floor</a></>:
+          <a className={'button-link'+(dry?'':' primary')} href={generate}>Open this floor</a>
+          {onlyPlumbing&&<div className="form-stack">
+            <label className="confirm-row"><input type="checkbox" checked={dry} onChange={e=>confirm(e.target.checked)}/> This floor has no plumbing</label>
+            {dry&&<><label className="form-field">How do you know?<textarea rows={3} maxLength={500} value={reason} onChange={e=>because(e.target.value)}/></label>
+              <p>The reviewer sees this before approving.</p>{sendButton}</>}
+          </div>}
+          {error&&<p role="alert" className="error">{error}</p>}</>:
         <><p>Look through the four drawings. If they look right, send them to a reviewer.</p>
-          <div className="actions"><button type="button" disabled={busy} onClick={()=>void send()}>{busy?'Checking and sending…':'Send for review'}</button></div>
+          {sendButton}
           {error&&<><p role="alert" className="error">{error}</p><a className="button-link" href={generate}>Open this floor</a></>}</>}
       </aside>
     </div>

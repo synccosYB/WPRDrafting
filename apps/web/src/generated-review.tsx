@@ -36,6 +36,7 @@ export function GeneratedReview({id,decided}:{id:string;decided:()=>void}){
       <SheetTabs sheets={d.sheets} title={d.title}/>
       <aside className="revision-checks" aria-label="Checks and decision">
         <h2>Checks</h2>
+        {d.noPlumbing&&<p><strong>Sent without a plumbing sheet.</strong> {d.submittedBy} says: {d.noPlumbing}</p>}
         <p>{plural(d.checked,'dimension')} checked. Largest error {d.maxError.toFixed(3)} mm, limit 2 mm.</p>
         <p>{plural(d.crossings,'plan crossing')} to check for height.</p>
         <details><summary>{plural(d.openItems,'open review item')}</summary>
@@ -77,7 +78,7 @@ export function GeneratedQueue(){
   return <div className="panel revision-panel"><table className="responsive-table" role="table">
     <thead role="rowgroup"><tr role="row"><th role="columnheader">Generated drawings</th><th role="columnheader">Submitted by</th><th role="columnheader">Date</th></tr></thead>
     <tbody role="rowgroup">{queue.data.submissions.map(row=><tr key={row.id} role="row">
-      <td role="cell" className="primary-cell"><a href={generatedUrl(row.projectId,row.id)}>{row.projectName} · {row.title} · Four disciplines</a></td>
+      <td role="cell" className="primary-cell"><a href={generatedUrl(row.projectId,row.id)}>{row.projectName} · {row.title}</a></td>
       <td role="cell" data-label="Submitted by">{row.submittedBy}</td><td role="cell" data-label="Date">{dateFormat.format(new Date(row.date))}</td></tr>)}</tbody>
   </table></div>;
 }

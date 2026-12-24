@@ -36,7 +36,7 @@ export function GeneratedList({projectId,open}:{projectId:string;open:string|und
   </section>;
 }
 
-export function GeneratedReview({id}:{id:string}){
+export function GeneratedReview({id,decided}:{id:string;decided:()=>void}){
   const load=useLoad<GeneratedDetail>('/generated-reviews/'+encodeURIComponent(id),true);
   const [sheet,show]=useState(0);
   if(!load.data)return <section className="revision-history"><LoadState {...load}/></section>;
@@ -61,7 +61,7 @@ export function GeneratedReview({id}:{id:string}){
         <details><summary>{plural(d.openItems,'open review item')}</summary>
           {d.items.map(g=><details key={g.name}><summary>{g.name} · {g.details.length}</summary><ul>{g.details.map(line=><li key={line}>{line}</li>)}</ul></details>)}
         </details>
-        <Decision detail={d} refresh={load.reload}/>
+        <Decision detail={d} refresh={()=>{load.reload();decided()}}/>
       </aside>
     </div>
   </section>;

@@ -2,7 +2,7 @@ import {clearanceLines,heldReview,reviewNotice} from '../../../src/domain/servic
 import {coordinateVertical,riserDiagram,spanLine,type VerticalContext,type VerticalInput} from '../../../src/domain/vertical-services.ts';
 import {useEffect,useRef,useState} from 'react';
 import {clarificationQueue,type Register} from '../../../src/domain/clarifications.ts';
-import {api,useLoad} from './api.ts';
+import {api,useLoad,useWrite} from './api.ts';
 import {generateView,recover} from './generate-view.ts';
 import {buildingSources,describeDraft,floorLabel,sourceKey,type BuildingFloor,type ViewInfo} from '../../../src/domain/building-generation.ts';
 import {disciplines,type Sheet} from '../../../src/domain/architecture.ts';
@@ -42,6 +42,8 @@ export function BuildingRun({path,sheets,floors,review}:Props){
     const timer=setInterval(()=>{if(active.current)tick(Math.floor((Date.now()-begin)/1000));else clearInterval(timer)},1000);
     return ()=>clearInterval(timer);
   },[started]);
+  const apply=useWrite();
+  const [savedVersion,saved]=useState<number>();
   const dialog=useRef<HTMLDialogElement>(null);
   const [stages,update]=useState<boolean[]>();
   const [position,advance]=useState(0);
@@ -51,6 +53,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
   useEffect(()=>()=>active.current?.abort(),[]);
   useEffect(()=>()=>{if(download)URL.revokeObjectURL(download)},[download]);
   async function run(){
+    if(apply.busy){dialog.current?.showModal();return}
     if(active.current)return;
     const controller=new AbortController();
     active.current=controller;
@@ -60,6 +63,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
     const seen=new Set<string>(),covered=new Set<string>(),names=new Set<string>();
     const add=(row:Row)=>{results.push(row);show([...results])};
     if(!dialog.current?.open)dialog.current?.showModal();
+    saved(undefined);apply.clearError();
     advance(0);update(undefined);show([]);showVertical(undefined);file('');tick(0);stamp(new Date().toLocaleString());
     try{
       if(!sources.length){
@@ -180,6 +184,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
       <p role="status">{status||('Preliminary set · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
       {progress&&<progress aria-label="DWG layouts processed" value={position} max={sources.length}/>}
       {stages&&<TradeProgress stages={stages}/>}
+      {savedVersion!==undefined&&<p role="status">Reroutes saved · Coordination revision {savedVersion}. Reload open editors and generate the building again for updated results.</p>}
       {vertical&&<details open style={{overflowWrap:'anywhere'}}>
         <summary>{vertical.review.summary}</summary>
         <p>{reviewNotice}</p>
@@ -193,6 +198,40 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           </details>;
         })}
       </details>
+      {vertical&&!progress&&vertical.review.changes.length>0&&(vertical.review.pin?
+        <details key={vertical.review.pin}>
+          <summary>Review and apply {vertical.review.changes.length} reroutes</summary>
+          <p>Creates new floor revisions together. Enter independent XYZ measurements in mm for each interior point. Maximum difference 2 mm.</p>
+          <form onSubmit={event=>{
+            event.preventDefault();
+            const form=new FormData(event.currentTarget);
+            const checks=vertical.review.changes.map((change,i)=>change.points.slice(1,-1).map((_,j)=>
+              ['X','Y','Z'].map(axis=>Number(form.get([i,j,axis].join('-'))))));
+            void apply.run<{version:number}>(path.replace(/architecture$/,'apply-reroutes'),{
+              pin:vertical.review.pin,checks,approve:true,reference:form.get('reference')
+            },result=>{file('');showVertical(undefined);saved(result.version);});
+          }}>
+            <fieldset disabled={apply.busy} style={{minWidth:0,overflowWrap:'anywhere'}}>
+              <legend>Independent review</legend>
+              <label>Measurement source <input name="reference" required maxLength={400} style={{maxWidth:'100%'}}/></label>
+              {vertical.review.changes.map((change,i)=><div key={change.key}>
+                <strong>{change.label}</strong>
+                {change.points.slice(1,-1).map((p,j)=><div key={j}>
+                  <p>Bend {j+1} · Proposed {p.x}, {p.y}, {p.z} mm</p>
+                  <div style={{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:6}}>
+                    {['X','Y','Z'].map(axis=><label key={axis}>{axis}
+                      <input required type="number" step="any" name={[i,j,axis].join('-')}
+                        style={{width:'100%',minWidth:0,boxSizing:'border-box'}}/>
+                    </label>)}
+                  </div>
+                </div>)}
+              </div>)}
+              <p><label><input required type="checkbox"/> I reviewed all paths, grades, connections, fittings and floor limits.</label></p>
+              <button type="submit">{apply.busy?'Saving…':'Approve and apply all reroutes'}</button>
+              {apply.error&&<p role="alert">{apply.error}</p>}
+            </fieldset>
+          </form>
+        </details>:<p>{vertical.review.holds.length?'Resolve the holds and regenerate before applying.':'A drawing reviewer must approve these paths.'}</p>)}
       {vertical&&<details open={vertical.blocked}>
         <summary>Vertical coordination · {vertical.spans.length} proposed spans · {vertical.held} held · {vertical.checks.length} setup checks</summary>
         <p>Floor elevations only. Verify actual service heights, sleeves and clearances. Saved risers stay unchanged.</p>

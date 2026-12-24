@@ -1,3 +1,4 @@
+import {quantizeMm} from './calibration.ts';
 import type {CoordinatedBuilding} from './coordination.ts';
 import {gridToleranceMm as band} from './grid-alignment.ts';
 
@@ -159,9 +160,12 @@ function solve(run:Run,others:Run[],budget:{left:number}){
     const section=original.slice(start,end+1),a=section[0]!;
     if(others.some(o=>clash({...run,points:section},o))){
       const choices=slope===0?[bypass(a,b,run,others,budget)]:graded(section);
-      const next=choices.filter((p):p is P[]=>!!p&&p.length>1)
+      // Coordinate on the same precision that the revision store persists.
+      const stored=choices.map(path=>path?.map(p=>({x:quantizeMm(p.x),y:quantizeMm(p.y),z:quantizeMm(p.z)})));
+      const next=stored.filter((p):p is P[]=>!!p&&p.length>1)
         .sort((x,y)=>cost(x)-cost(y)||x.length-y.length)
-        .find(p=>simple({...run,points:p})&&!others.some(o=>clash({...run,points:p},o)));
+        .find(p=>(slope===0||legs(p).every(([u,v])=>flat(u,v)>band&&
+          (v.z-u.z)*slope>0&&Math.abs(v.z-u.z-slope*flat(u,v))<1e-7))&&simple({...run,points:p})&&!others.some(o=>clash({...run,points:p},o)));
       if(!next)return;
       points.splice(start,end-start+1,...next);
     }
@@ -172,9 +176,10 @@ function solve(run:Run,others:Run[],budget:{left:number}){
   return candidate;
 }
 
-export type ClearanceReport={summary:string;holds:string[];proposals:string[];resolved:string[]};
+export type Reroute={key:string;label:string;points:P[]};
+export type ClearanceReport={changes:Reroute[];pin?:string;summary:string;holds:string[];proposals:string[];resolved:string[]};
 export const heldReview=(reason:string):ClearanceReport=>({
-  summary:'3D review held',holds:[reason],proposals:[],resolved:[]
+  changes:[],summary:'3D review held',holds:[reason],proposals:[],resolved:[]
 });
 export const reviewNotice='Saved paths only. Review previews together. Confirm joints, fitting space, floor limits, required grades and missing obstacles before use.';
 export function clearanceLines(r:ClearanceReport){
@@ -198,7 +203,7 @@ function contacts(scene:Run[],count:number){
   }
   return pairs;
 }
-export function review3D(model:CoordinatedBuilding){
+export function review3D(model:CoordinatedBuilding):ClearanceReport{
   const runs:Run[]=[],fixed:Run[]=[];
   if(model.floors.some(f=>f.status!=='registered')||model.gridStatus!=='confirmed'||model.coordination.status!=='current')
     return heldReview('Confirm grids and refresh coordination evidence.');
@@ -244,15 +249,22 @@ export function review3D(model:CoordinatedBuilding){
   if(!runs.length&&!unknown)return heldReview('Add verified service paths.');
 
   const original=[...runs,...fixed],before=contacts(original,runs.length);
+  const changes:Reroute[]=[];
   const holds:string[]=[],resolved:string[]=[],proposals:string[]=[];
   const budget={left:30000};
   if(unknown||unsized)holds.push('Proposals held · Verify '+unknown+' missing paths or obstacle measurements and '+unsized+' service envelopes.');
+  for(const r of runs)if(!r.ends&&!simple(r))holds.push('Check short segments or self-contact · '+r.label);
   const affected=new Set([...before.values()].flat().filter(r=>r.movable));
   // Compare two orders without mixing proposals from different scenes.
-  function plan(order:Run[]){
+  function plan(order:Run[],joint=false){
     const scene=[...original];
+    const pending=new Set(order);
     for(const run of order){
-      const i=original.indexOf(run),others=scene.filter(o=>o.id!==run.id);
+      const i=original.indexOf(run);
+      // In joint planning, reserve fixed geometry and earlier paths first.
+      // Restore every deferred path before the final whole-scene check.
+      const others=scene.filter(o=>o.id!==run.id&&(!joint||!pending.has(o)));
+      pending.delete(run);
       if(!others.some(o=>clash(run,o)))continue;
       const proposal=solve(run,others,budget);
       if(proposal)scene[i]=proposal;
@@ -267,6 +279,14 @@ export function review3D(model:CoordinatedBuilding){
     if(alternative.after.size<best.after.size||
       (alternative.after.size===best.after.size&&alternative.total<best.total))best=alternative;
   }
+  if(best.after.size&&order.length>1){
+    const priority=[...order].sort((a,b)=>Number(!!a.duct)-Number(!!b.duct)||b.points.length-a.points.length);
+    for(let i=0;i<Math.min(8,priority.length)&&budget.left>0&&best.after.size;i++){
+      const alternative=plan(priority,true);
+      if([...alternative.after.keys()].every(k=>before.has(k))&&alternative.after.size<best.after.size)best=alternative;
+      priority.push(priority.shift()!);
+    }
+  }
   if(budget.left<=0&&best.after.size)holds.push('Search limit reached · Review remaining contacts manually.');
   for(const [key,[a,b]] of before){
     if(!best.after.has(key))resolved.push('Clear in preview · '+a.label+' × '+b.label);
@@ -278,8 +298,9 @@ export function review3D(model:CoordinatedBuilding){
   for(const [i,r] of runs.entries()){
     const proposed=best.scene[i]!;
     if(proposed===r)continue;
+    changes.push({key:r.id,label:r.label,points:proposed.points});
     proposals.push(r.label+' · Preview XYZ mm · '+proposed.points.map(p=>[p.x,p.y,p.z].join(', ')).join(' → '));
   }
   const summary='3D review · '+runs.length+' paths · '+resolved.length+' of '+before.size+' contacts clear in preview · '+holds.length+' holds';
-  return {summary,holds,proposals,resolved};
+  return {summary,holds,proposals,resolved,changes};
 }

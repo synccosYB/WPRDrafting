@@ -1,3 +1,8 @@
+import {randomUUID} from 'node:crypto';
+import {review3D,type ClearanceReport} from '../../../src/domain/service-review.ts';
+import {gridToleranceMm} from '../../../src/domain/grid-alignment.ts';
+import {RevisionConflict,type Edit} from '../../../src/domain/revisions.ts';
+import {saveRevisionInTransaction} from './revision-store.ts';
 import {verticalContext} from '../../../src/domain/vertical-services.ts';
 import { gridFrame } from '../../../src/domain/grid-alignment.ts';
 import { plumbingStudies } from './schema.ts';
@@ -106,6 +111,9 @@ function advisoryView(run:Run,result:Result|null,pin:{sourcePin:string;baseVersi
     stale,status:result?.status??'running',advice:stale||!result?.advice||!("summary" in result.advice)?null:publicAdvice(result.advice,run.model)};
 }
 
+function reroutePin(model:ReturnType<typeof coordinatedBuilding>,report:ClearanceReport){
+  return hashText(JSON.stringify([model.snapshotKey,model.coordination.version,report.changes]));
+}
 export function registerBuildingModel(app: FastifyInstance, db: Database, advisor?:CoordinationAdvisor) {
   const aiPath='/api/projects/:id/coordination-ai';
   app.get(aiPath,async request=>{
@@ -198,7 +206,11 @@ export function registerBuildingModel(app: FastifyInstance, db: Database, adviso
         .where(and(eq(projects.id,id),projectVisibility(db,actor)));
       if(!project) throw new RequestError(404,'Project was not found.');
       const model=coordinatedBuilding(await snapshot(tx,id),await latest(tx,id));
-      return route==='vertical-context'?verticalContext(model):model;
+      if(route!=='vertical-context')return model;
+      const result=verticalContext(model);
+      if((actor.role==='admin'||actor.canReviewDrawings)&&result.review.changes.length&&!result.review.holds.length)
+        result.review.pin=reroutePin(model,result.review);
+      return result;
     },{isolationLevel:'repeatable read',accessMode:'read only'});
   });
   app.get('/api/projects/:id/coordination-proposals',async request=>{
@@ -262,6 +274,91 @@ export function registerBuildingModel(app: FastifyInstance, db: Database, adviso
       const err=error as {code?:string;cause?:{code?:string}};
       if(['40001','23505','40P01'].includes(err.code??err.cause?.code??''))
         throw new RequestError(409,'Another review or coordination edit was saved. Refresh the proposal list.');
+      throw error;
+    }
+  });
+  app.post('/api/projects/:id/apply-reroutes',async request=>{
+    const actor=await requireUser(db,request);
+    if(actor.role!=='admin'&&!actor.canReviewDrawings)throw new RequestError(403,'Coordination reviewer permission is required.');
+    const {id}=readInput(z.object({id:uuid}),request.params);
+    const input=writeInput(z.object({
+      requestId:uuid,pin:z.string().regex(/^[a-f0-9]{64}$/),approve:z.literal(true),
+      reference:z.string().trim().min(1).max(400),
+      checks:z.array(z.array(z.tuple([z.number().finite(),z.number().finite(),z.number().finite()])).max(10000)).max(5000)
+    }).strict(),request);
+    const payloadHash=hashText(JSON.stringify(['reroute',id,input]));
+    try{
+      return await db.transaction(async tx=>{
+        const [project]=await tx.select({id:projects.id}).from(projects)
+          .where(and(eq(projects.id,id),projectVisibility(db,actor))).for('update');
+        if(!project)throw new RequestError(404,'Project was not found.');
+        const [receipt]=await tx.select().from(projectCoordinationRevisions)
+          .where(and(eq(projectCoordinationRevisions.actorId,actor.id),eq(projectCoordinationRevisions.requestId,input.requestId)));
+        if(receipt){
+          if(receipt.projectId!==id||receipt.payloadHash!==payloadHash)throw new RequestError(409,'Request ID was already used.');
+          return {version:receipt.version};
+        }
+        await tx.select({id:floors.id}).from(floors).where(eq(floors.projectId,id)).orderBy(asc(floors.id)).for('update');
+        const source=await snapshot(tx,id),previous=await latest(tx,id);
+        if(!previous)throw new RequestError(409,'Coordination measurements are missing.');
+        const model=coordinatedBuilding(source,previous),report=review3D(model);
+        if(!report.changes.length||report.holds.length||reroutePin(model,report)!==input.pin)
+          throw new RequestError(409,'The proposal changed or has holds. Generate a fresh review.');
+        if(input.checks.length!==report.changes.length)throw new RequestError(400,'Check every proposed path.');
+        const nextDraft=structuredClone(previous.draft);
+        const changes=new Map(report.changes.map((change,index)=>[change.key,{change,index}]));
+        if(changes.size!==report.changes.length)throw new RangeError('Duplicate reroute.');
+        for(const floor of model.floors){
+          const edits:Edit[]=[];
+          for(const o of floor.objects){
+            const item=changes.get(o.key);
+            if(!item)continue;
+            changes.delete(o.key);
+            const {points}=item.change,checks=input.checks[item.index]!;
+            const elevation=nextDraft.elevations.find(e=>e.key===o.key);
+            if(!elevation||checks.length!==points.length-2||!o.points||!floor.revisionNumber)
+              throw new RangeError('Incomplete reroute evidence.');
+            const old=elevation.vertices;
+            elevation.vertices=points.map((p,i)=>{
+              if(i===0)return old[0]!;
+              if(i===points.length-1)return old[old.length-1]!;
+              const [x,y,z]=checks[i-1]!;
+              if(Math.hypot(p.x-x,p.y-y,p.z-z)>gridToleranceMm)
+                throw new RangeError(item.change.label+' · Check bend '+i+' against the 2 mm limit.');
+              return {valueMm:p.z,checkMm:z,source:'WPR route '+input.pin,checkSource:input.reference};
+            });
+            edits.push({type:'replace',object:{...o.object,points:points.map(({x,y})=>({x,y}))}});
+          }
+          if(!edits.length)continue;
+          const [head]=await tx.select().from(floorRevisions).where(and(eq(floorRevisions.floorId,floor.floorId),
+            eq(floorRevisions.number,floor.revisionNumber!)));
+          if(!head)throw new RevisionConflict('Reload the current floor revision.');
+          await saveRevisionInTransaction(tx,actor.id,floor.floorId,{
+            requestId:randomUUID(),baseRevision:head.number,mappingVersion:floor.mappingVersion,
+            setupCalibrationId:floor.calibrationId,plotVersionId:head.plotVersionId,packageVersion:null,edits
+          });
+        }
+        if(changes.size)throw new RangeError('A proposed object is missing.');
+        const updated=await snapshot(tx,id);
+        const next={version:previous.version+1,sourceSnapshotKey:updated.snapshotKey,draft:draft.parse(nextDraft)};
+        const final=coordinatedBuilding(updated,next);
+        const verify=review3D(final);
+        if(verify.holds.length||verify.changes.length)throw new RangeError('Stored geometry still has conflicts. No revisions were saved.');
+        const saved=new Map(final.floors.flatMap(f=>f.objects.map(o=>[o.key,o.points] as const)));
+        for(const change of report.changes){
+          const points=saved.get(change.key);
+          if(!points||points.length!==change.points.length||points.some((p,i)=>{
+            const q=change.points[i]!;
+            return p.z===null||Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z)>gridToleranceMm;
+          }))throw new RangeError('Saved route differs from the approved path.');
+        }
+        await tx.insert(projectCoordinationRevisions).values({...next,projectId:id,actorId:actor.id,requestId:input.requestId,payloadHash});
+        return {version:next.version};
+      },{isolationLevel:'serializable'});
+    }catch(error){
+      if(error instanceof RevisionConflict||error instanceof RangeError)throw new RequestError(409,error.message);
+      const err=error as {code?:string;cause?:{code?:string}};
+      if(['40001','23505','40P01'].includes(err.code??err.cause?.code??''))throw new RequestError(409,'Concurrent edit. Refresh the review.');
       throw error;
     }
   });

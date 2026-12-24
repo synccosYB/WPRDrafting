@@ -168,7 +168,7 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
     c.review=reasons.size?[...reasons].join(' '):'Compare both routes and verify elevations or select a different corridor.';
     contacts.push(c);
   }
-  if(result.incomplete)return holdAll('Split this view. More than 10,000 segment contacts need review.');
+  if(result.incomplete)return holdAll('Split this view. The unique contact limit was exceeded.');
   for(const {trade,networks} of sheets){
     const count=contacts.filter(c=>c.pair.includes(trade)).length;
     if(count)networks[0]!.route.holds.push(count+' plan conflicts. Verify elevations and outside clearances.');
@@ -279,35 +279,39 @@ export function registerContacts(runs:Run[],scale:number,apply=true){
     top:Math.min(s[0].y,s[1].y),bottom:Math.max(s[0].y,s[1].y)
   }))).sort((a,b)=>a.left-b.left);
   let active:typeof spans=[];
-  let hits=0;
-  for(const current of spans){
-    active=active.filter(other=>current.left-other.right<=band);
-    for(const other of active){
-      if(other.r.trade===current.r.trade||current.top-other.bottom>band||other.top-current.bottom>band)continue;
-      const hit=contact(other.s,current.s,scale);
-      if(!hit)continue;
-      if(++hits>10000)return {contacts,incomplete:true};
-      const [a,b]=trades.indexOf(other.r.trade)<trades.indexOf(current.r.trade)?
-        [other.r,current.r]:[current.r,other.r];
-      if(apply)a.b.coordinationHold=b.b.coordinationHold=true;
-      const x=Math.floor(hit.point.x/band),y=Math.floor(hit.point.y/band);
-      const key=(dx:number,dy:number)=>[a.id,b.id,x+dx,y+dy].join('/');
-      let existing:Contact|undefined;
-      for(const dx of [-1,0,1])for(const dy of [-1,0,1]){
-        existing??=cells.get(key(dx,dy))?.find(row=>gap(row.point,hit.point)*scale<=gridToleranceMm);
+  // Each span owns comparisons with earlier spans. Keep the active frontier
+  // and global 2 mm index across blocks, including long shared trunks.
+  const blockSize=128;
+  for(let start=0;start<spans.length;start+=blockSize){
+    for(const current of spans.slice(start,start+blockSize)){
+      active=active.filter(other=>current.left-other.right<=band);
+      for(const other of active){
+        if(other.r.trade===current.r.trade||current.top-other.bottom>band||other.top-current.bottom>band)continue;
+        const hit=contact(other.s,current.s,scale);
+        if(!hit)continue;
+        const [a,b]=trades.indexOf(other.r.trade)<trades.indexOf(current.r.trade)?
+          [other.r,current.r]:[current.r,other.r];
+        if(apply)a.b.coordinationHold=b.b.coordinationHold=true;
+        const x=Math.floor(hit.point.x/band),y=Math.floor(hit.point.y/band);
+        const key=(dx:number,dy:number)=>[a.id,b.id,x+dx,y+dy].join('/');
+        let existing:Contact|undefined;
+        for(const dx of [-1,0,1])for(const dy of [-1,0,1]){
+          existing??=cells.get(key(dx,dy))?.find(row=>gap(row.point,hit.point)*scale<=gridToleranceMm);
+        }
+        if(existing){
+          existing.gapMm=Math.min(existing.gapMm,hit.gapMm);
+          for(const r of [a,b])if(!existing.paths.includes(label(r)))existing.paths.push(label(r));
+        }else{
+          if(contacts.length>=50000)return {contacts,incomplete:true};
+          const row:Contact={key:'C'+(contacts.length+1),pair:[a.trade,b.trade],
+            paths:[label(a),label(b)],...hit};
+          const bucket=key(0,0);
+          const rows=cells.get(bucket)??[];
+          rows.push(row);cells.set(bucket,rows);contacts.push(row);
+        }
       }
-      if(existing){
-        existing.gapMm=Math.min(existing.gapMm,hit.gapMm);
-        for(const r of [a,b])if(!existing.paths.includes(label(r)))existing.paths.push(label(r));
-      }else{
-        const row:Contact={key:'C'+(contacts.length+1),pair:[a.trade,b.trade],
-          paths:[label(a),label(b)],...hit};
-        const bucket=key(0,0);
-        const rows=cells.get(bucket)??[];
-        rows.push(row);cells.set(bucket,rows);contacts.push(row);
-      }
+      active.push(current);
     }
-    active.push(current);
   }
   return {contacts,incomplete:false};
 }

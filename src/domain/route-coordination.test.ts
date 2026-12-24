@@ -28,10 +28,29 @@ test('merge shared trunk markers across cells, retaining distinct services and t
   assert.ok(runs[4]?.b.coordinationHold);
   assert.equal(runs[5]?.b.coordinationHold,false);
 });
-test('very dense views return an explicit incomplete result',()=>{
-  assert.equal(registerContacts(grid(101),1).incomplete,true);
+test('214 runs retain every crossing across blocks and preserve QA isolation',()=>{
+  const runs=grid(107);
+  const preview=registerContacts(runs,1,false);
+  assert.ok(runs.every(r=>!r.b.coordinationHold));
+  const result=registerContacts(runs,1);
+  assert.equal(result.incomplete,false);
+  assert.equal(result.contacts.length,107*107);
+  assert.equal(new Set(result.contacts.map(c=>JSON.stringify(c.point))).size,107*107);
+  assert.deepEqual(result.contacts,preview.contacts);
+  assert.ok(runs.every(r=>r.b.coordinationHold));
 });
-
+test('shared trunks spanning blocks merge at 2 mm and retain every path',()=>{
+  const runs=[line('E','wire',-10,0,10,0),...Array.from({length:256},(_,i)=>{
+    const x=i<127?0:2;
+    return line('P','pipe'+i,x,-5,x,5);
+  }),line('P','outside',2.001,-5,2.001,5)];
+  const result=registerContacts(runs,1);
+  assert.equal(result.contacts.length,2);
+  assert.equal(result.contacts[0]?.paths.length,257);
+});
+test('excessive unique contact loads remain incomplete',()=>{
+  assert.equal(registerContacts(grid(224),1).incomplete,true);
+});
 test('coordinate four trades deterministically while preserving terminal coordinates',()=>{
   const g:Geometry={layout:'QA',mmPerPoint:1,skipped:0,walls:[],marks:[]};
   for(const [trade,root,code,x,y,u,v] of [

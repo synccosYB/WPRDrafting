@@ -235,7 +235,18 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
   });
   // Poll only the scoped revision. A new revision triggers a fresh DWG read
   // before returning decisions or generating any geometry.
-  app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=>{
+   app.post('/api/projects/:projectId/architecture/:sheetId/area-preview',async request=>{
+ const input=writeInput(requestSchema.extend({source:z.string().length(64),version:z.number().int().nonnegative(),viewport:z.string().min(1),trade:z.enum(trades),frame:z.tuple([z.number().finite(),z.number().finite(),z.number().positive().finite(),z.number().positive().finite()])}),request);
+ const context=await loadArchitecture(request,true);
+ const {prepared,proposal,level,revision}=await prepareView(context,input,true);
+ if(prepared.checked<minimumAcceptancePoints||!checkpointPasses(prepared.maxError))throw new RequestError(422,'Verify three independent checkpoints within 2 mm.');
+ const marks=proposal!.marks.filter(m=>m.trade===input.trade);
+ if(new Set(marks.map(m=>m.handle)).size!==marks.length)throw new RequestError(422,'Review duplicate CAD handles before regeneration.');
+ const result=prepared.stage(trades.indexOf(input.trade),input.frame);
+ if(!result)throw new RequestError(422,'Resolve drafting holds before regeneration.');
+ return {svg:result.plan.svg,trade:input.trade,version:revision,checks:prepared.checked,errorMm:prepared.maxError,holds:result.plan.checks.length,rooms:level.spaces.filter(s=>s.flags.length).length};
+ });
+app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=>{
     const {projectId,sheetId}=readInput(projectParams.extend({sheetId:uuid}),request.params);
     await requireProject(request,projectId);
     const {source}=readInput(z.object({source:z.string().length(64)}),request.query);

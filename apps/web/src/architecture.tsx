@@ -73,7 +73,43 @@ function Coordination({g}:{g:ViewGeometry}){
 }
 
 import {baselines,preceding,compareCad} from '../../../src/domain/cad-revisions.ts';
-type RevisionView=ModelView & {additional?:ModelView[]};
+import {useWrite} from './api.ts';
+import {affectedTrades,changeWindow} from '../../../src/domain/cad-revisions.ts';
+type AreaResult={svg:string;trade:string;checks:number;errorMm:number;holds:number;rooms:number;version:number};
+function AreaPreview({report,view,register,path,primary,reference}:{report:ReturnType<typeof compareCad>;view:ModelView;register:Register;path:string;primary:boolean;reference:boolean}){
+ const [index,select]=useState(0);
+ const [chosen,choose]=useState('');
+ const [result,save]=useState<AreaResult>();
+ const writer=useWrite();
+ const g=view.geometry,grid=view.grids[0],item=report.changes[index];
+ if(!item||!g)return null;
+ const available=affectedTrades(item.trade);
+ const trade=available.find(t=>t===chosen)??available[0];
+ const frame=grid&&report.aligned&&changeWindow(item.points,grid,g.mmPerPoint);
+ const version=primary?register.version:0;
+ const ready=frame&&trade&&g.viewport&&register.canEdit;
+ const image=frame&&result&&result.trade===trade&&result.version===version?result.svg.replace(/viewBox="[^"]+"/,'viewBox="'+frame.join(' ')+'"'):undefined;
+ function generate(){
+ if(!ready||writer.busy)return;
+ save(undefined);
+ void writer.run<AreaResult>(path+'/area-preview',{trade,frame,source:register.source,version,viewport:g?.viewport},save);
+ }
+ return <details style={{minWidth:0}}><summary>Regenerate affected area</summary>
+ <p>{reference?'Reference only · ':''}Review preview · Saved drawings and approvals stay unchanged. Routing checks cover the full floor.</p>
+ <label className="form-field">Changed object<select style={{width:'100%',maxWidth:'100%'}} disabled={writer.busy} value={index} onChange={e=>{select(Number(e.target.value));save(undefined);writer.clearError()}}>
+ {report.changes.map((c,i)=><option value={i} key={i}>{i+1} · {c.id} · {c.reason}</option>)}</select></label>
+ <label className="form-field">Affected discipline<select style={{maxWidth:'100%'}} disabled={writer.busy} value={trade} onChange={e=>{choose(e.target.value);writer.clearError()}}>
+ {available.map(t=><option key={t} value={t}>{{P:'Plumbing',M:'Mechanical',E:'Electrical',FP:'Sprinkler'}[t]}</option>)}</select></label>
+ {!frame?<p>Verify a shared grid and unique CAD location before regenerating.</p>:!register.canEdit?<p>Reviewer permission required.</p>:!g.viewport?<p>Confirm the floor view first.</p>:<>
+ <button type="button" disabled={writer.busy} onClick={generate}>{writer.busy?'Checking floor…':image?'Refresh area preview':'Generate area preview'}</button>
+ {writer.error&&<p role="alert">{writer.error}</p>}
+ {image&&result&&<><p role="status">{result.trade} · {result.checks} checkpoints · maximum error {result.errorMm.toFixed(3)} mm · {result.holds} path checks · {result.rooms} flagged rooms on floor</p>
+ <img style={{width:'100%',maxHeight:'55vh',objectFit:'contain'}} alt={'Review preview for '+item.id} src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(image)}/>
+ <small>Review only · Check connections beyond the highlighted area before approval.</small></>}
+ </>}
+ </details>
+}
+type RevisionView=ModelView & {register:Register;additional?:ModelView[]};
 function RevisionPanel({current,sheets,path}:{current:RevisionView;sheets:Sheet[];path:string}){
  const sheet=sheets.find(s=>s.id===current.sheet.id)??current.sheet;
  const candidates=baselines(sheet,sheets);
@@ -90,11 +126,11 @@ function RevisionPanel({current,sheets,path}:{current:RevisionView;sheets:Sheet[
  {!!alternatives.length&&<optgroup label="Other sheets · manual comparison only">{alternatives.map(c=><option key={c.id} value={c.id}>{c.number} · {c.floor} · {c.sha.slice(0,8)}</option>)}</optgroup>}
  </select></label>
  {previous&&alternatives.includes(previous)&&<p role="status">Different sheet, floor or layout. Reference comparison only. Verify the source before treating differences as revisions.</p>}
- {previous?<CompareSource key={previous.id} current={current} url={path.slice(0,path.lastIndexOf('/'))+'/'+previous.id}/>:candidates.length?<p>Choose a baseline. No unique earlier upload was identified.</p>:null}
+ {previous?<CompareSource path={path} reference={alternatives.includes(previous)} key={previous.id} current={current} url={path.slice(0,path.lastIndexOf('/'))+'/'+previous.id}/>:candidates.length?<p>Choose a baseline. No unique earlier upload was identified.</p>:null}
  </>}
  </section>
 }
-function CompareSource({current,url}:{current:RevisionView;url:string}){
+function CompareSource({current,url,path,reference}:{current:RevisionView;url:string;path:string;reference:boolean}){
  const before=useLoad<RevisionView>(url);
  const [limit,show]=useState(30);
  const [pairs,pair]=useState<Record<number,string>>({});
@@ -122,6 +158,7 @@ function CompareSource({current,url}:{current:RevisionView;url:string}){
  return <div key={i}>{manual}<strong>{g.title||v.sheet.floor} · {report.changes.length} items to review</strong>
  <p>{report.aligned?'Shared grid':'Unregistered preview · verify alignment before relying on offsets'} · {report.checked} baseline objects · {report.skipped} skipped across both scans</p>
  {impacts.length?<><p>Recheck {impacts.join(', ')} before regenerating drawings.</p>
+ <AreaPreview key={[i,pairs[i],current.register.source,current.register.version].join(':')} report={report} view={v} path={path} primary={i===0} register={current.register} reference={reference||!automatic}/>
  <details><summary>Review changes</summary>
  {report.changes.slice(0,limit).map((c,j)=><p key={j}><strong>{c.id}</strong> · {c.reason} · {c.trade}</p>)}{report.changes.length>limit&&<button type="button" onClick={()=>show(n=>n+30)}>Show more changes</button>}</details></>:<p>No changes detected in compared objects.</p>}</div>
  })}

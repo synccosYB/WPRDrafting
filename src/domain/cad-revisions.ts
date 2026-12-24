@@ -41,15 +41,30 @@ export function compareCad(a:Geometry,b:Geometry,ga?:Grid,gb?:Grid){
  for(const key of new Set([...left.items.keys(),...right.items.keys(),...left.ambiguous,...right.ambiguous])){
  const x=left.items.get(key),y=right.items.get(key);
  const trade=[...new Set([x?.trade,y?.trade].filter(Boolean))].join(' / ')||'Review all';
+ const points=[...(x?.points??[]),...(y?.points??[])];
  const id=key.startsWith('Wall [')?'Wall without ID':key;
- if(left.ambiguous.has(key)||right.ambiguous.has(key)){changes.push({id,trade,reason:'Ambiguous handle'});continue}
- if(!x||!y){changes.push({id,trade,reason:(x?'Removed ':'Added ')+(x??y)!.label});continue}
+ if(left.ambiguous.has(key)||right.ambiguous.has(key)){changes.push({id,trade,points:[],reason:'Ambiguous handle'});continue}
+ if(!x||!y){changes.push({id,trade,points,reason:(x?'Removed ':'Added ')+(x??y)!.label});continue}
  const delta=Math.min(...[y.points,[...y.points].reverse()].map(ps=>Math.max(...ps.map((p,i)=>distance(p,x.points[i]!)))));
- if(!Number.isFinite(delta)){changes.push({id,trade,reason:'Invalid coordinates'});continue}
+ if(!Number.isFinite(delta)){changes.push({id,trade,points,reason:'Invalid coordinates'});continue}
  const reasons=[];
  if(delta>gridToleranceMm)reasons.push('Moved '+(Math.ceil(delta*1000)/1000)+' mm');
  if(x.label!==y.label||x.trade!==y.trade)reasons.push(x.label+' → '+y.label);
- if(reasons.length)changes.push({id,trade,reason:reasons.join(' · ')});
+ if(reasons.length)changes.push({id,trade,points,reason:reasons.join(' · ')});
  }
  return {aligned,changes,checked:left.items.size+left.ambiguous.size,skipped:a.skipped+b.skipped};
+}
+import {worldToSheet} from './calibration.ts';
+import {trades} from './architecture.ts';
+export function affectedTrades(trade:string){
+ const list=trade.split(' / ');
+ return trades.filter(t=>list.includes(t)||list.some(x=>!trades.some(v=>v===x)));
+}
+export function changeWindow(points:XY[],grid:Grid,mm:number){
+ if(!points.length||!(mm>0)||!Number.isFinite(mm))return;
+ const sheet=points.map(p=>worldToSheet(p,grid.transform));
+ if(sheet.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))return;
+ const xs=sheet.map(p=>p.x),ys=sheet.map(p=>p.y);
+ const pad=1500/mm;
+ return [Math.min(...xs)-pad,Math.min(...ys)-pad,Math.max(...xs)-Math.min(...xs)+2*pad,Math.max(...ys)-Math.min(...ys)+2*pad];
 }

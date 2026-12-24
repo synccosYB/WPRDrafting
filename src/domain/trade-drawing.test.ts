@@ -15,6 +15,10 @@ test('discipline drawings share source linework and isolate proposed layers',()=
     assert.ok(!result.svg.includes('<script>'));
     assert.match(result.svg,/2 mm checks pending/);
     assert.deepEqual(result,drawTrade(data,i,sheet));
+    const local=drawTrade(data,i,sheet,{},0,{}, {},[],undefined,undefined,undefined,undefined,[100000,100000,100,100])!;
+    assert.ok(!local.dxf.includes("A-WALL-REF\n10\n10\n20\n-20"));
+    assert.deepEqual(local.checks,result.checks);
+    assert.deepEqual(local.routing,result.routing);
   });
 });
 test('missing evidence produces no sheet and mixed layouts fail',()=>{

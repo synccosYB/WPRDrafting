@@ -29,3 +29,17 @@ test('distinct additions and removals',()=>{
  const r=compareCad(g,{...g,wallHandles:['W2'],marks:[]});
  assert.equal(r.changes.length,3);
 });
+import {affectedTrades,changeWindow} from './cad-revisions.ts';
+test('regenerate each affected discipline once and conservatively expand walls',()=>{
+ assert.deepEqual(affectedTrades('E / P / P'),['P','E']);
+ assert.equal(affectedTrades('All four disciplines').length,4);
+ assert.equal(affectedTrades('unknown').length,4);
+});
+test('changed region spans old and new points in current drawing coordinates',()=>{
+ const grid={transform:{scale:10,rotation:0,origin:{x:100,y:50},handedness:-1}} as Parameters<typeof changeWindow>[1];
+ assert.deepEqual(changeWindow([{x:110,y:40},{x:210,y:60}],grid,10),[-149,-151,310,302]);
+ assert.equal(changeWindow([],grid,10),undefined);
+ assert.equal(changeWindow([{x:1,y:1}],grid,0),undefined);
+ const r=compareCad(g,{...g,marks:[]});
+ assert.equal(r.changes[0]?.points.length,1);
+});

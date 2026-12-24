@@ -32,7 +32,7 @@ const routeColors:Record<string,string>={...plumbingColors,...airColors,...elect
 for(const {route,service} of Object.values(riserSymbols))routeColors[route]=routeColors[service]??'#007367';
 export const names:Record<string,string>={...Object.fromEntries(Object.entries(riserSymbols).map(([code,r])=>[code,r.name])),...fireAccessories,EQ:'Dedicated power connection',OA:'Outdoor intake',EA:'Exhaust termination',PTAC:'PTAC provision',REFR:'Refrigerator load review',COOK:'Cooktop service review',SS:'Sanitary stack',VS:'Vent stack',ST:'Storm leader',RD:'Roof drain',SW:'Lighting switch',FS:'Fire service',FR:'Fire riser',DW:'Dishwasher',WM:'Washing machine',HR:'Hot water return connection',WH:'Water heater',RA:'Return air',FC:'Fan coil',EF:'Exhaust fan',XF:'Transformer',WS:'Domestic water entry candidate',HY:'Wall hydrant',SG:'Steam generator',HS:'Hand shower',WC:'Toilet',SK:'Sink',TB:'Tub',SH:'Shower',DR:'Drain',DB:'Dryer box',AH:'Air handler',SA:'Supply',EX:'Exhaust',IT:'Data',PN:'Panel',RE:'Outlet',LT:'Light',SP:'Sprinkler'};
 const escapeXml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[],supply?:XY,sizing:SizingInput={sheet:'',groups:{}},coordinated?:ReturnType<typeof coordinateRoutes>,context?:SheetContext){
+export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:string;layout:string},answers:Answers={},revision=0,preview:PreviewPoints={},envelope:Envelope={},labels:RoomLabel[]=[],supply?:XY,sizing:SizingInput={sheet:'',groups:{}},coordinated?:ReturnType<typeof coordinateRoutes>,context?:SheetContext,window?:number[]){
   const trade=trades[index];
   if(!trade||sheet.layout!==g.layout||!Number.isFinite(g.mmPerPoint)||g.mmPerPoint<=0)throw Error('Invalid drawing frame');
   const marks=g.marks.filter(m=>m.trade===trade);
@@ -52,7 +52,10 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   const note=(p:XY,s:string,size:number,layer:string)=>cad.push('0','TEXT','8',layer,'10',mm(p.x),'20',mm(-p.y),'40',mm(size),'1',s.replace(/[^ -~]/g,'?'));
   note({x:left,y:top-35},header,8,'QA');
   note({x:left,y:top-22},sheet.sha+' / '+sheet.layout,6,'QA');
-  const base=g.walls.map(([a,b])=>line(a,b,'A-WALL-REF')).join('');
+  const visible=(points:XY[])=>!window||(
+ points.some(p=>p.x>=window[0]!)&&points.some(p=>p.x<=window[0]!+window[2]!)&&
+ points.some(p=>p.y>=window[1]!)&&points.some(p=>p.y<=window[1]!+window[3]!));
+ const base=g.walls.filter(visible).map(([a,b])=>line(a,b,'A-WALL-REF')).join('');
   const floor=coordinated??coordinateRoutes(g,answers,preview);
   const networks=floor.sheets[index]!.networks;
   const clashes=floor.summary.contacts.filter(c=>c.pair.includes(trade));
@@ -207,7 +210,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   const severity=(b:typeof routing.branches[number])=>b.crossings.length?3:b.coordinationHold||b.nearWallMm!==undefined?2:b.approvedOpening?1:0;
   const arrows=new Set<string>();
   const wallReview:{tag:string;service:string;point:XY}[]=[];
-  const routes=[...routing.branches].sort((a,b)=>severity(b)-severity(a)).map(b=>{
+  const routes=routing.branches.filter(b=>visible(b.points)).sort((a,b)=>severity(b)-severity(a)).map(b=>{
     const layer=b.service+(b.crossings.length?'-ROUTE-CONFLICT':b.approvedOpening?'-ROUTE-OPENING-REVIEW':b.coordinationHold||b.nearWallMm!==undefined?'-ROUTE-HOLD':'-ROUTE-QA');
     const path=b.points.slice(1).map((p,i)=>segment(b.points[i]!,p,b.service,layer)).join('');
     let arrow='';
@@ -243,7 +246,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
     return {tag,handle:m.handle,description:names[m.code]??m.code,mode:m.mode,
       x:m.point.x*g.mmPerPoint,y:-m.point.y*g.mmPerPoint};
   });
-  const symbols=marks.map(m=>{
+  const symbols=marks.filter(m=>visible([m.point])).map(m=>{
     const tag=tags.get(m.handle)!;
     const {x,y}=m.point,layer=trade+'-'+m.mode.toUpperCase()+'-'+m.code;
     const pen=m.mode==='block'?'#005aac':'#a53b00';
@@ -374,14 +377,14 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0,studies:S
   }
   const drift=Math.hypot(right-left,bottom-top)*Math.abs(g.mmPerPoint-level.floorTransform.scale);
   if(!Number.isFinite(drift)||drift>gridToleranceMm)return null;
-  function stage(i:number){
+  function stage(i:number,window?:number[]){
     const trade=trades[i]!;
     if(!drawable(g))return null;
     const plan=drawTrade(g,i,sheet,answers,revision,{},{},labels,undefined,undefined,coordinated,{
       viewport:g.viewport!,title:level.title,
       rooms:level.spaces.filter(r=>!r.flags.length&&!!(r.number||r.name))
         .map(r=>({point:r.labelPoint,name:[r.number,r.name].filter(Boolean).join(' ')}))
-    });
+    },window);
     if(!plan)return null;
     const physical=plan.marks.filter(m=>m.mode==='block');
     const owners=level.assignments.filter(a=>a.trade===trade&&!a.held);

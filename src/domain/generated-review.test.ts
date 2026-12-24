@@ -12,7 +12,7 @@ const queue=(n:Partial<Record<'ready'|'waiting'|'blocked',number>>&{deferred?:nu
 const stage=(trade:string)=>({plan:{trade,sheetId:trade+'-1',svg:'<svg/>',dxf:'dxf',dimensionRows:[],devices:[],checks:[],routing:{name:trade,holds:[]}},
   connections:{roots:[],terminals:[],outside:[],source:''},services:[]});
 const set=(over:object={})=>({drawings:['P','M','E','FP'].map(stage),checked:3,maxError:1.5,controls:[],revision:4,source:'A-101',sha:'s',
-  heldRooms:0,candidates:0,unassigned:0,coordination:{contacts:[],moved:[],incomplete:false},...over}) as unknown as DraftPackage;
+  heldRooms:0,candidates:0,unassigned:0,recognizedMarks:[],coordination:{contacts:[],moved:[],incomplete:false},...over}) as unknown as DraftPackage;
 
 test('a floor is held until all sheets exist, controls pass and every question is settled',()=>{
   assert.equal(submissionBlocker(set(),queue()),null);
@@ -22,6 +22,19 @@ test('a floor is held until all sheets exist, controls pass and every question i
   assert.match(submissionBlocker(set(),queue({ready:32,deferred:1}))!,/33 open questions/);
   assert.match(submissionBlocker(set(),queue({waiting:1}))!,/1 wall opening is waiting/);
   assert.match(submissionBlocker(set(),queue({blocked:2}))!,/2 wall crossings have/);
+});
+test('only a floor where no plumbing was found can be sent without that sheet, with the reason on record',()=>{
+  const dry=set({drawings:[null,stage('M'),stage('E'),stage('FP')]});
+  assert.match(submissionBlocker(dry,queue())!,/Missing: Plumbing/);
+  assert.equal(submissionBlocker(dry,queue(),'Storage only'),null);
+  assert.match(submissionBlocker(dry,queue({ready:1}),'Storage only')!,/1 open question/);
+  assert.match(submissionBlocker(set({drawings:[null,null,stage('E'),stage('FP')]}),queue(),'Storage only')!,/Missing: Mechanical/);
+  assert.match(submissionBlocker(set({drawings:dry.drawings,recognizedMarks:[{trade:'P'}]}),queue(),'Storage only')!,/has plumbing/);
+  assert.match(submissionBlocker(set(),queue(),'Storage only')!,/has plumbing/);
+  const frozen=generatedSnapshot(dry,'f','Storage only');
+  assert.equal(frozen.noPlumbing,'Storage only');
+  assert.deepEqual(frozen.items[0],{name:'No plumbing on this floor',details:['Sender: Storage only']});
+  assert.ok(!frozen.items.some(g=>g.name==='Plumbing'),'nobody is asked for the sheet again');
 });
 test('the snapshot keeps every sheet and open item, and approval needs a note for them',()=>{
   const frozen=generatedSnapshot(set(),'f');

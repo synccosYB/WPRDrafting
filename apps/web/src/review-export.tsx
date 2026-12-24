@@ -44,7 +44,7 @@ export function ExportPage({projectId,floors,facts}:{projectId:string;floors:Flo
     <section className="export-main" aria-label="Generated drawings">
       <h1>Export</h1>
       {!drafts.length?<Empty title={saved?'No generated drawings':'Nothing to export yet'} href={'/projects/'+projectId+'?tab=drafting'} action="Go to Generate">Generated drawings can be downloaded here once a reviewer approves them.</Empty>:<>
-        <p>{approved.length} of {drafts.length} generated floors approved. Each download has all four trades.</p>
+        <p>{approved.length} of {drafts.length} generated floors approved. Each download has every approved sheet.</p>
         <ul className="export-list">{[...approved,...waiting].map(d=><li key={d.sheetId+d.viewport}><b>{d.title}</b>
           {d.status==='approved'?<div className="actions"><a className="button-link primary" href={file(d,'pdf')}>Download PDF</a><a className="button-link" href={file(d,'cad')}>CAD and PDF</a></div>:
             <><span className={'chip'+tone[d.status]}>{d.status==='draft'?'Not sent':reviewLabels[d.status]}</span><a href={draftHref(projectId,d)}>Open in Review</a></>}</li>)}</ul></>}

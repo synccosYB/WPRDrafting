@@ -7,7 +7,7 @@ import type {ReviewStatus} from './review.ts';
 export const flowSteps=['Plans','Check floors','Generate','Review','Export'] as const;
 export type FlowStep=typeof flowSteps[number];
 /** A floor's saved generated drawings and where the review of that exact version stands. */
-export type FlowDraft={sheetId:string;viewport:string;title:string;status:ReviewStatus;submissionId:string|null};
+export type FlowDraft={sheetId:string;viewport:string;title:string;/** Trades that were drawn. */trades:string[];status:ReviewStatus;submissionId:string|null};
 export type FlowFacts={projectId:string;plans:{id:string;name:string}[];sheets:Sheet[];drafts:FlowDraft[]};
 export type FlowFloor={id:string;name:string;linkedSheet:string|null;detailsConfirmed:boolean;calibrated:boolean;number:number|null;reviewStatus:ReviewStatus};
 export type NextAction={step:FlowStep;text:string;why:string;href:string;button:string;floorId?:string;other?:{text:string;href:string}};

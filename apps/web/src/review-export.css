@@ -73,3 +73,5 @@
   .export-page .split-side { border-left:0; border-top:1px solid var(--line); }
   .export-main { padding:16px; }
 }
+.revision-checks .confirm-row { display:flex; align-items:center; gap:8px; margin-top:14px; font-size:14px; }
+.revision-checks textarea { font:inherit; }

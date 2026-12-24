@@ -400,7 +400,7 @@ app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=
     const {projectId}=readInput(projectParams,request.params);
     const actor=await requireProject(request,projectId);
     const input=writeInput(requestSchema.extend({sheetId:uuid,viewport:z.string().min(1).max(256),
-      version:z.number().int().nonnegative(),source:z.string().length(64)}).strict(),request);
+      version:z.number().int().nonnegative(),source:z.string().length(64),noPlumbing:z.string().trim().min(1).max(500).optional()}).strict(),request);
     const {set,level,fingerprint,context,result}=await currentSet(request,projectId,input);
     const primary=result.view===result.primary;
     const rows=primary?await db.select().from(clarifications).where(context.scope).orderBy(asc(clarifications.version)):[];
@@ -408,10 +408,10 @@ app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=
     const queue=clarificationQueue(set.activeQuestions,register(rows,context.canEdit,context.source,actor.id));
     // A secondary view keeps no answers of its own, so its questions cannot be cleared from here.
     if(!primary&&set.activeQuestions.length)throw new RequestError(409,'This view shares its DWG layout with another floor, so its routing questions cannot be answered. Upload this floor as its own layout, then generate again.');
-    const blocker=submissionBlocker(set,queue);
+    const blocker=submissionBlocker(set,queue,input.noPlumbing);
     if(blocker)throw new RequestError(409,blocker);
     return submitGenerated(db,{id:input.requestId,projectId,sheetId:input.sheetId,viewport:input.viewport,fingerprint,
-      title:level.title,snapshot:generatedSnapshot(set,fingerprint),submittedBy:actor.id});
+      title:level.title,snapshot:generatedSnapshot(set,fingerprint,input.noPlumbing),submittedBy:actor.id});
   });
   app.post('/api/projects/:projectId/drawing-package',async(request,reply)=>{
     const {projectId}=readInput(projectParams,request.params);

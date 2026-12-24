@@ -1,3 +1,6 @@
+import {linkedSheet} from './floor-setup.ts';
+import {measurementPage} from './plan-pdf.ts';
+import {millimetres,pdfDimensions,type PlanRead} from '../../../src/domain/plan-measurements.ts';
 import {designFloor} from '../../../src/domain/autonomous-design.ts';
 import {floorBoundary,validFixtureArea} from '../../../src/domain/ai-drafting.ts';
 import {renderAiPages} from './ai-pdf-renderer.ts';
@@ -343,6 +346,66 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     await checkReviews(db);
     return {...header,recognition:report,recognizedMarks:proposal!.marks,design:proposal!.design,drawings,studies,schedule:sizingSchedule(level,drawings,studies)};
   }
+  app.get('/api/projects/:projectId/measurements/:floorId',async(request,reply)=>{
+    const {projectId,floorId}=readInput(projectParams.extend({floorId:uuid}),request.params);
+    await requireProject(request,projectId);
+    reply.header('Cache-Control','private, no-store');
+    const [floor]=await db.select().from(floors).where(and(eq(floors.id,floorId),eq(floors.projectId,projectId)));
+    const target=floor&&await linkedSheet(db,floor);
+    if(!target||!floor||target.sheet.purpose!=='floor_plan')throw new RequestError(409,'Relink a reviewed floor plan.');
+    const {sheet,file}=target;
+    const [cal]=await db.select().from(floorCalibrations).where(and(eq(floorCalibrations.floorId,floorId),
+      eq(floorCalibrations.mappingVersion,floor.mappingVersion))).orderBy(desc(floorCalibrations.id)).limit(1);
+    if(!cal||!cal.verification.passed||!(cal.verification.errorMm<=gridToleranceMm)||cal.transform.status!=='confirmed'||
+      cal.transform.sourcePageId!==sheet.id||cal.transform.sourceVersion!==floor.sourceVersion||!(cal.transform.scale>0))
+      throw new RequestError(422,'Confirm the current calibration within 2 mm.');
+    const result:PlanRead={source:(file.dwgSha256?'DWG ':'PDF ')+(file.dwgSha256??file.sha256)+' page '+sheet.page,
+      revision:floor.mappingVersion,calibration:cal.id,notes:[],dimensions:[]};
+    const area=floorBoundary(floor).area;
+    const siblings=await db.select().from(floors).where(and(eq(floors.projectId,projectId),eq(floors.sourcePageId,sheet.id)));
+    if(file.dwgSha256){
+      const cad=file.cadSheets?.[sheet.page-1];
+      if(!cad||siblings.length!==1||area)throw new RequestError(422,'Use a dedicated DWG floor view for automatic measurements.');
+      const sha=file.dwgSha256;
+      const bytes=await requireStorage().read(`plans/projects/${projectId}/cad/${sha}.dwg`);
+      if(!bytes||digest(bytes)!==sha)throw new RequestError(409,'DWG source changed.');
+      const frame=cad.modelFrame?{modelFrame:cad.modelFrame,scale:cad.scale}:undefined;
+      const key=JSON.stringify([projectId,sha,frame]);
+      if(!decoded||decoded.key!==key||decoded.until<Date.now()){
+        const scan=scanArchitecture(bytes,sha,frame);
+        decoded={key,until:Date.now()+180000,scan};
+        void scan.catch(()=>{if(decoded?.scan===scan)decoded=undefined});
+      }
+      const views=(await decoded.scan).drawings?.filter(v=>v.layout===cad.layout);
+      const building=views?.length===1?views[0]?.building:undefined;
+      if(!building)throw new RequestError(422,'Review the DWG viewport before measuring.');
+      result.notes=building.notes.map(n=>({text:n.text,ref:n.handle}));
+      const seen=new Set<string>();
+      for(const c of building.checks){
+        if(!c.measuredMm||seen.has(c.handle))continue;
+        seen.add(c.handle);
+        const printed=millimetres(c.display??c.label);
+        const error=printed===null?c.delta:Math.abs(printed-c.measuredMm);
+        result.dimensions.push({ref:c.handle,mm:c.measuredMm,error:error===null?null:Math.max(error,c.captionDelta??0)});
+      }
+    }else{
+      if(area&&!validFixtureArea(area))throw new RequestError(422,'Review floor limits.');
+      for(const other of siblings)if(other.id!==floorId){
+        const b=floorBoundary(other).area;
+        if(!area||!b||!validFixtureArea(b)||area.left<b.right&&area.right>b.left&&area.top<b.bottom&&area.bottom>b.top)
+          throw new RequestError(422,'Separate floor regions before measuring.');
+      }
+      const bytes=await requireStorage().read(file.storageKey);
+      if(!bytes||digest(bytes)!==file.sha256)throw new RequestError(409,'PDF source changed.');
+      const page=await measurementPage(bytes,sheet.page);
+      const inside=(x:number,y:number)=>!area||x>=area.left*page.width&&x<=area.right*page.width&&y>=area.top*page.height&&y<=area.bottom*page.height;
+      result.notes=page.notes.filter(n=>inside(n.left,n.top)&&inside(n.right,n.bottom)&&n.text.length<=200)
+        .map(n=>({text:n.text,ref:n.left.toFixed(2)+','+n.top.toFixed(2),x:(n.left+n.right)/2,y:(n.top+n.bottom)/2}));
+      result.dimensions=pdfDimensions(result.notes,page.lines.filter(([x,y,u,v])=>inside(x,y)&&inside(u,v)),cal.transform.scale);
+    }
+    return result;
+  });
+
   async function pdfFloors(projectId:string){
     return db.select({floor:floors,sheet:planSheets,file:planFiles,version:planSets.indexVersion}).from(floors)
       .innerJoin(planSheets,eq(planSheets.id,floors.sourcePageId))

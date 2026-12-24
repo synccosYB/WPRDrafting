@@ -1,3 +1,4 @@
+import {levelNote} from './plan-measurements.ts';
 import {uncertainDoor,buildingReview,trades as tradeCodes,disciplines,checkedRectangle,type Assessment,type BuildingEvidence,type Label} from './architecture.ts';
 import {sheetToWorldRaw,type Point,type Calibration} from './calibration.ts';
 import {gridToleranceMm as tolerance} from './grid-alignment.ts';
@@ -320,10 +321,7 @@ function level(v:DrawingView){
   const title=g?.title||(g?.viewport?'Untitled '+g.viewport:v.sheet.floor||v.sheet.number);
   if(!g?.title&&g?.viewport)holds.push('Verify viewport floor assignment');
   const notes=evidence?.notes??[];
-  const elevations=notes.map(n=>{
-    const match=/^\s*(FFE|TOS|SLAB|CEILING|CLG|BEAM)\s*[:=]?\s*([+-]?\d+(?:\.\d+)?)\s*(MM|M)\s*$/i.exec(n.text);
-    return {...n,datum:match?.[1]?.toUpperCase(),mm:match?Number(match[2])*(match[3]!.toUpperCase()==='M'?1000:1):null};
-  });
+  const elevations=notes.map(n=>({...n,...levelNote(n.text)}));
   const heights=unique(elevations.filter(e=>e.datum==='FFE'&&e.mm!==null&&Number.isFinite(e.mm)).map(e=>e.mm!));
   const z=heights.length===1?heights[0]:undefined;
   if(z===undefined)holds.push('Missing or conflicting finished floor elevation');

@@ -1459,7 +1459,7 @@ def building_evidence(drawing, viewport, bounds, unit, mm, visible, project):
         layer = e.dxf.layer.upper()
         if e.dxftype() in ("TEXT", "MTEXT"):
             value = " ".join(text(e).split())
-            if re.search(r"\b(?:AFF|CLG|CLNG|CEILING|SLAB|TOS|FFE|SOFFIT)\b", value, re.I):
+            if re.search(r"\b(?:AFF|CLG|CLNG|CEILING|SLAB|TOS|FFE|FINISHED FLOOR ELEVATION|SOFFIT|PADDING|PAD|Z\s*#?\d+)\b", value, re.I):
                 pos = project(Vec2(e.dxf.insert))
                 if pos:
                     notes.append(dict(handle=e.dxf.handle, point=pos, text=value[:180]))

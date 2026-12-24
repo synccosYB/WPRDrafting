@@ -289,7 +289,15 @@ test('resumes a partial 50-page PDF upload, deduplicates and reviews with projec
   const payload = {reviewedOverlay:true,priorId:null,baseRevision:0,mappingVersion:1,referenceFloorId:reference.floorId,referenceCalibrationId:reference.calibrationId,matches};
   assert.equal((await post(thirdFloor + '/grid-alignment', {...payload,matches:[...matches.slice(0,2),{...matches[2]!,target:{x:81,y:40}}]})).statusCode,422);
   assert.equal((await get(thirdFloor + '/setup')).json().calibration,null);
-  assert.equal((await post(thirdFloor + '/grid-alignment',payload)).statusCode,200);
+  // An independent scale is not membership of the project's riser grid.
+  assert.equal((await post(thirdFloor+'/calibration',{mappingVersion:1,calibration})).statusCode,200);
+  const independent=(await get(thirdFloor+'/setup')).json().calibration;
+  const riserFloor=async()=> (await get('/api/projects/'+projectId+'/risers')).json().floors.find((f:{id:string})=>f.id===created.json().floorId);
+  assert.equal((await riserFloor()).aligned,false);
+  assert.equal((await post(secondFloor+'/grid-reference',{mappingVersion:1,calibrationId:reference.calibrationId,confirmed:true})).statusCode,200);
+  const aligned=await post(thirdFloor+'/grid-alignment',{...payload,priorId:independent.id});
+  assert.equal(aligned.statusCode,200,aligned.body);
+  assert.equal((await riserFloor()).aligned,true);
   const gridSaved=(await get(thirdFloor + '/setup')).json().calibration;
   assert.equal(gridSaved.verification.passed,true);
   assert.equal(gridSaved.gridEvidence.errorsMm.length,3);
@@ -300,4 +308,13 @@ test('resumes a partial 50-page PDF upload, deduplicates and reviews with projec
   assert.equal((await get(sheetUrl)).json().sheets[0].linkedFloors.length, 2);
   assert.equal((await get(secondFloor + '/setup')).json().floor.sourcePageId, sheets[0].id);
   assert.deepEqual((await db.select().from(floorRevisions).where(eq(floorRevisions.floorId, floor.id)).orderBy(floorRevisions.number)).map(({ objects }) => objects), [[pipe], [pipe], [pipe]]);
+  const another=(await get(sheetUrl)).json().sheets.find((s:{page:number;excludedFromDrafting:boolean})=>s.page>2&&!s.excludedFromDrafting);
+  assert.ok(another);
+  const batch={...review,reviewVersion:another.reviewVersion,requestId:randomUUID(),createFloor:false,linkDetected:true,floorRange:'11th and 12th floors'};
+  const endpoint=sheetUrl+'/'+another.page;
+  const linked=await post(endpoint,batch);
+  assert.equal(linked.statusCode,200,linked.body);
+  assert.deepEqual((await post(endpoint,batch)).json(),linked.json());
+  const names=async()=> (await get(sheetUrl)).json().sheets.find((s:{id:string})=>s.id===another.id).linkedFloors.map((f:{name:string})=>f.name).sort();
+  assert.deepEqual(await names(),['FLOOR 11','FLOOR 12']);
 });

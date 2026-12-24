@@ -31,6 +31,7 @@ export function BuildingPage({details,actor}:{details:ProjectDetails;actor:Accou
     const list=risers.state?effectiveLayout(risers.state.draft,f.id).risers:[];
     return {cold:list.some(r=>r.system==='Cold'),hot:list.some(r=>r.system==='Hot')};
   };
+  const needsGrid=order.find(f=>f.calibrated&&risers.state?.floors.some(row=>row.id===f.id&&!row.aligned));
   const aligned=risers.state?.floors.filter(f=>f.aligned).length;
   return <main id="main-content" className="building">
           <div className="building-launch"><BuildingLauncher projectId={project.id} floors={order}/></div>
@@ -48,7 +49,8 @@ export function BuildingPage({details,actor}:{details:ProjectDetails;actor:Accou
           return <tr key={f.id} className={now?'now':undefined}>
             <th scope="row"><div><span className="floor-name">{f.name}</span><span className="floor-pipes" aria-hidden="true"><i className={p.cold?'cold':undefined}/><i className={p.hot?'hot':undefined}/></span></div></th>
             <td data-label="Sheet">{f.linkedSheet&&f.source?<a className="mono" href={base+'/plans?set='+f.source.setId+'&page='+f.source.page}>{f.source.sheetNumber??'Page '+f.source.page}</a>:<span className="none">No sheet</span>}</td>
-            <td data-label="Setup"><a className={setup==='Ready'?'done':'chip warning'} href={setupLink(project.id,f)} aria-label={'Set up '+f.name+' · '+setup}>{setup==='Ready'?<><Icon k="tick"/>Ready</>:setup}</a></td>
+            <td data-label="Setup"><a className={setup==='Ready'?'done':'chip warning'} href={setupLink(project.id,f)} aria-label={'Set up '+f.name+' · '+setup}>{setup==='Ready'?<><Icon k="tick"/>Ready</>:setup}</a>
+      {f.calibrated&&risers.state?.floors.some(row=>row.id===f.id&&!row.aligned)&&<div><a href={url+'/setup?step=3&grid=1'}>Align for risers</a></div>}</td>
             <td data-label="Drawing">{f.number?<a className="quiet-link" href={url+'/revisions?revision='+f.number}>Revision {f.number}</a>:<span className="none">Not started</span>}</td>
             <td data-label="Review">{f.number?<span className={'chip'+reviewTone[f.reviewStatus]}>{f.reviewStatus==='draft'?'Not sent':reviewLabels[f.reviewStatus]}</span>:<span className="none">No revision</span>}</td>
             <td>{setup==='Ready'?now&&step.href!==url+'/draft'?<div className="actions"><a className="quiet-link" aria-label={'Open drawing for '+f.name} href={url+'/draft'}>Drawing</a><a className="button-link primary" href={step.href}>Open revision {f.number}</a></div>:
@@ -66,7 +68,8 @@ export function BuildingPage({details,actor}:{details:ProjectDetails;actor:Accou
       <Fact label="Fixture units (WSFU)" action={<button className="text" onClick={()=>open('units')}>Open table</button>}>
         {risers.state?count(risers.state.draft.units.length,'fixture type')+' set':risers.error?'Unavailable':'Loading…'}</Fact>
       <Fact label="Building grid" action={floors.length?<button className="text" onClick={()=>open('model')}>Building model</button>:undefined}>
-        {aligned===undefined?risers.error?'Unavailable':'Loading…':aligned+' of '+count(floors.length,'floor')+' aligned'}</Fact>
+        {aligned===undefined?risers.error?'Unavailable':'Loading…':aligned+' of '+count(floors.length,'floor')+' aligned'}
+      {needsGrid&&<p><a href={base+'/floors/'+needsGrid.id+'/setup?step=3&grid=1'}>{aligned?'Align ':'Confirm reference · '}{needsGrid.name}</a> · Scale saved. Grid confirmation enables risers.</p>}</Fact>
       <Fact label="Project file" action={<button className="text" onClick={()=>location.assign('/api'+base+'/project-file')}>Save project file</button>}>Plans, floors and drawings</Fact>
     </aside>
     {edit&&<ProjectForm initial={details} close={()=>setEdit(false)}/>}

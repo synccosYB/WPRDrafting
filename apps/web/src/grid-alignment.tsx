@@ -104,6 +104,12 @@ export function GridAlignment({path,version,source,evidence,reload,saved,floorId
   const [confirmed,setConfirmed]=useState(false);
   const write=useWrite();
   const reference=options.data?.references.find(r=>r.floorId===choice);
+ useEffect(()=>{
+   const data=options.data;
+   if(!data?.grid||data.member||choice)return;
+   const root=data.references.find(r=>r.calibrationId===data.grid?.referenceCalibrationId);
+   if(root){setChoice(root.floorId);setConfirmed(false);setMatches(empty());}
+ },[options.data,choice]);
   const grid=options.data?.grid;
   const copy=reference && reference.calibrationId!==grid?.referenceCalibrationId && reference.source.sourcePageId===source.sourcePageId && reference.source.sourceVersion===source.sourceVersion && reference.gridEvidence;
   const parsed=matches.map(m=>({reference:parse(m.reference),target:parse(m.target)}));
@@ -147,7 +153,7 @@ export function GridAlignment({path,version,source,evidence,reload,saved,floorId
     {options.data&&!options.data.references.length&&<p>Confirm a reference floor calibration before aligning another floor.</p>}
     {Boolean(options.data?.references.length)&&<label>Reference floor<select aria-label="Reference floor" value={choice} onChange={event=>{
       const next=options.data?.references.find(r=>r.floorId===event.target.value);
-      setChoice(event.target.value);setConfirmed(false);
+      setChoice(event.target.value);setConfirmed(false);setLoaded(false);selectPoint(0);
       if(next?.gridEvidence&&next.calibrationId!==grid?.referenceCalibrationId&&next.source.sourcePageId===source.sourcePageId&&next.source.sourceVersion===source.sourceVersion) {
         setMatches(next.gridEvidence.matches.map(m=>({reference:asText(m.target),target:asText(m.target)})));
       } else setMatches(empty());

@@ -79,7 +79,7 @@ function UploadPlanSet({ path, project, onUploaded }: {
   }
 
   return <section className="panel plan-upload">
-    <h2>Upload plan sets</h2>
+    <h2>Upload plan sets</h2><p>Choose DWGs for auto drafting. Confirm each floor plan and its floor title, then continue to Auto drafting. PDFs support review.</p>
     <p id="plan-upload-destination">Uploading to <strong>{project.name}</strong> ({project.code})</p>
     <div className={`plan-drop${dragging ? ' dragging' : ''}`}
       onDragOver={(event) => { event.preventDefault(); if (!working) setDragging(true); }}
@@ -257,7 +257,7 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
       <h2 className="sr-only">Page {active.page}</h2>
       <div className="sheet-title"><div><h2><span className="mono">{active.sheetNumber||'Page '+active.page}</span>{active.title||'Title not found'}</h2>
         <p>{!included(active)?'Left out of drafting. Include this sheet to use it.':!active.reviewedAt?'Check what the app read from this sheet, then link a floor.':active.linkedFloors.length?'Checked and linked.':'Checked. Link a floor to continue.'}</p></div>
-        <div className="actions">{linked.length===1?<a className="button-link" href={setupLink(projectPath.split('/')[2]!,linked[0]!)}>Set up {linked[0]!.name}<Icon k="right"/></a>:
+        <div className="actions">{included(active)&&active.reviewedAt&&linked.length>0&&!changes.length&&<a className="button-link primary" href={projectPath+'?tab=drafting'}>Continue auto drafting</a>}{linked.length===1?<a className="button-link" href={setupLink(projectPath.split('/')[2]!,linked[0]!)}>Set up {linked[0]!.name}<Icon k="right"/></a>:
           <a className="button-link" href={projectPath}>{linked.length?linked.length+' floors use this sheet':'View floors'}<Icon k="right"/></a>}</div></div>
       {!!notice && <p role="status" className="notice">{notice}</p>}
       <div className={'viewer'+(large?' full':'')}>

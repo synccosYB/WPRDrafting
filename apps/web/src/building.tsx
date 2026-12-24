@@ -35,9 +35,9 @@ export function BuildingPage({details,actor}:{details:ProjectDetails;actor:Accou
   return <main id="main-content" className="building">
       <div className="page-head"><div>
         <h1>Building · Floor progress</h1>
-        <p>{floors.length?<>{ready} of {count(floors.length,'floor')} ready to draw · {floors.filter(f=>f.number).length} with saved revisions · {approved} approved.</>:'Upload the architect’s PDF or DWG, then turn its sheets into floors.'}</p></div>
-        <div className="actions">{!!floors.length&&<a className="button-link primary workflow-next" href={step.href}>Next · {step.text}</a>}{!floors.length&&<a className="button-link primary" href={base+'/plans'}><Icon k="upload"/>Add plans</a>}
-          <button onClick={()=>newFloor.current?.showModal()}><Icon k="plus"/>New floor</button></div></div>
+        <p>{floors.length?<>{ready} of {count(floors.length,'floor')} ready for manual editing · {floors.filter(f=>f.number).length} with saved revisions · {approved} approved.</>:'Upload the architect’s PDF or DWG, then turn its sheets into floors.'}</p></div>
+        <div className="actions">{!!floors.length&&<a className="quiet-link" href={step.href}>Floor tools · {step.text}</a>}
+ <button className="secondary" onClick={()=>newFloor.current?.showModal()}><Icon k="plus"/>New floor</button></div></div>
     <div className="building-launch"><BuildingLauncher projectId={project.id} floors={order}/></div>
     <section aria-label="Floors" className="building-floors">
       {!floors.length?<p className="stack-note">Floors show here once a sheet is linked.</p>:<><table className="stack">
@@ -51,8 +51,8 @@ export function BuildingPage({details,actor}:{details:ProjectDetails;actor:Accou
             <td data-label="Drawing">{f.number?<a className="quiet-link" href={url+'/revisions?revision='+f.number}>Revision {f.number}</a>:<span className="none">Not started</span>}</td>
             <td data-label="Review">{f.number?<span className={'chip'+reviewTone[f.reviewStatus]}>{f.reviewStatus==='draft'?'Not sent':reviewLabels[f.reviewStatus]}</span>:<span className="none">No revision</span>}</td>
             <td>{setup==='Ready'?now&&step.href!==url+'/draft'?<div className="actions"><a className="quiet-link" aria-label={'Open drawing for '+f.name} href={url+'/draft'}>Drawing</a><a className="button-link primary" href={step.href}>Open revision {f.number}</a></div>:
-              <a className={'button-link'+(now?' primary':'')} aria-label={'Open drawing for '+f.name} href={url+'/draft'}>Open drawing</a>:
-              <div className="actions"><a className="quiet-link" aria-label={'Open drawing for '+f.name} href={url+'/draft'}>Drawing</a><a className={'button-link'+(now?' primary':'')} href={setupLink(project.id,f)}>{setup==='Sheet missing'?'Link a sheet':setup==='Needs calibration'?'Set the scale':'Check details'}</a></div>}</td>
+              <a className='button-link' aria-label={'Open drawing for '+f.name} href={url+'/draft'}>Manual editor</a>:
+              <div className="actions"><a className="quiet-link" aria-label={'Open drawing for '+f.name} href={url+'/draft'}>Drawing</a><a className='button-link' href={setupLink(project.id,f)}>{setup==='Sheet missing'?'Link a sheet':setup==='Needs calibration'?'Set the scale':'Check details'}</a></div>}</td>
           </tr>;
         })}</tbody></table>
         <p className="stack-note">The blue and red lines are cold and hot risers. They are grey on floors with no risers yet.</p></>}

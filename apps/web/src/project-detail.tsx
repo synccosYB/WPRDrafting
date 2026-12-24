@@ -42,7 +42,7 @@ export function ProjectHome({id,view,floorId,...props}:Props&{id:string;view:Pro
       tab==='Review and export'?<ReviewExport key={floorId??''} projectId={id} floors={inBuildingOrder(details.floors)} floorId={floorId}/>:
       tab==='Plans'?<main id="main-content"><PlanSets id={id} project={details.project} floors={details.floors} refreshProject={state.reload} drawer={drawer} close={()=>setDrawer(false)} upload={upload}/></main>:
       tab==='Auto drafting'?<main id="main-content" className="auto-drafting">
-        <div className="page-head"><div><h1>Auto drafting</h1><p>First drafts of the plumbing, mechanical, electrical and sprinkler sheets, made from the architect’s DWG. They are for review only and do not change your saved drawings.</p></div></div>
+        <div className="page-head"><div><h1>Auto drafting</h1><p>Generate a preliminary set for the building or inspect one floor below. Saved drawings stay unchanged.</p></div></div>
         <Architecture key={id} projectId={id} guided floors={inBuildingOrder(details.floors)}/></main>:
       tab==='Riser schedule'?<main id="main-content" className="schedule-page"><ScheduleView projectId={id}/></main>:
       <BuildingPage details={details} actor={props.actor}/>}

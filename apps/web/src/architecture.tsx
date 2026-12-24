@@ -1,7 +1,7 @@
 import {SourceRecognition} from './source-recognition.tsx';
 import {PdfSymbols} from './pdf-symbols.tsx';
 import {BuildingRun} from './building-run.tsx';
-import type {BuildingFloor} from '../../../src/domain/building-generation.ts';
+import {buildingSources,type BuildingFloor} from '../../../src/domain/building-generation.ts';
 import {Requirements} from './building-requirements.tsx';
 import {gridToleranceMm} from '../../../src/domain/grid-alignment.ts';
 import {domesticRules,type RoomLabel} from '../../../src/domain/domestic.ts';
@@ -25,7 +25,9 @@ export function Architecture({projectId,guided=false,floors=[]}:{projectId:strin
   const [focus,focusView]=useState(guided?params.get('viewport')??'':'');
   const [visit,openView]=useState(0);
   const reviewStart=useRef<HTMLDivElement>(null);
-  const selected=list.data?.find(s=>s.id===id);
+  const sources=buildingSources(list.data??[],floors);
+ const automatic=guided&&sources.length===1&&!sources[0]?.ambiguous?sources[0]?.sheet:undefined;
+ const selected=id?list.data?.find(s=>s.id===id):automatic;
   return <section aria-label="Architectural requirements">
     {!guided&&<h3>Architectural DWGs · Engineering review</h3>}
     {list.error?<p role="alert">{list.error.message} <button onClick={list.reload}>Retry loading plans</button></p>:!list.data?<p role="status">Reading sheet index…</p>:
@@ -34,10 +36,10 @@ export function Architecture({projectId,guided=false,floors=[]}:{projectId:strin
       {guided&&<BuildingRun path={path} sheets={list.data} floors={floors} review={(sheet,viewport)=>{
         select(sheet);focusView(viewport);openView(n=>n+1);reviewStart.current?.scrollIntoView({block:"start"});
       }}/>}
-      {!!list.data.length&&<div ref={reviewStart} style={{scrollMarginTop:80}}><label className="form-field source-floor">{guided?'Review a single DWG':'Source floor'}
-        <select value={id} onChange={e=>{focusView("");select(e.target.value)}}>
-          <option value="">Choose a DWG to scan</option>
-          {list.data.map(s=><option key={s.id} value={s.id}>{s.number} · {s.floor} · {s.sha.slice(0,8)}</option>)}
+      {!!list.data.length&&<div ref={reviewStart} style={{scrollMarginTop:80}}><label className="form-field source-floor">{guided?'Floor preview · source plan':'Source floor'}
+        <select value={selected?.id??''} onChange={e=>{focusView("");select(e.target.value)}}>
+          {!automatic&&<option value="">Choose a DWG to scan</option>}
+          {(guided&&!sources.some(r=>r.ambiguous)?sources.map(r=>r.sheet):list.data).map(s=><option key={s.id} value={s.id}>{s.number} · {s.floor} · {s.sha.slice(0,8)}</option>)}
         </select>
       </label></div>}</>}
     {guided&&<PdfSymbols base={'/projects/'+encodeURIComponent(projectId)}/>}
@@ -171,8 +173,8 @@ function Review({path,sheets,guided,initialViewport}:{path:string;sheets:Sheet[]
   const [view,setView]=useState(0);
   const [updated,save]=useState<Register>();
   const [trade,choose]=useState(0);
-  if(state.error)return <div role="alert">{state.error.message} <button onClick={state.reload}>Retry</button></div>;
-  if(!state.data)return <p role="status">{guided?'Reading walls, symbols and dimensions…':'Scanning original DWG labels…'}</p>;
+  if(state.error)return <div className="draft-guide" role="alert"><div><strong>Floor preview could not load</strong><p>{state.error.message} Retry this scan before uploading another copy.</p></div><button onClick={state.reload}>Retry floor scan</button><a href={path.split('/architecture/')[0]+'/plans'}>Check plans</a></div>;
+  if(!state.data)return <p role="status">{guided?'Reading walls, symbols and dimensions… Keep this page open. No action needed.':'Scanning original DWG labels…'}</p>;
   if(guided)return <><RevisionPanel current={state.data} sheets={sheets} path={path}/><Requirements guided initialViewport={initialViewport} source={state.data} sheets={sheets} path={path.slice(0,path.lastIndexOf("/"))}/></>;
   const views=[state.data,...(state.data.additional??[])];
   const data=views[view]??state.data;

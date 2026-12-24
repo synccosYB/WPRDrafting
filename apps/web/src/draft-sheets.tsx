@@ -164,6 +164,9 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
   const [stages,updateStages]=useState<boolean[]>([]);
   const cards=useRef<HTMLDivElement>(null);
   const jump=useRef(false);
+ const guide=useRef<HTMLDivElement>(null);
+ const questionPanel=useRef<HTMLDivElement>(null);
+ const conflictsPanel=useRef<HTMLDetailsElement>(null);
   const [running,start]=useState(resume);
   useEffect(()=>{if(running)enableScan(true)},[running,enableScan]);
   const [attempt,retry]=useState(0);
@@ -240,7 +243,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
   },[running,path,answers.source,version,viewport,attempt]);
   useEffect(()=>{
     if(set&&jump.current&&cards.current){
-      jump.current=false;cards.current.scrollIntoView({block:'start'});cards.current.focus({preventScroll:true});
+      jump.current=false;guide.current?.scrollIntoView({block:'start'});guide.current?.focus({preventScroll:true});
     }
   },[set]);
   const assets=useMemo(()=>set?.drawings.map(item=>item?{svg:svgUrl(item.plan.svg),dxf:'data:text/plain;charset=utf-8,'+encodeURIComponent(item.plan.dxf)}:null),[set]);
@@ -279,10 +282,18 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
   const conflict=coordination?.contacts.find(c=>c.key===focus);
   const detail=conflict&&opened?.plan.svg.replace(/viewBox="[^"]+"/,
     'viewBox="'+[conflict.point.x-80,conflict.point.y-80,160,160].join(' ')+'"');
-  return <section aria-label="First drafts"  className="drafts">
+  const ask=!!(running&&primary&&display.length&&drawable(geometry));
+ const inspect=!!(coordination?.incomplete||coordination?.contacts.length);
+ function advanceReview(){
+   const target=ask?questionPanel.current:inspect?conflictsPanel.current:cards.current;
+   if(target instanceof HTMLDetailsElement)target.open=true;
+   target?.scrollIntoView({block:'start'});
+   target?.focus({preventScroll:true});
+ }
+ return <section aria-label="First drafts"  className="drafts">
     <div className="drafts-head"><h2>{level.title}</h2>{picker}
-      {!running&&<button type="button" disabled={!viewport} onClick={()=>{recognize.current=answers.canEdit;jump.current=true;start(true)}}>Generate all 4 disciplines</button>}
-      {!!generated&&<button type="button" onClick={downloadSet}><Icon k="download"/>Download preliminary set</button>}</div>
+      {!running&&<button type="button" disabled={!viewport} onClick={()=>{recognize.current=answers.canEdit;jump.current=true;start(true)}}>Generate this floor</button>}
+      {!!generated&&<button type="button" className="secondary" onClick={downloadSet}><Icon k="download"/>Download preliminary set</button>}</div>
     <div className="panel" aria-live="polite" style={{overflowWrap:'anywhere'}}>
       {!viewport?'No usable DWG viewport. Check the source sheet.':error?<><span role="alert">{error}</span> {!blocked&&<button onClick={()=>{fail('');retry(n=>n+1)}}>Retry connection</button>} <a href={project}>Floor setup</a> <a href={project+'/plans'}>Review plans</a></>:
         !running?'Generate plumbing, mechanical, electrical and sprinkler sheets together. Saved drawing revisions stay unchanged. New unmatched symbols use billable AI for drawing reviewers.':
@@ -293,6 +304,12 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
     {error&&blocked&&!!(failed.length+unknown.length)&&<details><summary>Review dimension holds</summary>
       {[...failed,...unknown].map((c,i)=><p key={i}>CAD {c.handle} · {c.label} · {c.delta===null?'Unreadable':c.delta.toFixed(3)+' mm difference'}</p>)}
     </details>}
+ {set&&!error&&<div className="draft-guide" ref={guide} tabIndex={-1}>
+ <div><strong>{ask?'Next · Answer a routing question':inspect?'Next · Check route crossings':'Next · Review the drawings'}</strong>
+ <p>{ask?display[0]?.title:inspect?'Plan crossings need elevation and clearance checks. They are not confirmed 3D clashes.':todo?'Review the remaining holds before submitting drawings.':'Verify the preliminary sheets before submitting them for approval.'}</p>
+ {ask&&inspect&&<small>{coordination?.contacts.length} plan crossings flagged for later clearance review</small>}</div>
+ <button type="button" onClick={advanceReview}>{ask?'Answer question':inspect?'Compare routes':'View sheets'}</button>
+ <a href="#building-run">Back to building</a></div>}
  {set&&<QualityReview key={level.id+':'+version} set={set}/>}
  {drawable(geometry)&&<Overlay key={level.id+":"+version+":"+Boolean(set)} g={geometry} answers={primary?answers.answers:undefined} generated={!!set} verified={level.checksOk&&!!level.floorTransform}/>}
     {<FloorCoverage key={level.id} level={level} path={path} register={primary?answers:{...answers,canEdit:false}} update={next=>{if(next.version!==version)supplied.current=next.version;save(next);remember(next);}}/>}
@@ -319,7 +336,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
           {[...answers.history].reverse().map(h=><div key={h.version}>R{h.version} · {h.key} · {h.action} · {new Date(h.at).toLocaleString()}</div>)}
         </details>}
         {selectedDecision&&<button type="button" onClick={()=>chooseDecision("")}>Return to current questions</button>}
-        {drawable(geometry)&&!!display.length&&<div onChangeCapture={()=>{editing.current=true}} onClickCapture={e=>{
+        {drawable(geometry)&&!!display.length&&<div ref={questionPanel} tabIndex={-1} style={{scrollMarginTop:86}} onChangeCapture={()=>{editing.current=true}} onClickCapture={e=>{
           if((e.target as Element).closest('svg,button[type="submit"]')||(e.target as Element).textContent==='Preview suggested point')editing.current=true;
         }}>
           <Clarifications guided path={path} g={geometry} register={answers} prompts={display} onSave={(next,_,resumed)=>{
@@ -331,7 +348,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
       </div>}
     </div>}
     {running&&<BuildingIntelligence model={model} level={level} progress={progress} failed={scanFailures} retry={retryScan} set={set}/>}
-    {coordination&&<details className="panel" style={{overflowWrap:'anywhere'}}>
+    {coordination&&<details ref={conflictsPanel} tabIndex={-1} className="panel" style={{scrollMarginTop:86,overflowWrap:'anywhere'}}>
       <summary>Plan coordination · {coordinationStatus(coordination)}</summary>
       {coordination.incomplete&&<p role="alert">Coordination stopped. {coordination.reason} Counts are partial. All paths remain held.</p>}
       <p>Orange diamonds mark centerlines crossing or within 2 mm. Check actual sizes, elevations and clearance before approval.</p>
@@ -363,7 +380,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
         {level.spaces.filter(r=>!r.kind&&r.handles[0]&&level.spaces.filter(x=>x.handles[0]===r.handles[0]).length===1)
           .map(r=><option key={r.handles[0]} value={r.handles[0]}>{r.number} {r.name} · {r.handles[0]}</option>)}
       </select></label>
-      {room&&<div onChangeCapture={()=>{editing.current=true}}><Engineering resolve={resolveStudies(level,set.studies??[])} initialTrade={initialTrade} key={selected+'-'+initialTrade} level={level} room={room} path={path} source={answers.source}
+      {room&&<div ref={questionPanel} tabIndex={-1} style={{scrollMarginTop:86}} onChangeCapture={()=>{editing.current=true}}><Engineering resolve={resolveStudies(level,set.studies??[])} initialTrade={initialTrade} key={selected+'-'+initialTrade} level={level} room={room} path={path} source={answers.source}
         canEdit={answers.canEdit} saved={set.studies?.find(s=>s.handle===selected)}
         onSave={s=>{editing.current=false;onStudy(s);finish(undefined);fail('');retry(n=>n+1)}}/></div>}
     </details>}

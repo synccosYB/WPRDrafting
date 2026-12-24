@@ -24,3 +24,9 @@ test('drawing QC flags collisions, duplicate annotations and omissions',()=>{
 test('drawing QC catches reused sheet IDs and empty schedules',()=>{
  assert.match(inspect(100,svg,true),/unique sheet ID.*empty equipment/);
 });
+import {groupReviewIssues} from './engineering-review.ts';
+test('same room check appears once with all affected trades and distinct rooms remain',()=>{
+ const groups=groupReviewIssues(new Map([['P',new Set(['Bath A · verify'])],['Plumbing',new Set(['Bath A · verify'])],['E',new Set(['Bath A · verify','Bath B · verify'])]]));
+ assert.equal(groups.flatMap(g=>g.details).length,2);
+ assert.equal(groups[0]?.name,'Plumbing / Electrical');
+});

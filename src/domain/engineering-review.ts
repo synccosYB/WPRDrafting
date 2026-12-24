@@ -50,13 +50,13 @@ export function engineeringReview(set:DraftPackage){
   }
   if(!set.schedule?.length)add('Sizing','Confirm room loads and sizing criteria.');
   for(const row of set.schedule??[]){
-    const room=row.room||row.handle;
+    const room=row.room&&row.room!==row.handle?row.room+' · '+row.handle:row.handle;
     if(!row.calculated&&!row.checks.length)add(row.trade,room+' · Verify room calculation inputs.');
     for(const check of row.checks)add(row.trade,room+' · '+check);
   }
  drawingChecks(set,add);
-  const groups=[...issues].map(([name,details])=>({name,details:[...details]}));
-  const count=groups.reduce((sum,g)=>sum+g.details.length,0);
+  const groups=groupReviewIssues(issues);
+ const count=groups.reduce((sum,g)=>sum+g.details.length,0);
   const c=set.coordination;
   return {groups,count,summary:(c.attempts??0)+' routing trials · '+c.moved.length+' paths adjusted · '+count+' review items',
     next:groups[0]?.details[0]??'Check vertical continuity and independent measurements before sign-off.'};
@@ -84,4 +84,23 @@ export function buildingReview(rows:FloorResult[],vertical?:ReturnType<typeof co
   }
   return {next:[...pending][0]??'Review independent checkpoints and submit the saved revisions for approval.',
     status:pending.size?'Engineering review · Action required':'Preliminary engineering review · Ready for human review'};
+}
+
+export function groupReviewIssues(issues:Map<string,Set<string>>){
+ const all=new Map<string,Set<string>>();
+ for(const [group,details] of issues){
+ const i=trades.findIndex(t=>t===group);
+ const name=disciplines[i]??group;
+ for(const detail of details){
+ const scope=all.get(detail)??new Set<string>();
+ scope.add(name);all.set(detail,scope);
+ }
+ }
+ const groups=new Map<string,string[]>();
+ for(const [detail,scope] of all){
+ const name=[...scope].join(' / ');
+ const rows=groups.get(name)??[];
+ rows.push(detail);groups.set(name,rows);
+ }
+ return [...groups].map(([name,details])=>({name,details}));
 }

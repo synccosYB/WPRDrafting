@@ -14,4 +14,4 @@ localPort = 3000
 externalPort = 80
 
 [nix]
-packages = ["tesseract"]
+packages = ["tesseract", "libredwg"]

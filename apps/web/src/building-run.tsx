@@ -246,7 +246,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
             {rows.map((line,i)=><p key={i}>{line}</p>)}
           </details>;
         })}
-      </details>
+      </details>}
       {vertical&&!progress&&vertical.review.changes.length>0&&(vertical.review.pin?
         <details key={vertical.review.pin}>
           <summary>Review and apply {vertical.review.changes.length} reroutes</summary>

@@ -71,7 +71,7 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
   if(initial.incomplete)return holdAll('Split this view to verify all cross-trade contacts.');
   const baseline=runs.map(r=>r.b.points);
   let selected=baseline,best=initial.contacts.length;
-  const limits={steps:30000000,searches:32};
+  const blockSize=12;
   const attempts=new Set<string>();
   const fixedReasons=new Map<string,string>();
   function trial(priority:string[],reverse:boolean){
@@ -102,7 +102,10 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
       return {run,hits};
     }).filter(item=>item.hits.length).sort((a,b)=>b.hits.length-a.hits.length||
       priority.indexOf(a.run.trade)-priority.indexOf(b.run.trade));
-    for(const {run} of queue){
+    // Restart search budgets per block. The index always spans all trades.
+      for(let offset=0;offset<queue.length;offset+=blockSize){
+      const limits={steps:3000000,searches:2};
+      for(const {run} of queue.slice(offset,offset+blockSize)){
       if(limits.steps<=0){summary.limited=true;break}
       const {b,id}=run;
       const own=index.get(run)!;
@@ -120,7 +123,11 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
       const blocked=own.map(s=>peers.filter(t=>contact(s,t,scale)));
       if(!blocked.some(row=>row.length))continue;
       const obstacles=[...fixed,...peers,...siblings];
-      const path=reroute(b.points,blocked,obstacles,adjacent,g,limits);
+      const local={steps:Math.floor(limits.steps/(Math.min(blockSize,queue.length-offset))),searches:0};
+        const allowance=local.steps;
+        const partial=localBypass(b.points,blocked,obstacles,adjacent,g,local);
+        limits.steps-=allowance-Math.max(0,local.steps);
+        const path=partial??reroute(b.points,blocked,obstacles,adjacent,g,limits);
       if(!path)continue;
       const next=count-own.length+path.length-1;
       if(next>4500){summary.limited=true;continue}
@@ -130,7 +137,9 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
       index.set(run,segments(run));
       changed=true;
     }
-    if(!changed||limits.steps<=0)break;
+      if(limits.steps<=0||limits.searches===0)summary.limited=true;
+      }
+      if(!changed)break;
   }
 
   const after=originals.size?registerContacts(runs,scale,false):initial;
@@ -143,7 +152,7 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
   // Each trial starts with the same generated geometry and reviewed answers.
   // Only the winning paths reach sizing, service tracing, diagrams and exports.
   const order=['E','FP','M','P'];
-  for(let i=0;i<order.length&&best>0&&limits.steps>0;i++){
+  for(let i=0;i<order.length&&best>0;i++){
     const priority=order.slice(i).concat(order.slice(0,i));
     const key=priority.filter(t=>runs.some(r=>r.trade===t)).join('/');
     if(attempts.has(key))continue;
@@ -162,7 +171,7 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
     run.b.alternative='Automatic coordination detour';
     if(!moved.includes(label(run)))moved.push(label(run));
   });
-  summary.limited=!!summary.limited||limits.steps<=0||limits.searches===0;
+  summary.limited=!!summary.limited&&best>0;
   for(const c of result.contacts){
     const reasons=new Set(c.paths.map(path=>fixedReasons.get(path)).filter(Boolean));
     c.review=reasons.size?[...reasons].join(' '):'Compare both routes and verify elevations or select a different corridor.';
@@ -176,14 +185,40 @@ export function coordinateRoutes(g:Geometry,answers:Answers={},preview:PreviewPo
   return {sheets,summary};
 }
 
+// Replace an interior portion only. Cuts are outside the blocking span.
+ // All original legs remain available for self-intersection checks.
+function localBypass(points:XY[],hits:Segment[][],obstacles:Segment[],adjacent:Segment[],
+  g:Geometry,limits:{steps:number;searches:number}){
+  const scale=g.mmPerPoint;
+  for(const [i,row] of hits.entries()){
+    const a=points[i]!,b=points[i+1]!;
+    const axis=a.x===b.x?'y':'x';
+    const dir=Math.sign(b[axis]-a[axis]);
+    for(const [c,d] of row){
+      if(limits.steps<=0)return;
+      const edges=[c[axis],d[axis]].sort((u,v)=>dir*(u-v));
+      for(const margin of [25,gridToleranceMm*2,100]){
+        const u=edges[0]!-dir*margin/scale,v=edges[1]!+dir*margin/scale;
+        if(Math.min(dir*(u-a[axis]),dir*(b[axis]-v))*scale<=gridToleranceMm)continue;
+        const left={...a,[axis]:u},right={...a,[axis]:v};
+        const split=[...points.slice(0,i+1),left,right,...points.slice(i+1)];
+        const barriers=row.filter(t=>contact([left,right],t,scale));
+        const mask=split.slice(1).map((_,j)=>j===i+1?barriers:[]);
+        const path=reroute(split,mask,obstacles,adjacent,g,limits,i+1);
+        if(path)return path;
+      }
+    }
+  }
+}
+
 // Try the whole branch, then replace just one conflicting leg at a time.
 // The untouched prefix and suffix retain their original coordinates.
 // Candidate offsets are search distances only, never clearance approvals.
 function reroute(points:XY[],hits:Segment[][],obstacles:Segment[],adjacent:Segment[],
-  g:Geometry,limits:{steps:number;searches:number}):XY[]|undefined{
+  g:Geometry,limits:{steps:number;searches:number},cut?:number):XY[]|undefined{
   const scale=g.mmPerPoint;
-  const windows:[number,number][]=[[0,points.length-1]];
-  if(points.length>2){
+  const windows:[number,number][]=cut===undefined?[[0,points.length-1]]:[[cut,cut+1]];
+  if(cut===undefined&&points.length>2){
     const blocked=hits.flatMap((row,i)=>row.length?[i]:[]);
     const first=blocked[0],last=blocked.at(-1);
     const addWindow=(start:number,end:number)=>{
@@ -216,6 +251,7 @@ function reroute(points:XY[],hits:Segment[][],obstacles:Segment[],adjacent:Segme
       if(legs.some(([p,q])=>p.x!==q.x&&p.y!==q.y||gap(p,q)*scale<=gridToleranceMm))return;
       const changed=legs.slice(start,start+path.length-1);
       if((limits.steps-=changed.length*(obstacles.length+adjacent.length+legs.length))<0)return;
+      if(obstacles.some(t=>(t[0].x===t[1].x||t[0].y===t[1].y)&&changed.some(s=>contact(s,t,scale))))return;
       if(!pathIsClear(path,obstacles,scale))return;
       for(const [i,s] of legs.entries()){
         if(i<start||i>=start+changed.length)continue;

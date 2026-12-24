@@ -15,7 +15,7 @@ export function coordinationStatus(s:CoordinationSummary){
   const resolved=s.before!==undefined&&!s.incomplete?s.before-final:undefined;
   const change=resolved===undefined?'':resolved+' of '+s.before+' plan conflicts cleared · ';
   return change+s.moved.length+' paths rerouted · '+final+
-    (s.incomplete?' conflicts recorded · Check incomplete':' conflicts remaining')+
+    (s.incomplete?' conflicts recorded · Check incomplete':final===1?' conflict remaining':' conflicts remaining')+
     (s.limited&&final?' · Search limit reached':'');
 }
 const segments=(r:Run):Segment[]=>r.b.points.slice(1).map((p,i)=>[r.b.points[i]!,p]);

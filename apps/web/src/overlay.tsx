@@ -31,6 +31,7 @@ function Layers({g,answers=empty,generated,verified}:Props){
  }
  return {trade,points:[...points.values()],d:[...lines].join(''),count:lines.size};
  }),[sheets,g]);
+ const missing=layers.flatMap((layer,i)=>layer.count?[]:[disciplines[i]]);
  const contacts=summary.contacts.filter(c=>c.pair.every(t=>!hidden.includes(t)));
  const target=contacts.find(c=>c.key===selected);
  const bounds=useMemo(()=>{
@@ -58,7 +59,7 @@ function Layers({g,answers=empty,generated,verified}:Props){
  <label><input type="checkbox" checked={pins} onChange={()=>marks(!pins)}/> Symbols</label>
  <button type="button" className="secondary" onClick={()=>{hide([]);focus('');walls(true);marks(true)}}>Reset overlay</button></div>
  <label className="form-field">Inspect overlap<select style={{width:'100%',maxWidth:'100%'}} value={target?.key??''} onChange={e=>focus(e.target.value)}>
- <option value="">Whole floor · {contacts.length} visible contacts</option>
+ <option value="">Whole floor · {contacts.length} visible {contacts.length===1?'contact':'contacts'}</option>
  {contacts.map(c=><option key={c.key} value={c.key}>{c.pair.join(' / ')} · {c.key} · {c.gapMm.toFixed(3)} mm</option>)}</select></label>
  <svg role="img" aria-label="Coordinated floor overlay" viewBox={box.join(' ')} style={{display:'block',width:'100%',height:'clamp(240px,46vh,560px)',background:'#f8fafc'}}>
  {base&&<path stroke="#94a3b8" strokeWidth={unit*.3} fill="none" d={g.walls.map(([a,b])=>'M'+a.x+','+a.y+'L'+b.x+','+b.y).join('')}/>}
@@ -67,7 +68,8 @@ function Layers({g,answers=empty,generated,verified}:Props){
  {pins&&points.map((m,j)=><circle key={j} cx={m.point.x} cy={m.point.y} r={unit} strokeWidth={unit*.4} fill={m.mode==='block'?colors[i]:'white'}><title>{trade} · {m.code} · {m.handle}</title></circle>)}</g>)}
  {(target?[target]:contacts).map(c=><circle key={c.key} cx={c.point.x} cy={c.point.y} fill="transparent" stroke="#be123c" strokeWidth={unit*.6} r={unit*3} style={{cursor:'pointer'}} onClick={()=>focus(target?'':c.key)}><title>{c.key}</title></circle>)}
  </svg>
- <p role="status">{target?target.paths.join(' / ')+' · '+(target.review??'Check elevations and clearance.'):'All disciplines · '+coordinationStatus(summary)}</p>
+ <p role="status">{target?target.paths.join(' / ')+' · '+(target.review??'Check elevations and clearance.'):(missing.length>2?'Insufficient routes for a cross-discipline check.':(missing.length?'Partial coverage · ':'All disciplines · ')+coordinationStatus(summary))}</p>
+ {!!missing.length&&<p role="note">No route segments for {missing.join(', ')}. Verify source connections before relying on the conflict count.</p>}
  {summary.incomplete&&<p role="alert">{summary.reason} Results are partial.</p>}
  </section>
 }

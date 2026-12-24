@@ -63,7 +63,8 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
   await page.getByRole('link', { name: /Assigned project/ }).press('Enter');
   const main=page.getByRole('main');
   await expect(page.getByRole('link',{name:/Assigned project/})).toBeVisible();
-  await expect(main.getByRole('heading',{level:1,name:'Link a sheet to Floor 1',exact:true})).toBeVisible();
+  await expect(main.getByRole('heading',{level:1,name:'Building · Floor progress',exact:true})).toBeVisible();
+  await expect(main.getByRole('link',{name:'Next · Link a sheet to Floor 1',exact:true})).toBeVisible();
   const stack=main.getByRole('region',{name:'Floors'}).locator('tbody tr');
   await expect(stack).toHaveCount(11);
   await expect(stack.first()).toContainText('Floor 11');

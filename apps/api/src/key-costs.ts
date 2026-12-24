@@ -60,7 +60,7 @@ export async function readKeyDays(secret:string,start:number,end:number,kind:'co
   return days;
 }
 
-export async function reconcileKey(db:Database,secret=process.env.OPENAI_ADMIN_KEY?.trim(),request:Fetch=fetch,now=Date.now()){
+export async function reconcileKey(db:Database,secret=process.env.NODE_ENV==='test'||process.env.NODE_TEST_CONTEXT?undefined:process.env.OPENAI_ADMIN_KEY?.trim(),request:Fetch=fetch,now=Date.now()){
   const end=Math.floor(now/1000);
   if(!secret||end<=firstDay)return;
   await syncSource(db,secret,request,end,activeKey,firstDay);

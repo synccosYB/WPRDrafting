@@ -20,7 +20,9 @@ type Setup = {
   handedness: Handedness;
 };
 
-export const MM_PER_PDF_POINT = 25.4 / 72;
+// 25.4 mm / 72 points = 127 / 360. Divide last to avoid double rounding at the approval boundary.
+const printedScale = (ratio: number) => (127 * ratio) / 360;
+export const MM_PER_PDF_POINT = printedScale(1);
 
 export function quantizeMm(value: number): number {
   const hundredths = Math.round(Math.abs(value) * 100);
@@ -52,7 +54,7 @@ function calibrate(setup: Setup, scale: number, status: Calibration['status']): 
 }
 
 export function fromPrintedScale(setup: Setup, ratio: number, status: Calibration['status'] = 'unconfirmed'): Calibration {
-  return calibrate(setup, MM_PER_PDF_POINT * ratio, status);
+  return calibrate(setup, printedScale(ratio), status);
 }
 
 export function fromKnownDistance(setup: Setup, sheetEnd: Point, distanceMm: number): Calibration {

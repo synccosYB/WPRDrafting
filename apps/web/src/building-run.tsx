@@ -1,4 +1,3 @@
-import {SendForReview} from './generated-review.tsx';
 import {coordinationAppendix} from '../../../src/domain/coordination-appendix.ts';
 import {Takeoff} from './takeoff.tsx';
 import {planItems,summarize,takeoffPages,type Item} from '../../../src/domain/takeoff.ts';
@@ -10,6 +9,7 @@ import {coordinateVertical,riserDiagram,spanLine,type VerticalContext,type Verti
 import {useEffect,useRef,useState} from 'react';
 import {clarificationQueue,type Register} from '../../../src/domain/clarifications.ts';
 import {api,useLoad,useWrite} from './api.ts';
+import {SendForReview} from './generated-review.tsx';
 import {generateView,recover} from './generate-view.ts';
 import {buildingSources,describeDraft,floorLabel,sourceKey,type BuildingFloor,type ViewInfo} from '../../../src/domain/building-generation.ts';
 import {disciplines,type Sheet} from '../../../src/domain/architecture.ts';

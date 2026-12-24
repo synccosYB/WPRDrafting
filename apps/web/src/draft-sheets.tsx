@@ -22,7 +22,41 @@ import {preliminaryHtml,drawable,type DraftPackage} from '../../../src/domain/tr
 import {Icon} from './shell.tsx';
 
 type Level=ReturnType<typeof assemble>['levels'][number];
-function FloorCoverage({level}:{level:Level}){
+import {useWrite} from './api.ts';
+import {evidenceKey,evidenceProblem,type Evidence} from '../../../src/domain/evidence.ts';
+function EvidenceForm({level,path,register,update,base}:{level:Level;path:string;register:Register;update:(r:Register)=>void;base:Evidence}){
+ const writer=useWrite();
+ const key=evidenceKey(base);
+ const prior=register.answers[key];
+ const old=prior?.evidence;
+ const [first,setFirst]=useState(old?String(old.reading):'');
+ const [second,setSecond]=useState(old?String(old.check):'');
+ const [room,setRoom]=useState(old?.room??'');
+ const [ref,setRef]=useState(prior?.reference??'');
+ const evidence={...base,room,reading:Number(first),check:Number(second)};
+ const problem=!first.trim()||!second.trim()?'Enter both readings.':evidenceProblem(evidence,level);
+ const unchanged=old&&old.room===room&&old.reading===evidence.reading&&old.check===evidence.check&&ref.trim()===prior?.reference;
+ function submit(clear:boolean){
+ if(writer.busy||!register.canEdit||(!clear&&(problem||unchanged||!ref.trim())))return;
+ void writer.run<Register>(path+'/clarifications',{source:register.source,version:register.version,question:key,decision:clear?null:{xMm:0,yMm:0,zMm:0,reference:ref.trim(),evidence}},update);
+ }
+ const label=base.kind==='ownership'?'Symbol center offset':base.kind==='elevation'?'Finished floor elevation':'Edge length';
+ return <fieldset disabled={!register.canEdit||writer.busy} style={{minWidth:0,display:'grid',gap:8}}>
+ <legend>{prior?'Recorded · '+prior.reference:'Awaiting evidence'}</legend>
+ {base.kind==='ownership'&&<label>Proposed room<select style={{width:'100%'}} value={room} onChange={e=>setRoom(e.target.value)}><option value="">Choose room</option>{level.spaces.filter(r=>!r.kind&&r.outline.length).map(r=><option key={r.handles[0]} value={r.handles[0]}>{r.name} · {r.handles[0]}</option>)}</select></label>}
+ <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,175px),1fr))',gap:8}}>
+ {([ [label,first,setFirst],['Independent check',second,setSecond] ] as const).map(([name,value,set])=><label key={name}>{name} (mm)<input style={{width:'100%'}} type="number" step="any" value={value} onChange={e=>set(e.target.value)}/></label>)}
+ </div>
+ <label>Source and independent reference<input style={{width:'100%'}} maxLength={500} value={ref} onChange={e=>setRef(e.target.value)}/></label>
+ <small role="status">{problem||(!ref.trim()?'Identify both sources.':unchanged?'Evidence saved.':'Within 2 mm.')} Engineering holds remain in effect.</small>
+ <button type="button" disabled={!!problem||!ref.trim()||!!unchanged} onClick={()=>submit(false)}>{prior?'Update evidence':'Save evidence'}</button>
+ {prior&&<button type="button" onClick={()=>submit(true)}>Reopen clarification</button>}
+ {writer.error&&<p role="alert">{writer.error}</p>}
+ </fieldset>
+}
+function FloorCoverage({level,path,register,update}:{level:Level;path:string;register:Register;update:(r:Register)=>void}){
+ const [edge,choose]=useState(0);
+
   const [selected,select]=useState('');
  const [symbol,pick]=useState('');
   const {coverage:c,spaces,assignments}=level;
@@ -36,7 +70,10 @@ function FloorCoverage({level}:{level:Level}){
  const target=issues.find(m=>m.handle===symbol);
  const owner=target&&byHandle.get(target.handle)?.owner;
  const active=rooms.find(r=>r.handles[0]===(target?owner:selected));
-  const points=target?[...(active?.outline??g.walls.flat()),target.point]:active?.outline??g.walls.flat();
+  const index=active&&edge<active.outline.length?edge:0;
+ const aPoint=active?.outline[index],bPoint=active?.outline[(index+1)%active.outline.length];
+ const base:Evidence={kind:target?'ownership':active?'boundary':'elevation',handle:target?.handle??active?.handles[0]??'floor',edge:target?0:index,room:'',reading:0,check:0};
+ const points=target?[...(active?.outline??g.walls.flat()),target.point]:active?.outline??g.walls.flat();
   const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
   const x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y;
   const pad=Math.max(w,h,1)*.04;
@@ -54,7 +91,7 @@ function FloorCoverage({level}:{level:Level}){
  {flagged.map(r=><option key={'r'+r.handles[0]} value={'r'+r.handles[0]}>{r.name} · {r.handles[0]} · {r.flags.join(', ')||'Verify room use'}</option>)}
  </select></label>
  <p role="status">{target?target.code+' '+symbol+' · '+(owner?'Check proposed room '+owner:'Identify the enclosing room')+'. Compare the circled center with wall faces on the source plan.':active?active.name+' · '+(active.flags.join(' · ')||'Check the room use and perimeter')+'. Verify the highlighted outline against the source plan.':'Select an issue or a marked location to inspect it.'}</p>
- <small>Inspection only · Keep unresolved items on hold until independently verified within 2 mm.</small>
+ <small>Keep unresolved items on hold until independently verified within 2 mm.</small>
  </section>
  <label>Inspect room <select style={{maxWidth:'100%'}} value={selected} onChange={e=>{pick('');select(e.target.value);}}>
       <option value="">Whole floor</option>
@@ -75,12 +112,19 @@ function FloorCoverage({level}:{level:Level}){
           {ok?<circle r={pad/7} fill="#164e63"/>:<path d={'M-'+pad/5+',0h'+2*pad/5+'M0,-'+pad/5+'v'+2*pad/5} stroke="#be123c" strokeWidth={pad/9}/>}
         </g>;
       })}
-     {target&&<circle cx={target.point.x} cy={target.point.y} r={pad*.78} fill="none" stroke="#be123c" strokeWidth={pad/6} pointerEvents="none"/>}
+     {!target&&aPoint&&bPoint&&<line x1={aPoint.x} y1={aPoint.y} x2={bPoint.x} y2={bPoint.y} stroke="#be123c" strokeWidth={pad/5} pointerEvents="none"/>}
+ {target&&<circle cx={target.point.x} cy={target.point.y} r={pad*.78} fill="none" stroke="#be123c" strokeWidth={pad/6} pointerEvents="none"/>}
  </svg>
     <small>Blue rooms · Teal reconstructed · Orange boundary review · Dots assigned · Red crosses need review</small>
     {active&&<p>{active.recovered?'Confirm room use. ':''}{active.flags.join(' · ')} {assigned.map(a=>a.code+' '+a.handle+(a.held?' (check)':'')).join(' · ')||'No CAD objects assigned.'}</p>}
     {!!(c.unassigned+c.review)&&<p>Check symbol centers and wall faces in the source drawing before accepting room assignments.</p>}
-  </details>;
+  <details key={base.kind+base.handle} open>
+ <summary>Clarify {target?'fixture ownership':active?'boundary and measurement':'floor elevation'} · {target?.code??active?.name??level.title}</summary>
+ {active&&!target&&<label>Highlighted edge<select style={{width:'100%'}} value={index} onChange={e=>choose(Number(e.target.value))}>{active.outline.map((a,i)=>{const b=active.outline[(i+1)%active.outline.length]!;return <option key={i} value={i}>Edge {i+1} · {(Math.hypot(a.x-b.x,a.y-b.y)*g.mmPerPoint).toFixed(2)} mm</option>})}</select></label>}
+ {!register.canEdit&&<p>Reviewer access required.</p>}
+ <EvidenceForm key={evidenceKey(base)+register.version} {...{path,level,register,update,base}}/>
+ </details>
+ </details>;
 }
 
 const svgUrl=(svg:string)=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
@@ -218,7 +262,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
     {error&&blocked&&!!(failed.length+unknown.length)&&<details><summary>Review dimension holds</summary>
       {[...failed,...unknown].map((c,i)=><p key={i}>CAD {c.handle} · {c.label} · {c.delta===null?'Unreadable':c.delta.toFixed(3)+' mm difference'}</p>)}
     </details>}
-    {<FloorCoverage key={level.id} level={level}/>}
+    {<FloorCoverage key={level.id} level={level} path={path} register={primary?answers:{...answers,canEdit:false}} update={next=>{if(next.version!==version)supplied.current=next.version;save(next);remember(next);}}/>}
     {set?.recognition&&viewport&&drawable(geometry)&&<>
       <SymbolReview path={path} viewport={viewport} data={set.recognition} g={geometry} canEdit={answers.canEdit}
         refresh={()=>{finish(undefined);retry(n=>n+1)}}/>

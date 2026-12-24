@@ -1,3 +1,4 @@
+import {evidenceKey,evidenceProblem} from '../../../src/domain/evidence.ts';
 import {coordinationAppendix} from '../../../src/domain/coordination-appendix.ts';
 import {coordinatedBuilding} from '../../../src/domain/coordination.ts';
 import {coordinateVertical,spanLine,verticalContext,type VerticalInput} from '../../../src/domain/vertical-services.ts';
@@ -631,7 +632,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
         z.object({action:z.literal('submit'),wall:z.string().min(1).max(128),xMm:mm,yMm:mm,zMm:mm,reference:z.string().trim().min(1).max(500)}).strict(),
         z.object({action:z.enum(['approve','reject']),engineer:z.string().trim().min(1).max(160),reason:z.string().trim().min(1).max(500)}).strict(),
       ]).optional(),
-      decision:z.object({xMm:mm,yMm:mm,zMm:mm,reference:z.string().trim().min(1).max(500)}).strict().nullable()}),request);
+      decision:z.object({evidence:z.object({kind:z.enum(["boundary","ownership","elevation"]),handle:z.string().min(1).max(128),edge:z.number().int().nonnegative(),room:z.string().max(128),reading:mm,check:mm}).strict().optional(),xMm:mm,yMm:mm,zMm:mm,reference:z.string().trim().min(1).max(500)}).strict().nullable()}),request);
     const context=await loadArchitecture(request,true);
     const {actor,canEdit,geometry,scope,source,projectId,sheetId}=context;
     if(!geometry||source!==input.source)throw new RequestError(409,'Source changed. Rescan the DWG.');
@@ -647,7 +648,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
           const same=r?(r.action==='submit'
             ? d?.opening?.state==='pending'&&d.opening.wall===r.wall&&d.xMm===r.xMm&&d.yMm===r.yMm&&d.zMm===r.zMm&&d.reference===r.reference
             : d?.opening?.state===(r.action==='approve'?'approved':'rejected')&&d.opening.engineer===r.engineer&&d.opening.reason===r.reason)
-            : !d?.opening&&d?.xMm===input.decision?.xMm&&d?.yMm===input.decision?.yMm&&d?.zMm===input.decision?.zMm&&d?.reference===input.decision?.reference;
+            : isDeepStrictEqual(d?.evidence,input.decision?.evidence)&&!d?.opening&&d?.xMm===input.decision?.xMm&&d?.yMm===input.decision?.yMm&&d?.zMm===input.decision?.zMm&&d?.reference===input.decision?.reference;
           if(same)return current;
         }
         throw new RequestError(409,'Another reviewer saved changes. Rescan before editing.');
@@ -661,10 +662,21 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
         const studies=await savedStudies(projectId,sheetId,source,tx);
         model={...geometry,marks:designFloor(level,geometry,studies).marks};
       }
-      const prompt=questions(model,current.answers).find(q=>q.key===input.question);
+      const isEvidence=input.question.startsWith('evidence/');
+ if(isEvidence!==!!input.decision?.evidence&&input.decision||isEvidence&&input.review)throw new RequestError(422,'Invalid clarification.');
+ if(input.decision?.evidence){
+ const e=input.decision.evidence;
+ if(input.question!==evidenceKey(e)||input.decision.xMm||input.decision.yMm||input.decision.zMm)throw new RequestError(422,'Invalid evidence target.');
+ const grids=await roomGrids(tx,projectId,sheetId);
+ const titles=[geometry,...context.additional.map(v=>v.geometry)].map(g=>g.title??'');
+ const floor=assemble([{...assess(context.sheet,context.hits),geometry,grids:viewGrids(grids,titles,0)}]).levels[0]!;
+ const issue=evidenceProblem(e,floor);
+ if(issue)throw new RequestError(422,issue);
+ }
+ const prompt=isEvidence?undefined:questions(model,current.answers).find(q=>q.key===input.question);
       const reopening=!input.review&&!input.decision&&existing;
-      if(!prompt&&!reopening)throw new RequestError(409,'This route no longer needs an answer. Reopen an existing decision before changing it.');
-      const error=input.decision&&validateDecision(prompt!,input.decision,model);
+      if(!prompt&&!reopening&&!isEvidence)throw new RequestError(409,'This route no longer needs an answer. Reopen an existing decision before changing it.');
+      const error=!isEvidence&&input.decision&&validateDecision(prompt!,input.decision,model);
       if(error)throw new RequestError(422,error);
       if(existing?.opening&&input.decision)throw new RequestError(409,'Reopen the crossing before changing it.');
       const decision=input.review?openingDecision(prompt!,model,existing,actor.id,input.review):input.decision;
@@ -677,7 +689,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     // Resume only an already started primary viewport after committing the
     // answer. A generation failure cannot roll back or duplicate the decision.
     const viewport=geometry.viewport;
-    if(viewport&&updated.version>input.version){
+    if(!input.question.startsWith("evidence/")&&viewport&&updated.version>input.version){
       try{
         const [started]=await db.select({id:draftRuns.sheetId}).from(draftRuns)
           .where(and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,viewport)));

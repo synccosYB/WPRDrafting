@@ -6,7 +6,7 @@ export type Opening={
   wall:string;submittedBy:string;state:'pending'|'approved'|'rejected';
   reviewedBy?:string;engineer?:string;reason?:string;
 };
-export type Decision={opening?:Opening;xMm:number;yMm:number;zMm:number;reference:string};
+export type Decision={evidence?:import("./evidence.ts").Evidence;opening?:Opening;xMm:number;yMm:number;zMm:number;reference:string};
 export type Answers=Record<string,Decision>;
 export const inletKey=(trade:string,h:string)=>trade+'/inlet/'+h;
 export const sourceKey=(service:string,h:string)=>service+'/source/'+h;

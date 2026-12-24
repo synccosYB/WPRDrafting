@@ -16,7 +16,7 @@ export function Clarifications({path,g,prompts,register,onSave,guided=false}:{gu
   if(!q)return null;
   const answer=register.answers[q.key];
   const answered=prompts.filter(p=>{
-    const d=register.answers[p.key];
+    const d=p.staleSource?undefined:register.answers[p.key];
     return d&&(!d.opening||d.opening.state==='approved');
   }).length;
   const pending=Object.values(register.answers).filter(d=>d.opening?.state==='pending').length;
@@ -35,7 +35,7 @@ export function Clarifications({path,g,prompts,register,onSave,guided=false}:{gu
     <p>Answers update review drawings only. Independent 2 mm checks and engineering approval remain required.</p>
     <label className="form-field">Question
       <select style={{maxWidth:"100%"}} value={q.key} disabled={writer.busy} onChange={e=>{setSelected(e.target.value);fail('');notify('');writer.clearError();}}>
-        {prompts.map(p=><option key={p.key} value={p.key}>{register.answers[p.key]?.opening?.state??(register.answers[p.key]?'Answered':'Open')} · {p.trade} · {p.title}</option>)}
+        {prompts.map(p=><option key={p.key} value={p.key}>{p.staleSource?'Reconfirm':register.answers[p.key]?.opening?.state??(register.answers[p.key]?'Answered':'Open')} · {p.trade} · {p.title}</option>)}
       </select>
     </label>
     <p><strong>{q.title}</strong> {q.paths.length} affected paths · {q.paths.join(', ')}</p>

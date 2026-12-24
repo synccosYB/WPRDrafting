@@ -6,14 +6,14 @@ import {gridToleranceMm} from './grid-alignment.ts';
 
 export type DecisionEvent={version:number;key:string;action:string;at:string};
 export type Register={history?:DecisionEvent[];actorId?:string;source:string;version:number;answers:Answers;canEdit:boolean};
-export type Question={sources?:{handle:string;point:XY}[];key:string;trade:string;title:string;origin:XY;paths:string[];walls:string[]};
+export type Question={staleSource?:boolean;sources?:{handle:string;point:XY}[];key:string;trade:string;title:string;origin:XY;paths:string[];walls:string[]};
 export function questions(g:Geometry,answers:Answers={},sheets=trades.map(trade=>({trade,networks:routeNetworks(g,trade,answers)}))){
   const result=new Map<string,Question>();
   for(const {trade,networks} of sheets)for(const {id,route} of networks){
     const prefix=id===trade?'':route.name+' · ';
     for(const a of route.assignments){
       result.set(a.key,{key:a.key,trade,title:prefix+'Which '+a.supply+' serves '+a.handle+'?',
-        origin:a.origin,sources:a.roots,paths:[a.handle],walls:[]});
+        staleSource:!!answers[a.key]&&!route.applied.includes(a.key),origin:a.origin,sources:a.roots,paths:[a.handle],walls:[]});
     }
     for(const b of route.branches){
       const path=b.from+' → '+b.to;
@@ -52,7 +52,7 @@ export function clarificationQueue(active:Question[],register:Register){
       if(opening.submittedBy===register.actorId||!register.canEdit)waiting.push(q);
       else ask.push(q);
     }else if(opening?.state==='rejected')ask.push(q);
-    else if(decision)answered++;
+    else if(q.staleSource)ask.push(q);else if(decision)answered++;
     else if(q.key.includes('/entry/')&&!q.walls.length)blocked.push(q);
     else ask.push(q);
   }

@@ -81,3 +81,42 @@ test('simulation keeps a sealed wall on hold and cannot replace an accepted entr
   assert.deepEqual(actual,proposeRoutes(g,'FP',saved));
   assert.ok(actual.branches[0]!.points.some(p=>p.x===50&&p.y===50));
 });
+
+import {routeNetworks,selectedSource,sourceKey} from './trade-routing.ts';
+import {sourceConnections} from './service-trace.ts';
+test('source binding rejects duplicate identities even at separate insertions',()=>{
+ const g=fixture('E','PN');
+ g.marks[1]!.handle='H0';
+ assert.equal(selectedSource(g.marks,g.marks[0]!.point,g.mmPerPoint),undefined);
+});
+test('a sole surviving source cannot hijack a prior assignment outside 2 mm',()=>{
+ const g=fixture('E','LT');
+ g.marks[0]!.code='PN';
+ const key=sourceKey('E','H1');
+ const route=(xMm:number)=>proposeRoutes(g,'E',{[key]:{xMm,yMm:0,zMm:0,reference:'QA'}});
+ assert.equal(route(2).branches.length,1);
+ const stale=route(2.001);
+ assert.equal(stale.branches.length,0);
+ assert.equal(stale.assignments[0]?.key,key);
+ assert.ok(stale.holds.some(h=>h.includes('Reconfirm')));
+});
+test('terminal traces require upstream equipment and distinguish proposals',()=>{
+ const g=fixture('E','LT');
+ g.marks[0]!.code='PN';
+ const read=()=>sourceConnections(g,{},[{trade:'E',networks:routeNetworks(g,'E')}]).find(r=>r.service==='E')!;
+ assert.match(read().issues.join(' '),/transformer/);
+ g.marks.push({...g.marks[0]!,point:{x:-100,y:0},handle:'T',code:'XF',design:true,mode:'concept'});
+ assert.equal(read().chain,'PN H0 → XF T');
+ assert.equal(read().proposed,true);
+});
+import {questions,clarificationQueue} from './clarifications.ts';
+test('stale connections return to the clarification queue exactly once',()=>{
+ const g=fixture('E','LT');
+ g.marks[0]!.code='PN';
+ const key=sourceKey('E','H1');
+ const answers={[key]:{xMm:10,yMm:0,zMm:0,reference:'QA'}};
+ const prompts=questions(g,answers);
+ const q=clarificationQueue([...prompts,...prompts],{answers,canEdit:true,version:1,source:'qa'});
+ assert.equal(q.ready.filter(p=>p.key===key&&p.staleSource).length,1);
+ assert.equal(q.answered,0);
+});

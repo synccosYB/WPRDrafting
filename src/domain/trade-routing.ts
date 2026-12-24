@@ -12,7 +12,7 @@ export const inletKey=(trade:string,h:string)=>trade+'/inlet/'+h;
 export const sourceKey=(service:string,h:string)=>service+'/source/'+h;
 export function selectedSource(roots:{point:XY;handle:string}[],p:XY,scale:number){
   const matches=roots.filter(r=>Math.hypot(p.x-r.point.x,p.y-r.point.y)*scale<=gridToleranceMm);
-  return matches.length===1?matches[0]!.handle:undefined;
+  return matches.length===1&&roots.filter(r=>r.handle===matches[0]!.handle).length===1?matches[0]!.handle:undefined;
 }
 export const entryKey=(trade:string,a:string,b:string)=>trade+'/entry/'+a+'/'+b;
 export type PreviewPoints=Record<string,Pick<Decision,'xMm'|'yMm'>>;
@@ -312,11 +312,18 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
   const skipped=marks.filter(m=>!targets.includes(m)&&!roots.includes(m)).map(m=>m.handle);
   if(system.review)holds.push(system.review+'.');
   const inferredSwitches=new Set<string>();
+ const stale=new Set<string>();
   const oversized=targets.length>250||targets.length*g.walls.length>3000000||targets.length*roots.length>20000;
   if(oversized){
     holds.push('Too many candidates for interactive routing. Split the layout.');
   }else{
     const remaining=new Set(targets);
+ if(roots.length===1)for(const m of targets){
+ const key=sourceKey(service,m.handle),saved=answers[key];
+ if(!saved)continue;
+ if(selectedSource(roots,atPoint(saved,g),g.mmPerPoint))applied.add(key);
+ else{remaining.delete(m);stale.add(m.handle);holds.push('Reconfirm '+system.supply+' for '+m.handle+' after source movement.')}
+ }
     const tree=roots.slice();
     const assigned=new Map<Terminal,string>();
 
@@ -424,8 +431,8 @@ export function proposeRoutes(g:Geometry,trade:string,answers:Answers={},preview
 
   if(suggested.size)holds.push('SIMULATION ONLY - unconfirmed points and entries.');
   if(applied.size)holds.push("Reviewer inputs applied. Check elevations and independent 2 mm controls before sign-off.");
-  const assignments=roots.length>1&&!oversized?
-    targets.filter(m=>!inferredSwitches.has(m.handle)).map(m=>({key:sourceKey(service,m.handle),origin:m.point,handle:m.handle,
+  const assignments=(roots.length>1||stale.size>0)&&!oversized?
+    targets.filter(m=>(roots.length>1||stale.has(m.handle))&&!inferredSwitches.has(m.handle)).map(m=>({key:sourceKey(service,m.handle),origin:m.point,handle:m.handle,
       supply:system.supply,roots:roots.map(({handle,point})=>({handle,point}))})):[];
   const result={assignments,suggested:[...suggested],applied:[...applied],name:system.name,branches,holds,skipped,omitted,conflicts,approved:false as const};
   if(service==="P"&&suggested.size)kitchenBranches(result,g,points=>inspect(points,g.walls)?.length===0&&proximity(points,g)===undefined);

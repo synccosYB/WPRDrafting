@@ -369,7 +369,7 @@ app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=
     return {...header,recognition:report,recognizedMarks:proposal!.marks,design:proposal!.design,drawings,studies,schedule:sizingSchedule(level,drawings,studies)};
   }
   function packageFingerprint(source:string,{view,revision,studies,proposal,prepared}:Pick<Awaited<ReturnType<typeof prepareView>>,'view'|'revision'|'studies'|'proposal'|'prepared'>){
-    return hashText(JSON.stringify(['four-trades-v33',source,view,revision,studies,proposal,prepared.coordination,prepared.controls]));
+    return hashText(JSON.stringify([prepared.activeQuestions.some(q=>q.staleSource)?'four-trades-v34':'four-trades-v33',source,view,revision,studies,proposal,prepared.coordination,prepared.controls]));
   }
   app.post('/api/projects/:projectId/drawing-package',async(request,reply)=>{
     const {projectId}=readInput(projectParams,request.params);

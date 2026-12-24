@@ -74,3 +74,12 @@ body { overflow: hidden; }
   .projectbar { padding-inline: 16px; }
   .projectbar nav { margin-inline: -16px; padding-inline: 16px; gap: 20px; }
 }
+
+.workflow-next {max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto;min-height:40px;text-align:center}
+.selection-note {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 12px;overflow-wrap:anywhere;font-size:14px}
+@media(max-width:760px){
+ .projectbar nav {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:0;padding:0;gap:2px;overflow:visible}
+ .projectbar nav a {font-size:13px;line-height:1.15;justify-content:center;text-align:center;white-space:normal;overflow-wrap:anywhere;min-width:0;height:auto;min-height:48px}
+ .projectbar nav a[aria-current] {background:#eef5ff;border-color:#1856ab}
+ .building .page-head .actions {flex-wrap:wrap;min-width:0;max-width:100%}
+}

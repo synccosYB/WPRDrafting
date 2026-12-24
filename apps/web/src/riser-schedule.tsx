@@ -17,7 +17,7 @@ export function ScheduleView({projectId,version}:{projectId:string;version?:numb
  const runs=(r:Row)=>r.floors.length>1?r.floors[0]!.floor+' to '+r.floors.at(-1)!.floor:r.floors[0]?.floor??'';
  return <>
  <div className="page-head"><div>{page?<h1>Riser schedule</h1>:null}
-   <p>{s.rows.length?<><strong>{risers} {risers===1?'riser serves':'risers serve'} {fixtures} {fixtures===1?'fixture':'fixtures'}.</strong> Hot water return is left out of the totals.</>:'No risers are saved yet. Add them in the drawing editor.'} <span className="scheduleVersion">Riser draft version {s.version}</span></p></div>
+   <p>{s.rows.length?<><strong>{risers} {risers===1?'riser serves':'risers serve'} {fixtures} {fixtures===1?'fixture':'fixtures'}.</strong> Hot water return is left out of the totals.</>:<>No risers saved. <a href={'/projects/'+projectId}>Choose a floor</a>, open its drawing and add risers.</>} <span className="scheduleVersion">Riser draft version {s.version}</span></p></div>
    <div className="actions">{page&&<button className="secondary" onClick={state.reload}>Refresh</button>}
      <HtmlDownload url={'/api'+path+params+'pdf'}/>
      <a className="button-link secondary-link" aria-label="Download schedule PDF" href={'/api'+path+params+'pdf'}>PDF</a><a className="primary-link" aria-label="Download Excel schedule" href={'/api'+path+params+'xlsx'}>Excel</a></div></div>

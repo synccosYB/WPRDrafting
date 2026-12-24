@@ -26,18 +26,23 @@ type Level=ReturnType<typeof assemble>['levels'][number];
 import {engineeringReview} from '../../../src/domain/engineering-review.ts';
 function QualityReview({set}:{set:DraftPackage}){
  const audit=useMemo(()=>engineeringReview(set),[set]);
+ const [filter,search]=useState('');
  const quality=audit.groups.find(g=>g.name==='Drawing quality');
- return <details className="panel" style={{overflowWrap:'anywhere'}}>
+ const query=filter.trim().toLowerCase();
+ const groups=[...(quality?[quality]:[]),...audit.groups.filter(g=>g!==quality)].map(g=>query?{...g,details:g.details.filter(d=>(g.name+' '+d).toLowerCase().includes(query))}:g).filter(g=>g.details.length);
+ return <details className="panel"  style={{overflowWrap:'anywhere'}}>
  <summary>Construction drawing QC · {quality?.details.length??0} drawing flags · {audit.count} total review items</summary>
  <p>Revision {set.revision} · {set.checked} checkpoints · maximum error {set.maxError.toFixed(3)} mm · 2 mm limit</p>
  <p>Next · {quality?.details[0]??audit.next}</p>
  <small>Check suspected label overlaps visually. Review only · Approval and engineering holds remain in effect.</small>
- {[...(quality?[quality]:[]),...audit.groups.filter(g=>g!==quality)].map(g=><QualityGroup key={g.name} group={g}/>)}
+ {!!audit.count&&<label className="form-field">Find a review item<input type="search" value={filter} placeholder="Room, discipline, tag or issue" onChange={e=>search(e.target.value)}/></label>}
+ {query&&<p role="status">{groups.reduce((sum,g)=>sum+g.details.length,0)} of {audit.count} match · <button className="text" type="button" onClick={()=>search('')}>Clear search</button></p>}
+ {groups.map((g,i)=><QualityGroup key={g.name+':'+query} group={g} expanded={!!query||i===0}/>)}
  </details>
 }
-function QualityGroup({group}:{group:{name:string;details:string[]}}){
+function QualityGroup({group,expanded}:{expanded:boolean;group:{name:string;details:string[]}}){
  const [limit,show]=useState(12);
- return <details><summary>{group.name} · {group.details.length}</summary>
+ return <details open={expanded}><summary>{group.name} · {group.details.length}</summary>
  <ol>{group.details.slice(0,limit).map(d=><li key={d}>{d}</li>)}</ol>
  {group.details.length>limit&&<button type="button" onClick={()=>show(limit+12)}>Show more checks</button>}</details>
 }
@@ -281,7 +286,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
     {error&&blocked&&!!(failed.length+unknown.length)&&<details><summary>Review dimension holds</summary>
       {[...failed,...unknown].map((c,i)=><p key={i}>CAD {c.handle} · {c.label} · {c.delta===null?'Unreadable':c.delta.toFixed(3)+' mm difference'}</p>)}
     </details>}
- {set&&<QualityReview set={set}/>}
+ {set&&<QualityReview key={level.id+':'+version} set={set}/>}
  {drawable(geometry)&&<Overlay key={level.id+":"+version+":"+Boolean(set)} g={geometry} answers={primary?answers.answers:undefined} generated={!!set} verified={level.checksOk&&!!level.floorTransform}/>}
     {<FloorCoverage key={level.id} level={level} path={path} register={primary?answers:{...answers,canEdit:false}} update={next=>{if(next.version!==version)supplied.current=next.version;save(next);remember(next);}}/>}
     {set?.recognition&&viewport&&drawable(geometry)&&<>

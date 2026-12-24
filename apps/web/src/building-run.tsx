@@ -216,7 +216,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
   const count=rows.reduce((n,r)=>n+(r.result?.count??0),0);
   const holds=rows.filter(r=>!r.result||r.result.missing.length).length;
   const questions=rows.reduce((n,r)=>n+(r.questions??0),0);
-  const status=progress?progress+' · '+elapsed+'s elapsed':'';
+  const status=progress?progress+' · '+elapsed+'s elapsed · Keep this page open.':'';
   const label=progress?'Building progress':count?'Generated drawings':'Generation blocked';
   return <section className="drafts panel" aria-label="Building generation" style={{overflowWrap:'anywhere',marginBottom:12}}>
     <div className="drafts-head"><h2>All floors · four disciplines</h2>
@@ -233,7 +233,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
     }}/>}
     <small>Proposes missing devices and connections from enclosed DWG spaces. Review orange concepts before use. For drawing reviewers, new unmatched symbols use billable AI recognition. Saved matches are reused.</small>
     <p>{sources.length} DWG layouts · {disciplines.join(' · ')}{duplicates?' · '+duplicates+' duplicate uploads grouped':''}</p>
-    <p role="status">{status||(!sources.length?'No qualifying DWG yet. Open generation to see setup steps.':!rows.length?'Keep this page open during generation.':'Last run · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
+    <p role="status">{status||(!sources.length?'No qualifying DWG yet. Open generation to see setup steps.':!rows.length?'Review measurements before generating the building.':'Last run · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
     <dialog className="building-results" ref={dialog} aria-label="Building progress and drawings">
       <div className="drafts-head"><h2>{label}</h2>
         {download&&<a className="button-link" download="WPR-building-preliminary.html" href={download}>Download {count} sheets</a>}

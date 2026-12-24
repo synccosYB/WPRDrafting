@@ -34,9 +34,9 @@ export function BuildingPage({details,actor}:{details:ProjectDetails;actor:Accou
   const aligned=risers.state?.floors.filter(f=>f.aligned).length;
   return <main id="main-content" className="building">
       <div className="page-head"><div>
-        <h1>{floors.length?step.text:'Add the plans to start'}</h1>
-        <p>{floors.length?<>{ready} of {count(floors.length,'floor')} ready to draw. {approved} approved.</>:'Upload the architect’s PDF or DWG, then turn its sheets into floors.'}</p></div>
-        <div className="actions">{!floors.length&&<a className="button-link primary" href={base+'/plans'}><Icon k="upload"/>Add plans</a>}
+        <h1>Building · Floor progress</h1>
+        <p>{floors.length?<>{ready} of {count(floors.length,'floor')} ready to draw · {floors.filter(f=>f.number).length} with saved revisions · {approved} approved.</>:'Upload the architect’s PDF or DWG, then turn its sheets into floors.'}</p></div>
+        <div className="actions">{!!floors.length&&<a className="button-link primary workflow-next" href={step.href}>Next · {step.text}</a>}{!floors.length&&<a className="button-link primary" href={base+'/plans'}><Icon k="upload"/>Add plans</a>}
           <button onClick={()=>newFloor.current?.showModal()}><Icon k="plus"/>New floor</button></div></div>
     <div className="building-launch"><BuildingLauncher projectId={project.id} floors={order}/></div>
     <section aria-label="Floors" className="building-floors">

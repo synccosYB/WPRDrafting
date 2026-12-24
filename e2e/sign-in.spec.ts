@@ -87,6 +87,8 @@ test('drafter signs in and opens only an assigned project', async ({ page }) => 
     expect(await page.evaluate(()=>document.documentElement.scrollHeight-innerHeight)).toBeLessThanOrEqual(0);
   }
   // Only the content scrolls: the last floor is reachable and the project row has not moved.
+  // The web fonts change the width of the project name, so measure once they are in.
+  await page.evaluate(()=>document.fonts.ready.then(()=>undefined));
   const bar=await sections.boundingBox();
   await stack.first().hover();
   await page.mouse.wheel(0,2000);

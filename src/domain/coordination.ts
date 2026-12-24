@@ -73,13 +73,17 @@ export function coordinatedBuilding(snapshot: SavedBuildingSnapshot, record: Coo
   }
   const known = new Map(snapshot.floors.flatMap(f=>f.objects.map(o=>[o.key,o] as const)));
   const assigned=new Set<string>();
-  for(const e of draft.elevations) {
-    for(const measurement of [...e.vertices,...(e.envelope?.padding??[])]){
-      const ref=measurement.source.trim().toLowerCase();
+  function reserve(measurement:Evidence){
+    for(const value of [measurement.source,measurement.checkSource]){
+      const ref=value.trim().toLowerCase();
       if(!ref.includes(' · annotation '))continue;
       if(assigned.has(ref))throw new RangeError('This plan annotation was already assigned. Check its object and vertex.');
       assigned.add(ref);
     }
+  }
+  for(const d of draft.datums)reserve(d.evidence);
+  for(const e of draft.elevations) {
+    for(const measurement of [...e.vertices,...(e.envelope?.padding??[])])reserve(measurement);
     const o=known.get(e.key);
     if(!o?.points?.length || !datums.has(o.floorId)) throw new RangeError('Object needs a registered floor and verified floor datum first.');
     if(e.vertices.length!==o.points.length) throw new RangeError('Verify every saved vertex; the vertex count must match.');

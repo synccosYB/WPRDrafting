@@ -26,7 +26,7 @@ export function levelNote(text:string){
 }
 export type Annotation={confidence?:number;preview?:string;text:string;ref:string;x?:number;y?:number};
 export type Dimension={ref:string;mm:number;error:number|null};
-export type PlanRead={ocr?:string;source:string;revision:number;calibration:number;notes:Annotation[];dimensions:Dimension[]};
+export type PlanRead={previewHash?:string;sheetNumber?:string;pin?:string;peers?:{id:string;title:string}[];sheetTitle?:string;ocr?:string;source:string;revision:number;calibration:number;notes:Annotation[];dimensions:Dimension[]};
 export function pdfDimensions(notes:Annotation[],lines:PlanLine[],scale:number){
   const result:Dimension[]=[];
   const seen=new Set<string>();
@@ -107,4 +107,47 @@ export function sameEvidence(a:string,b:string){
   const normalize=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
   const hash=(s:string):string[]=>s.toLowerCase().match(/[a-f0-9]{64}/g)??[];
   return normalize(a)===normalize(b)||hash(a).some(h=>hash(b).includes(h));
+}
+
+type Found={sheetNumber?:string;previewHash?:string;key?:string;field:string;mm:number;note:Annotation;source:string;title:string};
+export function crossSheet(model:CoordinatedBuilding,floorId:string,plans:PlanRead[]){
+  const groups=new Map<string,Found[]>(),unclear=new Set<string>(),blocked=new Set<string>();
+  const identity=(key:string|undefined,field:string)=>JSON.stringify([key,field]);
+  for(const plan of plans){
+    const review=inspectMeasurements(model,floorId,plan);
+    if(!review)return [];
+    for(const a of review.ambiguous){
+      if(a.keys.length>1)for(const key of a.keys)blocked.add(identity(key,a.field));
+      else if(a.keys.length===1||a.field==='Absolute Z')unclear.add(identity(a.keys[0],a.field));
+    }
+    for(const match of review.matches){
+      const id=identity(match.key,match.field);
+      if(match.conflict||!match.unique)blocked.add(id);
+      const list=groups.get(id)??[];
+      for(const row of match.rows){
+        if(list.some(x=>x.source===plan.source&&x.note.ref===row.note.ref&&x.mm===row.mm))continue;
+        list.push({...row,previewHash:plan.previewHash,sheetNumber:plan.sheetNumber,source:plan.source,title:plan.sheetTitle??plan.source});
+        if(row.note.confidence!==undefined)unclear.add(id);
+      }
+      groups.set(id,list);
+    }
+  }
+  return [...groups].map(([id,list])=>{
+    const {key,field}=list[0]!;
+    const spread=Math.max(...list.map(r=>r.mm))-Math.min(...list.map(r=>r.mm));
+    const conflict=spread>band||blocked.has(id);
+    const trusted=list.filter(r=>r.note.confidence===undefined||r.note.confidence>=90)
+      .sort((a,b)=>(b.note.confidence??101)-(a.note.confidence??101));
+    const first=trusted[0];
+    const second=first&&trusted.find(r=>!sameEvidence(first.source,r.source)&&
+      (!first.previewHash||first.previewHash!==r.previewHash)&&
+      (!first.sheetNumber||first.sheetNumber!==r.sheetNumber)&&
+      (first.note.confidence===undefined||r.note.confidence===undefined));
+    const proof=!conflict&&first&&second?{
+      valueMm:first.mm,checkMm:second.mm,
+      source:first.source+' · annotation '+first.note.ref,
+      checkSource:second.source+' · annotation '+second.note.ref
+    }:undefined;
+    return {key,field,proof,conflict,spread,list,ocr:unclear.has(id)};
+  });
 }

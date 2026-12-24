@@ -1,5 +1,5 @@
 import {scanRaster} from './plan-ocr.ts';
-import {linkedSheet} from './floor-setup.ts';
+import {measurementSheets} from './measurement-sheets.ts';
 import {measurementPage} from './plan-pdf.ts';
 import {millimetres,pdfDimensions,type PlanRead} from '../../../src/domain/plan-measurements.ts';
 import {designFloor} from '../../../src/domain/autonomous-design.ts';
@@ -352,21 +352,26 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     await requireProject(request,projectId);
     reply.header('Cache-Control','private, no-store');
     const [floor]=await db.select().from(floors).where(and(eq(floors.id,floorId),eq(floors.projectId,projectId)));
-    const target=floor&&await linkedSheet(db,floor);
+    const {peer,pin}=readInput(z.object({peer:uuid.optional(),pin:z.string().length(64).optional()}),request.query);
+    const scope=await measurementSheets(db,projectId,floorId);
+    if(!scope||peer&&scope.pin!==pin)throw new RequestError(409,'Sheet selection changed. Reopen measurements.');
+    const target=peer?scope.peers.find(r=>r.sheet.id===peer):scope.primary;
     if(!target||!floor||target.sheet.purpose!=='floor_plan')throw new RequestError(409,'Relink a reviewed floor plan.');
     const {sheet,file}=target;
     const [cal]=await db.select().from(floorCalibrations).where(and(eq(floorCalibrations.floorId,floorId),
       eq(floorCalibrations.mappingVersion,floor.mappingVersion))).orderBy(desc(floorCalibrations.id)).limit(1);
     if(!cal||!cal.verification.passed||!(cal.verification.errorMm<=gridToleranceMm)||cal.transform.status!=='confirmed'||
-      cal.transform.sourcePageId!==sheet.id||cal.transform.sourceVersion!==floor.sourceVersion||!(cal.transform.scale>0))
+      cal.transform.sourcePageId!==scope.primary.sheet.id||cal.transform.sourceVersion!==floor.sourceVersion||!(cal.transform.scale>0))
       throw new RequestError(422,'Confirm the current calibration within 2 mm.');
-    const result:PlanRead={source:(file.dwgSha256?'DWG ':'PDF ')+(file.dwgSha256??file.sha256)+' page '+sheet.page,
+    const title=(row:NonNullable<typeof target>)=>row.sheet.sheetNumber||row.file.name+' p.'+row.sheet.page;
+    const result:PlanRead={previewHash:file.sha256,sheetNumber:sheet.sheetNumber?.trim().toLowerCase(),pin:scope.pin,sheetTitle:title(target),
+      peers:peer?[]:scope.peers.map(r=>({id:r.sheet.id,title:title(r)})),source:(file.dwgSha256?'DWG ':'PDF ')+(file.dwgSha256??file.sha256)+' page '+sheet.page,
       revision:floor.mappingVersion,calibration:cal.id,notes:[],dimensions:[]};
-    const area=floorBoundary(floor).area;
+    const area=peer?null:floorBoundary(floor).area;
     const siblings=await db.select().from(floors).where(and(eq(floors.projectId,projectId),eq(floors.sourcePageId,sheet.id)));
     if(file.dwgSha256){
       const cad=file.cadSheets?.[sheet.page-1];
-      if(!cad||siblings.length!==1||area)throw new RequestError(422,'Use a dedicated DWG floor view for automatic measurements.');
+      if(!cad||(!peer&&siblings.length!==1)||area)throw new RequestError(422,'Use a dedicated DWG floor view for automatic measurements.');
       const sha=file.dwgSha256;
       const bytes=await requireStorage().read(`plans/projects/${projectId}/cad/${sha}.dwg`);
       if(!bytes||digest(bytes)!==sha)throw new RequestError(409,'DWG source changed.');
@@ -415,7 +420,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
           result.ocr='OCR unavailable or busy. Reopen measurements to retry or enter verified values manually.';
         }
       }
-      result.dimensions=pdfDimensions(result.notes,page.lines.filter(([x,y,u,v])=>inside(x,y)&&inside(u,v)),cal.transform.scale);
+      if(!peer)result.dimensions=pdfDimensions(result.notes,page.lines.filter(([x,y,u,v])=>inside(x,y)&&inside(u,v)),cal.transform.scale);
     }
     return result;
   });

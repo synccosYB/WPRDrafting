@@ -1,4 +1,4 @@
-import {inspectMeasurements,type PlanRead,type Annotation} from '../../../src/domain/plan-measurements.ts';
+import {crossSheet,inspectMeasurements,type PlanRead,type Annotation} from '../../../src/domain/plan-measurements.ts';
 import {gridToleranceMm} from '../../../src/domain/grid-alignment.ts';
 import {useEffect,useState} from 'react';
 import {missingMeasurements,verify,validServicePadding,type CoordinatedBuilding,type Evidence,type Envelope} from '../../../src/domain/coordination.ts';
@@ -19,14 +19,29 @@ export function MeasurementReview({path,onSave}:{path:string;onSave:()=>void}){
   const [retry,rescan]=useState(0);
   const [audit,choose]=useState('');
   const floorId=item?.floorId||audit||data?.floors[0]?.floorId;
-  const [plan,setPlan]=useState<{id:string;scan?:PlanRead;error?:string}>();
+  const [plan,setPlan]=useState<{id:string;scan?:PlanRead;error?:string;others?:PlanRead[];failed?:string[];progress?:string}>();
   useEffect(()=>{
     if(!floorId)return;
-    if(!retry)setPlan(undefined);
+    setPlan(undefined);
     const controller=new AbortController();
     const signal=controller.signal;
     void api<PlanRead>(path.replace(/building-model$/,'measurements/'+floorId),{signal,cache:'no-store'})
-      .then(scan=>{if(!signal.aborted)setPlan({id:floorId,scan})})
+      .then(async scan=>{
+        const others:PlanRead[]=[],failed:string[]=[];
+        const peers=scan.peers??[];
+        for(const [i,peer] of peers.entries()){
+          if(signal.aborted)return;
+          setPlan({id:floorId,progress:'Checking '+peer.title+' · '+(i+1)+' of '+peers.length});
+          try{
+            const url=path.replace(/building-model$/,'measurements/'+floorId);
+            const read=await api<PlanRead>(url+'?peer='+peer.id+'&pin='+scan.pin,{signal,cache:'no-store'});
+            if(!scan.pin||scan.pin!==read.pin)throw new Error('Sheet changed');
+            others.push(read);
+            if(read.ocr?.includes('unavailable')||read.ocr?.includes('limit reached'))failed.push(peer.title);
+          }catch{failed.push(peer.title)}
+        }
+        if(!signal.aborted)setPlan({id:floorId,scan,others,failed});
+      })
       .catch(e=>{if(!signal.aborted)setPlan({id:floorId,error:e.message})});
     return ()=>controller.abort();
   },[floorId,path,retry]);
@@ -36,15 +51,28 @@ export function MeasurementReview({path,onSave}:{path:string;onSave:()=>void}){
     return <p>Refresh floor registration and stale coordination records in <a href={path.replace(/\/building-model$/,'')}>Building alignment</a> before adding measurements.</p>;
   if(!floorId)return <p>Link a floor first.</p>;
   const scan=plan?.id===floorId?plan.scan:undefined;
+  if(plan?.id===floorId&&plan.progress)return <p role="status">{plan.progress}</p>;
+  const comparisons=scan?crossSheet(data,floorId,[scan,...(plan?.others??[])]):[];
+  const incomplete=!!plan?.failed?.length||!!scan?.ocr?.match(/unavailable|limit reached/);
+  const accepted=comparisons.filter(c=>c.proof&&!incomplete);
   const review=scan?inspectMeasurements(data,floorId,scan):null;
   const matches=review?.matches,ambiguous=review?.ambiguous??[];
   const dims=scan?.dimensions??[];
   const floor=data.floors.find(f=>f.floorId===floorId);
   const summary=plan?.id!==floorId?<p role="status">Reading linked plan…</p>:plan.error?<p role="alert">{plan.error} Enter evidence manually.</p>:
     !matches?<p role="alert">Calibration changed. Reload the model.</p>:
-    <details open={!!ambiguous.length||matches.some(m=>m.conflict||!m.unique)}>
+    <details open={incomplete||accepted.length>0||comparisons.some(c=>c.conflict)||!!ambiguous.length||matches.some(m=>m.conflict||!m.unique)}>
       <summary>{scan?.source.slice(0,3)} · {dims.filter(d=>d.error!==null&&d.error<=gridToleranceMm).length}/{dims.length} dimension checks within 2 mm · {matches.filter(m=>m.matched).length} saved values agree · {matches.filter(m=>m.conflict).length} conflicts · {ambiguous.length} unclear labels</summary>
       <small style={{overflowWrap:'anywhere'}}>{scan?.source}</small>
+      <details open={incomplete||comparisons.some(c=>c.conflict)||accepted.length>0}>
+        <summary>Cross-sheet review · {plan.others?.length??0} additional sheets · {accepted.length} verified</summary>
+        {incomplete&&<p role="alert">Scan incomplete. Automatic verification paused. {plan.failed?.join(', ')} <button type="button" onClick={()=>rescan(n=>n+1)}>Retry sheets</button></p>}
+        {!scan?.peers?.length&&<p>No additional reviewed plan matches this floor. Use an independent measurement.</p>}
+        {comparisons.map((c,i)=><details key={i}>
+          <summary>{floor?.objects.find(o=>o.key===c.key)?.object.id} {c.field} · {c.conflict?'Review conflicting or ambiguous evidence':c.proof&&!incomplete?(c.ocr?'OCR resolved':'Verified'):'Independent check needed'}</summary>
+          {c.list.map((r,j)=><div key={j}><strong>{r.title} · {r.mm} mm</strong><Reading note={r.note}/></div>)}
+        </details>)}
+      </details>
       {scan?.ocr&&<p>{scan.ocr} {scan.ocr.includes('unavailable')&&<button type="button" onClick={()=>rescan(n=>n+1)}>Retry OCR</button>}</p>}
       {ambiguous.map(({note,keys},i)=><div key={i}><Reading note={note}/>
         <small>{keys.length?'Check object '+floor?.objects.filter(o=>keys.includes(o.key)).map(o=>o.object.id).join(' / '):'Check label and units manually'}</small></div>)}
@@ -59,6 +87,8 @@ export function MeasurementReview({path,onSave}:{path:string;onSave:()=>void}){
     <select value={floorId} aria-label="Check floor" onChange={e=>choose(e.target.value)}>
       {data.floors.map(f=><option key={f.floorId} value={f.floorId}>{f.name}</option>)}
     </select>{summary}</>;
+  const proofs=item.fields.map(field=>accepted.find(c=>c.key===item.key&&c.field===field.split(' · ')[0])?.proof);
+  const manual=proofs.some(p=>!p);
   const readings=item.fields.map(field=>matches?.find(m=>m.key===item.key&&m.field===field.split(' · ')[0]&&m.unique&&!m.conflict));
   const choices=item.fields.map(field=>{
     const name=field.split(' · ')[0];
@@ -69,7 +99,7 @@ export function MeasurementReview({path,onSave}:{path:string;onSave:()=>void}){
       options.push({note:a.note,mm:a.mm});
     return options;
   });
-  const hasReading=readings.some((r,i)=>r&&choices[i]?.length===0);
+  const hasReading=readings.some((r,i)=>!proofs[i]&&r&&choices[i]?.length===0);
   return <form key={JSON.stringify([item.floorId,item.key,data.coordination.version,scan?.source])} onSubmit={event=>{
     event.preventDefault();
     const form=new FormData(event.currentTarget);
@@ -77,6 +107,8 @@ export function MeasurementReview({path,onSave}:{path:string;onSave:()=>void}){
     const draft=structuredClone(data.coordination.draft);
     try{
       const measured=item.fields.map((field,i)=>{
+        const proof=proofs[i];
+        if(proof){verify(proof);return proof}
         const e={source:read('source'),checkSource:read('checkSource'),valueMm:Number(read('v'+i)),checkMm:Number(read('c'+i))};
         const choice=read('pick'+i);
         const selected=choice&&choice!=='manual'?choices[i]?.[Number(choice)]:undefined;
@@ -104,7 +136,7 @@ export function MeasurementReview({path,onSave}:{path:string;onSave:()=>void}){
         else draft.elevations.push({key:item.key,vertices,envelope});
       }
       warn('');
-      void save.run(path,{baseVersion:data.coordination.version,sourceSnapshotKey:data.snapshotKey,draft},()=>{
+      void save.run(path,{cross:proofs.some(Boolean)?{floorId,pin:scan?.pin}:undefined,baseVersion:data.coordination.version,sourceSnapshotKey:data.snapshotKey,draft},()=>{
         onSave();select(0);reload();
       });
     }catch(e){warn(e instanceof Error?e.message:'Check the measurements.')}
@@ -116,16 +148,17 @@ export function MeasurementReview({path,onSave}:{path:string;onSave:()=>void}){
         {items.map((entry,i)=><option key={i} value={i}>{entry.label}</option>)}
       </select>
       {summary}
-      {hasReading&&<p>Plan values filled where uniquely identified. Verify against a separate source.</p>}
+      {proofs.some(Boolean)&&<p>Check the paired readings above. Save records both sources together.</p>}
+      {manual&&hasReading&&<p>Plan values filled where uniquely identified. Verify against a separate source.</p>}
       <p>{item.label} · Use absolute building heights and clearance padding in mm.</p>
       {item.key&&!item.service&&<label>Obstacle type <select required name="kind" defaultValue="">
         <option value="">Choose type</option>{['equipment','structure','slab','clearance-zone','opening','shaft'].map(k=><option key={k}>{k}</option>)}
       </select></label>}
-      <div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:6}}>
+      {manual&&<div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:6}}>
         {['source','checkSource'].map((key,i)=><label key={key}>{i?'Independent source':'Source'}
           <input name={key} defaultValue={key==='source'&&(hasReading||choices.some(c=>c.length))?scan?.source:''} maxLength={500} required style={{width:'100%',boxSizing:'border-box'}}/></label>)}
-      </div>
-      {item.fields.map((field,i)=><div key={field}>
+      </div>}
+      {item.fields.map((field,i)=>proofs[i]?<p key={field}><strong>{field}</strong> · {proofs[i]!.valueMm} mm · Checked against {proofs[i]!.checkMm} mm</p>:<div key={field}>
         <strong>{field}</strong>
         {!!choices[i]?.length&&<div>
           {choices[i]!.map((option,j)=><Reading key={j} note={option.note}/>)}

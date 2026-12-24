@@ -1,3 +1,4 @@
+import {measurementSheets} from './measurement-sheets.ts';
 import {randomUUID} from 'node:crypto';
 import {review3D,type ClearanceReport} from '../../../src/domain/service-review.ts';
 import {gridToleranceMm} from '../../../src/domain/grid-alignment.ts';
@@ -77,7 +78,7 @@ const draft=z.object({
       padding:z.tuple([evidence,evidence,evidence])}).optional()})).max(5000),
   links:z.array(z.object({from:endpoint,to:endpoint})).max(5000),
 });
-const writeSchema=z.object({requestId:uuid,baseVersion:z.number().int().nonnegative(),sourceSnapshotKey:z.string().min(1).max(500000),draft});
+const writeSchema=z.object({cross:z.object({floorId:uuid,pin:z.string().length(64)}).optional(),requestId:uuid,baseVersion:z.number().int().nonnegative(),sourceSnapshotKey:z.string().min(1).max(500000),draft});
 
 export const hashText=(s:string)=>createHash('sha256').update(s).digest('hex');
 const proposalReviewSchema=z.object({requestId:uuid,baseVersion:z.number().int().nonnegative(),
@@ -382,6 +383,10 @@ export function registerBuildingModel(app: FastifyInstance, db: Database, adviso
         const previous=await latest(tx,id);
         if(source.snapshotKey!==input.sourceSnapshotKey||(previous?.version??0)!==input.baseVersion)
           throw new RequestError(409,'Building source or coordination revision changed. Refresh before saving.');
+        if(input.cross){
+          const current=await measurementSheets(tx,id,input.cross.floorId);
+          if(current?.pin!==input.cross.pin)throw new RequestError(409,'Plan review changed. Reload measurements before saving.');
+        }
         const next={version:input.baseVersion+1,sourceSnapshotKey:source.snapshotKey,draft:input.draft};
         try { coordinatedBuilding(source,next); }
         catch(error){ if(error instanceof RangeError) throw new RequestError(400,error.message); throw error; }

@@ -131,13 +131,13 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           verticalRun=coordinateVertical(levels,context,results.some(r=>!r.result||r.result.missing.length>0)||levels.length!==results.length);
         }catch(e){
           if(signal.aborted)return;
-          verticalRun={spans:[],checks:['Vertical review unavailable · '+message(e)],blocked:true,held:0};
+          verticalRun={review:["3D review unavailable"],spans:[],checks:['Vertical review unavailable · '+message(e)],blocked:true,held:0};
         }
         showVertical(verticalRun);
         const index=buildingIndex([...results.map(r=>r.label+' · '+(r.reason??(r.result?
           r.result.count+' sheets · R'+r.result.revision+(r.result.missing.length?' · Missing '+r.result.missing.join(', '):''):'Held'))),
           'Vertical coordination · '+verticalRun.spans.length+' preliminary spans · floor elevations only. Verify penetrations and service heights.',
-          ...verticalRun.checks,...verticalRun.spans.map(s=>spanLine(s,floors)+' · '+s.checks.join(' · ')+
+          ...verticalRun.review,...verticalRun.checks,...verticalRun.spans.map(s=>spanLine(s,floors)+' · '+s.checks.join(' · ')+
             ' · XYZ mm '+[s.from,s.to].map(p=>[p.x,p.y,p.z].map(n=>n.toFixed(3)).join(', ')).join(' to '))]);
         const diagrams=disciplines.map(d=>{
           const items=verticalRun.spans.filter(s=>s.discipline===d);
@@ -179,6 +179,11 @@ export function BuildingRun({path,sheets,floors,review}:Props){
       <p role="status">{status||('Preliminary set · '+count+' sheets drawn · '+holds+' incomplete entries · '+questions+' questions')}</p>
       {progress&&<progress aria-label="DWG layouts processed" value={position} max={sources.length}/>}
       {stages&&<TradeProgress stages={stages}/>}
+      {vertical&&<details open style={{overflowWrap:'anywhere'}}>
+        <summary>{vertical.review[0]}</summary>
+        <p>Saved services only. Contacts include possible joints. Offsets are previews and do not change drawings.</p>
+        {vertical.review.slice(1).map((line,i)=><p key={i}>{line}</p>)}
+      </details>
       {vertical&&<details open={vertical.blocked}>
         <summary>Vertical coordination · {vertical.spans.length} proposed spans · {vertical.held} held · {vertical.checks.length} setup checks</summary>
         <p>Floor elevations only. Verify actual service heights, sleeves and clearances. Saved risers stay unchanged.</p>

@@ -1,3 +1,4 @@
+import {review3D} from './service-review.ts';
 import {disciplines,trades} from './architecture.ts';
 import {sheetToWorldRaw,type Point} from './calibration.ts';
 import {hits,type CoordinatedBuilding} from './coordination.ts';
@@ -36,7 +37,7 @@ export function verticalFloor(level:Level,g:Geometry,answers:Answers,sheets:{net
 }
 // Expose only geometry required for coordination, never editable floor objects.
 export function verticalContext(model:CoordinatedBuilding){
-  return {status:model.coordination.status,grid:model.gridStatus,
+  return {review:review3D(model),status:model.coordination.status,grid:model.gridStatus,
     floors:model.floors.map(f=>({id:f.floorId,calibration:f.calibrationId,z:f.floorElevationMm})),
     links:model.links.map(l=>({discipline:l.discipline,points:l.points})),
     blockers:model.floors.flatMap(f=>f.objects.flatMap(o=>o.envelope&&
@@ -121,7 +122,7 @@ export function coordinateVertical(inputs:VerticalInput[],context:VerticalContex
         (!ports.length?'locate riser':unmatched.length+' unmatched · check terminations or offsets '+unmatched.slice(0,4).map(p=>p.handle).join(', ')));
     }
   }
-  return {spans,checks:[...checks],blocked,held:spans.filter(s=>s.checks.length).length};
+  return {review:context.review,spans,checks:[...checks],blocked,held:spans.filter(s=>s.checks.length).length};
 }
 
 export function spanLine(s:Span,floors:{id:string;name:string}[]){

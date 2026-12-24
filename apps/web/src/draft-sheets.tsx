@@ -24,41 +24,59 @@ import {Icon} from './shell.tsx';
 type Level=ReturnType<typeof assemble>['levels'][number];
 function FloorCoverage({level}:{level:Level}){
   const [selected,select]=useState('');
+ const [symbol,pick]=useState('');
   const {coverage:c,spaces,assignments}=level;
   const g=level.source.geometry;
   if(!g?.walls.length)return null;
   const rooms=spaces.filter(r=>r.outline.length&&!r.kind);
-  const active=rooms.find(r=>r.handles[0]===selected);
-  const points=active?.outline??g.walls.flat();
+  const byHandle=new Map(assignments.map(a=>[a.handle,a]));
+  const objects=g.marks?.filter(m=>m.mode==='block')??[];
+  const issues=[...new Map(objects.filter(m=>!byHandle.has(m.handle)||byHandle.get(m.handle)?.held).map(m=>[m.handle,m])).values()];
+ const flagged=rooms.filter(r=>r.flags.length||r.recovered);
+ const target=issues.find(m=>m.handle===symbol);
+ const owner=target&&byHandle.get(target.handle)?.owner;
+ const active=rooms.find(r=>r.handles[0]===(target?owner:selected));
+  const points=target?[...(active?.outline??g.walls.flat()),target.point]:active?.outline??g.walls.flat();
   const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
   const x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y;
   const pad=Math.max(w,h,1)*.04;
-  const byHandle=new Map(assignments.map(a=>[a.handle,a]));
-  const objects=g.marks?.filter(m=>m.mode==='block')??[];
-  const assigned=assignments.filter(a=>a.owner===selected);
+  const assigned=assignments.filter(a=>a.owner===active?.handles[0]&&!!active);
   return <details className="panel" style={{overflowWrap:'anywhere'}}>
     <summary>Room coverage · {c.enclosed} enclosed · {c.owned} assigned · {c.unassigned+c.review} objects to check</summary>
     <p>{c.recovered} reconstructed · {c.open} open outlines · {c.skipped} skipped enclosures. Check shaded rooms against the DWG. Blank areas have no accepted room outline.</p>
-    <label>Inspect room <select style={{maxWidth:'100%'}} value={selected} onChange={e=>select(e.target.value)}>
+    <section aria-label="Interactive engineering review">
+ <strong>Engineering review · {issues.length} symbols · {flagged.length} rooms</strong>
+ <label style={{display:'block'}}>Locate issue
+ <select style={{width:'100%',minWidth:0}} value={target?'s'+symbol:active&&flagged.includes(active)?'r'+selected:''}
+ onChange={e=>{const v=e.target.value;pick(v.startsWith('s')?v.slice(1):'');select(v.startsWith('r')?v.slice(1):'');}}>
+ <option value="">Whole floor</option>
+ {issues.map(m=><option key={'s'+m.handle} value={'s'+m.handle}>{m.code} · {m.handle} · {byHandle.get(m.handle)?.owner?'Verify ownership':'No confirmed room'}</option>)}
+ {flagged.map(r=><option key={'r'+r.handles[0]} value={'r'+r.handles[0]}>{r.name} · {r.handles[0]} · {r.flags.join(', ')||'Verify room use'}</option>)}
+ </select></label>
+ <p role="status">{target?target.code+' '+symbol+' · '+(owner?'Check proposed room '+owner:'Identify the enclosing room')+'. Compare the circled center with wall faces on the source plan.':active?active.name+' · '+(active.flags.join(' · ')||'Check the room use and perimeter')+'. Verify the highlighted outline against the source plan.':'Select an issue or a marked location to inspect it.'}</p>
+ <small>Inspection only · Keep unresolved items on hold until independently verified within 2 mm.</small>
+ </section>
+ <label>Inspect room <select style={{maxWidth:'100%'}} value={selected} onChange={e=>{pick('');select(e.target.value);}}>
       <option value="">Whole floor</option>
       {rooms.map((r,i)=><option key={i} value={r.handles[0]}>{r.name} · {r.handles[0]}</option>)}
     </select></label>
     <svg role="img" aria-label="Room boundaries and CAD object ownership" viewBox={[x-pad,y-pad,w+2*pad,h+2*pad].join(' ')}
       style={{display:'block',width:'100%',height:'clamp(220px,40vh,460px)',background:'#f8fafc'}}>
-      {rooms.map((r,i)=><path key={i} fillRule="evenodd" opacity={active&&active!==r ? .15 : .75}
+      {rooms.map((r,i)=><path key={i} style={{cursor:"pointer"}} onClick={()=>{pick("");select(r.handles[0]??"");}} fillRule="evenodd" opacity={active&&active!==r ? .15 : .75}
         d={(r.region?.rings??[r.outline]).map(ring=>'M'+ring.map(p=>p.x+','+p.y).join('L')+'Z').join(' ')}
-        fill={r.flags.length?'#fed7aa':r.recovered?'#99f6e4':'#bfdbfe'} stroke="#64748b" strokeWidth={pad/30}>
+        fill={r.flags.length?'#fed7aa':r.recovered?'#99f6e4':'#bfdbfe'} stroke={active===r?"#1d4ed8":"#64748b"} strokeWidth={active===r?pad/7:pad/30}>
         <title>{r.name} · {r.handles[0]}</title></path>)}
       <path d={g.walls.map(([a,b])=>'M'+a.x+','+a.y+'L'+b.x+','+b.y).join(' ')} stroke="#475569" strokeWidth={pad/40}/>
       {objects.map((m,i)=>{
         const a=byHandle.get(m.handle);
         const ok=a&&!a.held;
-        return <g key={i} transform={'translate('+m.point.x+' '+m.point.y+')'}>
+        return <g key={i} style={{cursor:ok?"default":"pointer"}} onClick={()=>{if(!ok){select("");pick(m.handle);}}} transform={'translate('+m.point.x+' '+m.point.y+')'}>
           <title>{m.code} · {m.handle} · {a?.owner??'No room'}</title>
           {ok?<circle r={pad/7} fill="#164e63"/>:<path d={'M-'+pad/5+',0h'+2*pad/5+'M0,-'+pad/5+'v'+2*pad/5} stroke="#be123c" strokeWidth={pad/9}/>}
         </g>;
       })}
-    </svg>
+     {target&&<circle cx={target.point.x} cy={target.point.y} r={pad*.78} fill="none" stroke="#be123c" strokeWidth={pad/6} pointerEvents="none"/>}
+ </svg>
     <small>Blue rooms · Teal reconstructed · Orange boundary review · Dots assigned · Red crosses need review</small>
     {active&&<p>{active.recovered?'Confirm room use. ':''}{active.flags.join(' · ')} {assigned.map(a=>a.code+' '+a.handle+(a.held?' (check)':'')).join(' · ')||'No CAD objects assigned.'}</p>}
     {!!(c.unassigned+c.review)&&<p>Check symbol centers and wall faces in the source drawing before accepting room assignments.</p>}
@@ -200,7 +218,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
     {error&&blocked&&!!(failed.length+unknown.length)&&<details><summary>Review dimension holds</summary>
       {[...failed,...unknown].map((c,i)=><p key={i}>CAD {c.handle} · {c.label} · {c.delta===null?'Unreadable':c.delta.toFixed(3)+' mm difference'}</p>)}
     </details>}
-    {set&&<FloorCoverage key={level.id} level={level}/>}
+    {<FloorCoverage key={level.id} level={level}/>}
     {set?.recognition&&viewport&&drawable(geometry)&&<>
       <SymbolReview path={path} viewport={viewport} data={set.recognition} g={geometry} canEdit={answers.canEdit}
         refresh={()=>{finish(undefined);retry(n=>n+1)}}/>

@@ -63,7 +63,7 @@ function Coordination({g}:{g:ViewGeometry}){
     {!!pts.length&&<svg width="100%" height="220" aria-label="Unit boundaries and structural candidates" viewBox={[extent.x-5,extent.y-5,extent.r-extent.x+10,extent.t-extent.y+10].join(' ')}>
       {units.map((u,i)=><path key={i} fill="#e5f2fa" stroke="#18557b" fillRule="evenodd" vectorEffect="non-scaling-stroke"
         d={u.rings.map(r=>'M'+r.map(p=>p.x+','+p.y).join(' L')+' Z').join(' ')}><title>{u.label}</title></path>)}
-      {edges.map((e,i)=><line key={i} x1={e.start.x} y1={e.start.y} x2={e.end.x} y2={e.end.y} stroke="#b55209" strokeWidth="2" vectorEffect="non-scaling-stroke"><title>{e.layer+' · '+e.handle}</title></line>)}
+      {edges.map((e,i)=><line key={i} x1={e.start.x} y1={e.start.y} x2={e.end.x} y2={e.end.y} stroke="#b55209" strokeWidth="2" vectorEffect="non-scaling-stroke"><title>{('layer' in e ? String(e.layer) : 'Boundary')+('handle' in e ? ' · '+String(e.handle) : '')}</title></line>)}
     </svg>}
     {units.map((u,i)=><p key={i}>{u.label} · CAD {u.handle} · traced {(u.area/0.09290304).toFixed(1)} ft² · {u.rooms.length} room tags</p>)}
     {!units.length&&<p>No closed, uniquely labeled unit boundary. Verify apartment limits.</p>}

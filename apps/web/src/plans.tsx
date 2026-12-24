@@ -48,13 +48,14 @@ function UploadPlanSet({ path, project, onUploaded }: {
       queue.map((job) => job.key === key ? { ...job, ...patch } : job));
     let last: string | undefined;
     let complete=true;
+    const completed=new Map<string,string>();
     try {
       for (const job of items) {
         update(job.key, { result: undefined });
         try {
-          const result = await uploadPlanFile(path, job, (message, percent) => update(job.key, { message, percent }));
+          const result = await uploadPlanFile(path, job, (message, percent) => update(job.key, { message, percent }),completed);
           last = result.id;
-          update(job.key, { result: 'done', message: 'Indexed', percent: 100 });
+          update(job.key, { result: 'done', message: 'duplicate' in result?'Identical file already indexed':'Indexed', percent: 100 });
         } catch (error) {
           complete=false;
           const invalid = error instanceof ApiError && error.status === 422;
@@ -79,7 +80,7 @@ function UploadPlanSet({ path, project, onUploaded }: {
   }
 
   return <section className="panel plan-upload">
-    <h2>Upload plan sets</h2><p>Choose DWGs for auto drafting. Confirm each floor plan and its floor title, then continue to Auto drafting. PDFs support review.</p>
+    <h2>Add architectural plans</h2><p>Start with the original DWG. We read the sheet type, title and floor information for you to confirm. PDFs are supporting references.</p>
     <p id="plan-upload-destination">Uploading to <strong>{project.name}</strong> ({project.code})</p>
     <div className={`plan-drop${dragging ? ' dragging' : ''}`}
       onDragOver={(event) => { event.preventDefault(); if (!working) setDragging(true); }}
@@ -108,6 +109,13 @@ export function PlanSets({ id, project,upload,...rail }: RailProps & { upload:Re
   const index = useLoad<{ planSets: PlanSummary[] }>(path);
   const [organizations, setOrganizations] = useState<Record<string, SheetOrder>>({});
   const params = new URLSearchParams(window.location.search);
+  useEffect(()=>{
+    if(params.get('upload')==='1'&&upload.current&&!upload.current.open){
+      upload.current.showModal();
+      const url=new URL(location.href);url.searchParams.delete('upload');
+      history.replaceState(null,'',url);
+    }
+  },[upload]);
   const linked=rail.floors.find(f=>f.source?.setId)?.source;
   const [setId, setSetId] = useState(params.get('set')??linked?.setId);
   const [page, setPage] = useState(Number(params.get('page')) || (!params.has('set')&&linked?.page)||1);
@@ -256,8 +264,8 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
     <section className="split-main" aria-label={'Sheet '+(active.sheetNumber||'page '+active.page)}>
       <h2 className="sr-only">Page {active.page}</h2>
       <div className="sheet-title"><div><h2><span className="mono">{active.sheetNumber||'Page '+active.page}</span>{active.title||'Title not found'}</h2>
-        <p>{!included(active)?'Left out of drafting. Include this sheet to use it.':!active.reviewedAt?'Check what the app read from this sheet, then link a floor.':active.linkedFloors.length?'Checked and linked.':'Checked. Link a floor to continue.'}</p></div>
-        <div className="actions">{included(active)&&active.reviewedAt&&linked.length>0&&!changes.length&&<a className="button-link primary" href={projectPath+'?tab=drafting'}>Continue auto drafting</a>}{linked.length===1?<a className="button-link" href={setupLink(projectPath.split('/')[2]!,linked[0]!)}>Set up {linked[0]!.name}<Icon k="right"/></a>:
+        <p>{!included(active)?'Left out of drafting. Include this sheet to use it.':!active.reviewedAt?'Select Check sheet. Confirm the detected type and floor title before saving.':active.linkedFloors.length?'Checked and linked.':active.purpose==='floor_plan'?'Select Edit to link a drafting floor.':'Choose a floor plan from Sheets.'}</p></div>
+        <div className="actions">{(cad||index.data.name.toLowerCase().endsWith(".dwg"))&&active.purpose==="floor_plan"&&included(active)&&active.reviewedAt&&linked.length>0&&!changes.length&&<a className="button-link primary" href={projectPath+'?tab=drafting'}>Continue auto drafting</a>}{linked.length===1?<a className="button-link" href={setupLink(projectPath.split('/')[2]!,linked[0]!)}>Set up {linked[0]!.name}<Icon k="right"/></a>:
           <a className="button-link" href={projectPath}>{linked.length?linked.length+' floors use this sheet':'View floors'}<Icon k="right"/></a>}</div></div>
       {!!notice && <p role="status" className="notice">{notice}</p>}
       <div className={'viewer'+(large?' full':'')}>

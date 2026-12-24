@@ -1,3 +1,4 @@
+import {setupGuide} from '../../../src/domain/guided-setup.ts';
 import {coordinationAppendix} from '../../../src/domain/coordination-appendix.ts';
 import {Takeoff} from './takeoff.tsx';
 import {planItems,summarize,takeoffPages,type Item} from '../../../src/domain/takeoff.ts';
@@ -29,13 +30,14 @@ export function BuildingLauncher({projectId,floors}:{projectId:string;floors:Bui
   const base='/projects/'+encodeURIComponent(projectId);
   const path=base+'/architecture';
   const list=useLoad<Sheet[]>(path);
-  if(list.error)return <p role="alert">{list.error.message} <button onClick={list.reload}>Retry loading plans</button></p>;
-  if(!list.data)return <p role="status">Checking plans…</p>;
- const sources=buildingSources(list.data,floors);
+  const plans=useLoad<{planSets:{id:string;name:string}[]}>(base+'/plan-sets');
+ if(list.error||plans.error)return <p role="alert">Could not check saved plans. <button onClick={()=>{list.reload();plans.reload()}}>Retry setup</button></p>;
+ if(!list.data||!plans.data)return <p role="status">Checking saved plans…</p>;
+ const guide=setupGuide(list.data,floors,plans.data.planSets);
  return <section className="draft-guide" aria-label="AI drawing workflow">
- <div><strong>{sources.length?'Create your drawing set':'Start with the architectural plans'}</strong>
- <p>{sources.length?'Check measurements, generate the four trades and answer questions before export.':'Add the architect’s DWG for automatic drafting. PDFs can support measurement and symbol review.'}</p></div>
- <a className="button-link primary" href={base+(sources.length?'?tab=drafting':'/plans')}>{sources.length?'Continue auto drafting':'Add or review plans'}</a></section>;
+ <div><small>AI drafting · Setup {guide.step} of 3</small><h2>{guide.title}</h2>
+ <p>{guide.text}</p></div>
+ <a className="button-link primary" href={base+guide.href}>{guide.step===1?'Start AI Drafting':guide.step===2?'Review plans':'Continue AI Drafting'}</a></section>;
 }
 
 export function BuildingRun({path,sheets,floors,review}:Props){
@@ -232,7 +234,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
  {!sources.length?<a className="button-link primary" href={plans}>Open plans</a>:!measuring&&!structural&&(progress||rows.length?<button type="button" onClick={()=>dialog.current?.showModal()}>{progress?'View progress':'Review results'}</button>:<button type="button" disabled={exporting||apply.busy} onClick={()=>void run()}>Generate Complete Building</button>)}</div>
  {!!sources.length&&<div className="draft-tools">
  <button type="button" className="secondary" disabled={!!progress||apply.busy||structural} aria-expanded={measuring} onClick={()=>measure(!measuring)}>{measuring?'Close measurements':'Review measurements'}</button>
- {!measuring&&<button type="button" className="secondary" disabled={!!progress||apply.busy} aria-expanded={structural} onClick={()=>struct(!structural)}>{structural?'Close crossings':'Sleeves & openings'}</button>}
+ {!measuring&&<details><summary>Advanced tools</summary><button type="button" className="secondary" disabled={!!progress||apply.busy} aria-expanded={structural} onClick={()=>struct(!structural)}>{structural?'Close crossings':'Sleeves & openings'}</button></details>}
  {!!rows.length&&!progress&&!structural&&!measuring&&<button type="button" className="secondary" disabled={exporting||apply.busy} onClick={()=>void run()}>Regenerate building</button>}
  </div>}
  {structural&&<Penetrations path={path.replace(/architecture$/,'building-model')} onSave={()=>{

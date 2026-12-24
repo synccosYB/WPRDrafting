@@ -45,6 +45,7 @@ export async function uploadPlanFile(
   path: string,
   job: PlanUploadJob,
   update: (status: string, percent: number) => void,
+  completed?: Map<string,string>,
 ) {
   const { file } = job;
   if (!/\.(?:pdf|dwg)$/i.test(file.name) || file.size === 0 || file.size > maxPlanBytes) {
@@ -56,6 +57,9 @@ export async function uploadPlanFile(
     const fingerprint = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
     job.resumeKey = `wpr-plan-upload:${path}:${file.name}:${fingerprint}`;
   }
+  const digest=job.resumeKey.slice(-64);
+  const existing=completed?.get(digest);
+  if(existing)return {id:existing,duplicate:true};
   const requestId = storedId(job.resumeKey, job.requestId);
   job.requestId = requestId;
   const uploadPath = `${path}/uploads/${requestId}`;
@@ -78,5 +82,6 @@ export async function uploadPlanFile(
     body: JSON.stringify({ requestId }),
   });
   try { localStorage.removeItem(job.resumeKey); } catch { /* Upload already succeeded. */ }
+  completed?.set(digest,result.id);
   return result;
 }

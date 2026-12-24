@@ -33,12 +33,13 @@ export function BuildingPage({details,actor}:{details:ProjectDetails;actor:Accou
   };
   const aligned=risers.state?.floors.filter(f=>f.aligned).length;
   return <main id="main-content" className="building">
-      <div className="page-head"><div>
+          <div className="building-launch"><BuildingLauncher projectId={project.id} floors={order}/></div>
+<div className="page-head"><div>
         <h1>Building · Floor progress</h1>
         <p>{floors.length?<>{ready} of {count(floors.length,'floor')} ready for manual editing · {floors.filter(f=>f.number).length} with saved revisions · {approved} approved.</>:'Upload the architect’s PDF or DWG, then turn its sheets into floors.'}</p></div>
         <div className="actions">{!!floors.length&&<a className="quiet-link" href={step.href}>Floor tools · {step.text}</a>}
  <button className="secondary" onClick={()=>newFloor.current?.showModal()}><Icon k="plus"/>New floor</button></div></div>
-    <div className="building-launch"><BuildingLauncher projectId={project.id} floors={order}/></div>
+
     <section aria-label="Floors" className="building-floors">
       {!floors.length?<p className="stack-note">Floors show here once a sheet is linked.</p>:<><table className="stack">
         <thead><tr><th scope="col">Floor</th><th scope="col">Sheet</th><th scope="col">Setup</th><th scope="col">Drawing</th><th scope="col">Review</th><th><span className="sr-only">Action</span></th></tr></thead>

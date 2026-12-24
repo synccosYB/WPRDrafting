@@ -51,6 +51,7 @@ export function ProjectForm({ close, initial }: { close: () => void; initial?: P
     </div>
     <form onSubmit={submit} onChange={() => { dirty.current = true; }}>
       <div className="form-stack dialog-body">
+        {!initial&&<p>After creating the project, select <strong>Start AI Drafting</strong> to add your architectural DWG.</p>}
         <label>Project code<input name="code" defaultValue={initial?.project.code} maxLength={40} required /></label>
         <label>Project name<input name="name" defaultValue={initial?.project.name} maxLength={120} required /></label>
         <label>Address<input name="address" defaultValue={initial?.project.address ?? ''} maxLength={240} /></label>

@@ -53,6 +53,8 @@ test('generated drawings go through an independent, immutable review',async t=>{
   assert.deepEqual(await facts(outsider),[],'other projects stay hidden');
   assert.equal((await saved(outsider)).status,404);
   assert.deepEqual((await saved(plain)).body.missing,['Plumbing','Mechanical','Electrical','Sprinkler']);
+  await db.update(draftRuns).set({stages:[null,{plan:{trade:'M'}} as never]}).where(eq(draftRuns.sheetId,sheetId));
+  assert.deepEqual((await facts(plain))[0]?.drafts[0]?.trades,['M'],'only drawn trades are listed');
   await assert.rejects(submit('stale'),/Drawings changed/);
   const id=randomUUID();
   assert.deepEqual(await submit('one',id),{id});

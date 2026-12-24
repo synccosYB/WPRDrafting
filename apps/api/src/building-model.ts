@@ -1,3 +1,5 @@
+import {penetrationRegister,validateDetail} from '../../../src/domain/penetrations.ts';
+import type {PenetrationDecision} from '../../../src/domain/coordination.ts';
 import {measurementSheets} from './measurement-sheets.ts';
 import {randomUUID} from 'node:crypto';
 import {review3D,type ClearanceReport} from '../../../src/domain/service-review.ts';
@@ -80,6 +82,16 @@ const draft=z.object({
 });
 const writeSchema=z.object({cross:z.object({floorId:uuid,pin:z.string().length(64)}).optional(),requestId:uuid,baseVersion:z.number().int().nonnegative(),sourceSnapshotKey:z.string().min(1).max(500000),draft});
 
+const detailRef=z.string().trim().min(1).max(500);
+const penetrationWrite=writeSchema.omit({draft:true,cross:true}).extend({
+  key:z.string().min(1).max(16000),
+  action:z.discriminatedUnion('type',[
+    z.object({type:z.literal('submit'),opening:z.tuple([evidence,evidence]),sleeve:z.tuple([evidence,evidence]).optional(),
+      detail:detailRef,firestop:detailRef}),
+    z.object({type:z.literal('accept'),review:detailRef}),
+    z.object({type:z.literal('reject'),review:detailRef})
+  ])
+}).strict();
 export const hashText=(s:string)=>createHash('sha256').update(s).digest('hex');
 const proposalReviewSchema=z.object({requestId:uuid,baseVersion:z.number().int().nonnegative(),
   sourcePin:z.string().regex(/^[a-f0-9]{64}$/),proposalId:z.string().regex(/^[a-f0-9]{64}$/),
@@ -258,7 +270,7 @@ export function registerBuildingModel(app: FastifyInstance, db: Database, adviso
           if(proposal.kind!=='connect'||!proposal.link)throw new RequestError(400,'This proposal requires evidence review and cannot be applied.');
           const model=coordinatedBuilding(source,previous);
           const next={version:input.baseVersion+1,sourceSnapshotKey:source.snapshotKey,
-            draft:{...model.coordination.draft,links:[...model.coordination.draft.links,proposal.link]}};
+            draft:{...draft.parse(model.coordination.draft),links:[...model.coordination.draft.links,proposal.link]}};
           try {
             const verified=coordinatedBuilding(source,next);
             if(verified.links.at(-1)?.status!=='no-recorded-intersection')throw new RangeError('Recorded obstruction blocks this proposal.');
@@ -366,7 +378,7 @@ export function registerBuildingModel(app: FastifyInstance, db: Database, adviso
   app.post('/api/projects/:id/building-model',async request=>{
     const actor=await requireUser(db,request);
     const {id}=readInput(z.object({id:uuid}),request.params);
-    const input=writeInput(writeSchema,request);
+    const input=writeInput(z.union([penetrationWrite,writeSchema]),request);
     const hash=createHash('sha256').update(JSON.stringify([id,input])).digest('hex');
     try {
       return await db.transaction(async tx=>{
@@ -383,6 +395,33 @@ export function registerBuildingModel(app: FastifyInstance, db: Database, adviso
         const previous=await latest(tx,id);
         if(source.snapshotKey!==input.sourceSnapshotKey||(previous?.version??0)!==input.baseVersion)
           throw new RequestError(409,'Building source or coordination revision changed. Refresh before saving.');
+        if('action' in input){
+          if(actor.role!=='admin'&&!actor.canReviewDrawings)throw new RequestError(403,'Drawing reviewer permission required.');
+          const model=coordinatedBuilding(source,previous);
+          const register=penetrationRegister(model);
+          const row=register.rows.find(r=>r.key===input.key);
+          if(!row||register.holds.length)throw new RequestError(409,'Refresh the structural scan and resolve missing measurements.');
+          const command=input.action;
+          let decision:PenetrationDecision;
+          if(command.type==='submit'){
+            if(row.decision&&row.decision.state!=='rejected')throw new RequestError(409,'Detail already submitted.');
+            decision={key:input.key,submittedBy:actor.id,state:'pending',detail:command.detail,
+              firestop:command.firestop,opening:command.opening,sleeve:command.sleeve};
+          }else{
+            const prior=row.decision;
+            if(!prior||prior.state!=='pending')throw new RequestError(409,'Refresh the pending submission.');
+            if(prior.submittedBy===actor.id)throw new RequestError(403,'A different reviewer must decide.');
+            decision={...prior,state:command.type==='accept'?'accepted':'rejected',reviewedBy:actor.id,review:command.review};
+          }
+          if(decision.state!=='rejected')try{validateDetail(row,decision,register.rows)}
+          catch(error){if(error instanceof RangeError)throw new RequestError(422,error.message);throw error}
+          const current=model.coordination.draft;
+          const penetrations=[...(current.penetrations??[]).filter(d=>d.key!==row.key),decision];
+          const version=input.baseVersion+1;
+          await tx.insert(projectCoordinationRevisions).values({version,sourceSnapshotKey:source.snapshotKey,
+            draft:{...current,penetrations},projectId:id,actorId:actor.id,requestId:input.requestId,payloadHash:hash});
+          return {version};
+        }
         if(input.cross){
           const current=await measurementSheets(tx,id,input.cross.floorId);
           if(current?.pin!==input.cross.pin)throw new RequestError(409,'Plan review changed. Reload measurements before saving.');
@@ -390,7 +429,7 @@ export function registerBuildingModel(app: FastifyInstance, db: Database, adviso
         const next={version:input.baseVersion+1,sourceSnapshotKey:source.snapshotKey,draft:input.draft};
         try { coordinatedBuilding(source,next); }
         catch(error){ if(error instanceof RangeError) throw new RequestError(400,error.message); throw error; }
-        if(previous?.sourceSnapshotKey===source.snapshotKey&&isDeepStrictEqual(previous.draft,input.draft))
+        if(previous?.sourceSnapshotKey===source.snapshotKey&&isDeepStrictEqual(draft.parse(previous.draft),input.draft))
           return {version:previous.version};
         await tx.insert(projectCoordinationRevisions).values({...next,projectId:id,actorId:actor.id,requestId:input.requestId,payloadHash:hash});
         return {version:next.version};

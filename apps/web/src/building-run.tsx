@@ -1,3 +1,5 @@
+import {Penetrations} from './penetrations.tsx';
+import {penetrationLine} from '../../../src/domain/penetrations.ts';
 import {buildingReview} from '../../../src/domain/engineering-review.ts';
 import {MeasurementReview} from './measurement-review.tsx';
 import {clearanceLines,heldReview,reviewNotice} from '../../../src/domain/service-review.ts';
@@ -45,6 +47,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
     return ()=>clearInterval(timer);
   },[started]);
   const apply=useWrite();
+  const [structural,struct]=useState(false);
   const [measuring,measure]=useState(false);
   const [savedVersion,saved]=useState<number>();
   const dialog=useRef<HTMLDialogElement>(null);
@@ -139,7 +142,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           verticalRun=coordinateVertical(levels,context,results.some(r=>!r.result||r.result.missing.length>0)||levels.length!==results.length);
         }catch(e){
           if(signal.aborted)return;
-          verticalRun={review:heldReview('Refresh building measurements and retry.'),spans:[],checks:['Vertical review unavailable · '+message(e)],blocked:true,held:0};
+          verticalRun={penetrations:{rows:[],holds:['Structural review unavailable']},review:heldReview('Refresh building measurements and retry.'),spans:[],checks:['Vertical review unavailable · '+message(e)],blocked:true,held:0};
         }
         showVertical(verticalRun);
         const reviewState=buildingReview(results,verticalRun);
@@ -152,7 +155,12 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           const items=verticalRun.spans.filter(s=>s.discipline===d);
           return items.length?'<article><h2>'+d+' · preliminary risers</h2><p>Not to scale. Dashed spans need review.</p><div class="plan">'+riserDiagram(items,floors)+'</div></article>':'';
         }).join('');
-        const html=preliminaryDocument('Building · preliminary review',index+diagrams);
+        const schedules=['Sleeve','Opening'].map(kind=>{
+          const lines=verticalRun.penetrations.rows.filter(r=>r.kind===kind).map(penetrationLine);
+          return buildingIndex([kind+' schedule · '+lines.length+' saved crossings · No cutting authorization',
+            ...verticalRun.penetrations.holds,...lines]);
+        }).join('');
+        const html=preliminaryDocument('Building · preliminary review',index+diagrams+schedules);
         const start=html.lastIndexOf('</body>');
         file(URL.createObjectURL(new Blob([html.slice(0,start),...pages,html.slice(start)],{type:'text/html;charset=utf-8'})));
       }
@@ -175,10 +183,14 @@ export function BuildingRun({path,sheets,floors,review}:Props){
   const label=progress?'Building progress':count?'Generated drawings':'Generation blocked';
   return <section className="drafts panel" aria-label="Building generation" style={{overflowWrap:'anywhere',marginBottom:12}}>
     <div className="drafts-head"><h2>All floors · four disciplines</h2>
-      <button type="button" className="secondary" disabled={!!progress||apply.busy} aria-expanded={measuring} onClick={()=>measure(!measuring)}>{measuring?'Close measurements':'Review measurements'}</button>
-      <button type="button" disabled={measuring} onClick={()=>progress?dialog.current?.showModal():void run()}>{progress?'View progress':'Generate Complete Building'}</button>
-      {!measuring&&!progress&&!!rows.length&&<button type="button" className="secondary" onClick={()=>dialog.current?.showModal()}>View results</button>}
+      <button type="button" className="secondary" disabled={!!progress||apply.busy||structural} aria-expanded={measuring} onClick={()=>measure(!measuring)}>{measuring?'Close measurements':'Review measurements'}</button>
+      <button type="button" className="secondary" disabled={!!progress||apply.busy||measuring} aria-expanded={structural} onClick={()=>struct(!structural)}>{structural?'Close crossings':'Sleeves & openings'}</button>
+      <button type="button" disabled={measuring||structural} onClick={()=>progress?dialog.current?.showModal():void run()}>{progress?'View progress':'Generate Complete Building'}</button>
+      {!structural&&!measuring&&!progress&&!!rows.length&&<button type="button" className="secondary" onClick={()=>dialog.current?.showModal()}>View results</button>}
     </div>
+    {structural&&<Penetrations path={path.replace(/architecture$/,'building-model')} onSave={()=>{
+      file('');showVertical(undefined);saved(undefined);show([]);update(undefined);
+    }}/>}
     {measuring&&<MeasurementReview path={path.replace(/architecture$/,'building-model')} onSave={()=>{
       file('');showVertical(undefined);saved(undefined);show([]);update(undefined);
     }}/>}
@@ -246,6 +258,9 @@ export function BuildingRun({path,sheets,floors,review}:Props){
             </fieldset>
           </form>
         </details>:<p>{vertical.review.holds.length?'Resolve the holds and regenerate before applying.':'A drawing reviewer must approve these paths.'}</p>)}
+      {vertical&&!progress&&<button type="button" className="secondary" onClick={()=>{dialog.current?.close();struct(true)}}>
+        Review sleeves & openings · {vertical.penetrations.rows.length} saved crossings
+      </button>}
       {vertical&&<details open={vertical.blocked}>
         <summary>Vertical coordination · {vertical.spans.length} proposed spans · {vertical.held} held · {vertical.checks.length} setup checks</summary>
         <p>Floor elevations only. Verify actual service heights, sleeves and clearances. Saved risers stay unchanged.</p>

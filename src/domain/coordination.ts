@@ -7,7 +7,12 @@ export type Evidence = { valueMm: number; checkMm: number; source: string; check
 export type EnvelopeKind = 'structure' | 'shaft' | 'slab' | 'opening' | 'equipment' | 'clearance-zone';
 export type Envelope = { kind: EnvelopeKind; padding: [Evidence, Evidence, Evidence] };
 export type Endpoint = { key: string; vertex: number };
+export type PenetrationDecision={
+  key:string;state:'pending'|'accepted'|'rejected';submittedBy:string;reviewedBy?:string;
+  opening:[Evidence,Evidence];sleeve?:[Evidence,Evidence];detail:string;firestop:string;review?:string;
+};
 export type CoordinationDraft = {
+  penetrations?:PenetrationDecision[];
   datums: { floorId: string; evidence: Evidence }[];
   elevations: { key: string; vertices: Evidence[]; envelope?: Envelope }[];
   links: { from: Endpoint; to: Endpoint }[];
@@ -46,16 +51,19 @@ function box(points: Point3[], padding: [number,number,number]): Box {
 }
 // Closed segment against a conservative, axis-aligned envelope. Include touching
 // and the 2 mm uncertainty band. Openings/shafts never imply automatic clearance.
-export function hits(a:Point3,b:Point3,bounds:Box) {
+export function clipBox(a:Point3,b:Point3,bounds:Box,margin:number) {
   let low=0, high=1;
   for(const axis of axes) {
-    const v=b[axis]-a[axis], min=bounds.min[axis]-gridToleranceMm, max=bounds.max[axis]+gridToleranceMm;
-    if(v===0) { if(a[axis]<min || a[axis]>max) return false; continue; }
+    const v=b[axis]-a[axis], min=bounds.min[axis]-margin, max=bounds.max[axis]+margin;
+    if(v===0) { if(a[axis]<min || a[axis]>max) return null; continue; }
     const p=(min-a[axis])/v, q=(max-a[axis])/v;
     low=Math.max(low,Math.min(p,q)); high=Math.min(high,Math.max(p,q));
-    if(low>high) return false;
+    if(low>high) return null;
   }
-  return true;
+  return {low,high};
+}
+export function hits(a:Point3,b:Point3,bounds:Box){
+  return clipBox(a,b,bounds,gridToleranceMm)!==null;
 }
 function length3(points: Point3[]) {
   return quantizeMm(points.slice(1).reduce((sum,p,i)=>{const q=points[i]!; return sum+Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z)},0));

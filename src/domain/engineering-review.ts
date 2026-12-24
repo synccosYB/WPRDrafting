@@ -74,6 +74,9 @@ export function buildingReview(rows:FloorResult[],vertical?:ReturnType<typeof co
     for(const check of vertical.checks)pending.add(check);
     for(const span of vertical.spans)for(const check of span.checks)
       pending.add(span.service+' · '+span.handles.join(' → ')+' · '+check);
+    for(const hold of vertical.penetrations.holds)pending.add(hold);
+    for(const r of vertical.penetrations.rows)if(r.decision?.state!=='accepted')
+      pending.add(r.floor+' · '+r.service+' · Review '+r.kind.toLowerCase()+' at '+r.host);
     for(const hold of vertical.review.holds)pending.add(hold);
     if(vertical.review.proposals.length)pending.add('Review the proposed 3D paths and regenerate after applying.');
   }

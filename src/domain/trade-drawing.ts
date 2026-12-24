@@ -198,6 +198,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   }
   const severity=(b:typeof routing.branches[number])=>b.crossings.length?2:b.nearWallMm!==undefined?1:0;
   const arrows=new Set<string>();
+  const wallReview:{tag:string;service:string;point:XY}[]=[];
   const routes=[...routing.branches].sort((a,b)=>severity(b)-severity(a)).map(b=>{
     const layer=b.service+(b.approvedOpening?'-ROUTE-OPENING-REVIEW':b.crossings.length?'-ROUTE-CONFLICT':b.nearWallMm!==undefined?'-ROUTE-HOLD':'-ROUTE-QA');
     const path=b.points.slice(1).map((p,i)=>segment(b.points[i]!,p,b.service,layer)).join('');
@@ -216,9 +217,13 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
       }
     }
     const flags=b.crossings.map(p=>{
+      if(wallReview.some(row=>row.service===b.service&&Math.hypot(row.point.x-p.x,row.point.y-p.y)*g.mmPerPoint<=gridToleranceMm))return '';
+      const tag=trade+'-W'+(wallReview.length+1);
+      wallReview.push({tag,service:b.service,point:p});
+      note({x:p.x+4,y:p.y-4},tag,5,trade+'-WALL-REVIEW');
       const x=line({x:p.x-3,y:p.y-3},{x:p.x+3,y:p.y+3},b.service+'-CHECK')+
         line({x:p.x-3,y:p.y+3},{x:p.x+3,y:p.y-3},b.service+'-CHECK');
-      return '<path d="'+x+'" stroke="#bc1635" stroke-width="1.6"/>';
+      return '<path d="'+x+'" stroke="#bc1635" stroke-width="1.6"/><text x="'+(p.x+4)+'" y="'+(p.y-4)+'" font-size="5" fill="#bc1635">'+tag+'</text>';
     }).join('');
     return '<g><title>'+escapeXml(b.service+' '+b.from+' to '+b.to)+'</title><path fill="none" stroke="'+(b.crossings.length?'#bc1635':b.nearWallMm!==undefined?'#962eba':routeColors[b.service]??'#007367')+'" stroke-width="1.7" stroke-dasharray="6 3" d="'+path+'"/>'+arrow+flags+'</g>';
   }).join('');
@@ -260,7 +265,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   }
   const frame=[x0,y0,x1-x0,y1-y0] as const;
   const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+frame.join(' ')+'" font-family="sans-serif"><rect x="'+x0+'" y="'+y0+'" width="'+frame[2]+'" height="'+frame[3]+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+symbols+teeSymbols+annotations+markers+'</svg>';
-  return {networks,lengths,checks,...(fabrication?{vertical,domestic,demand,mains,frame}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
+  return {wallReview:wallReview.map(r=>({tag:r.tag,service:r.service,x:r.point.x*g.mmPerPoint,y:-r.point.y*g.mmPerPoint})),networks,lengths,checks,...(fabrication?{vertical,domestic,demand,mains,frame}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
 }
 
 // Every hold references the selected drawing's handles and local sheet frame.
@@ -397,7 +402,7 @@ export function preliminarySet(level:Floor,answers:Answers={},revision=0){
 }
 type Generated=NonNullable<ReturnType<typeof preliminarySet>>;
 type Item=NonNullable<Generated['drawings'][number]>;
-export type DraftStage=Omit<Item,'plan'> & {plan:Pick<Item['plan'],'checks'|'trade'|'svg'|'dxf'|'legend'> & {
+export type DraftStage=Omit<Item,'plan'> & {plan:Pick<Item['plan'],'checks'|'trade'|'svg'|'dxf'|'legend'|'wallReview'> & {
   routing:Pick<Item['plan']['routing'],'name'|'holds'>}} | null;
 export type DraftPackage=Omit<Generated,'drawings'> & {drawings:DraftStage[];
   design?:import('./autonomous-design.ts').DesignSummary;
@@ -408,8 +413,8 @@ export type DraftPackage=Omit<Generated,'drawings'> & {drawings:DraftStage[];
 export function compactStage(item:Item|null):DraftStage{
   if(!item)return null;
   const {plan,...metadata}=item;
-  const {checks,trade,svg,dxf,legend,routing}=plan;
-  return {...metadata,plan:{checks,trade,svg,dxf,legend,routing:{name:routing.name,holds:routing.holds}}};
+  const {checks,trade,svg,dxf,legend,routing,wallReview}=plan;
+  return {...metadata,plan:{checks,trade,svg,dxf,legend,wallReview,routing:{name:routing.name,holds:routing.holds}}};
 }
 
 export function preliminaryPages(set:DraftPackage){
@@ -447,6 +452,8 @@ export function preliminaryPages(set:DraftPackage){
       (set.coordination.incomplete?'<p>Incomplete coordination. Review all routes.</p>':'')+
       set.coordination.contacts.filter(c=>c.pair.includes(plan.trade)).map(c=>'<p>'+c.key+' · '+escapeXml(c.paths.join(' / '))+' · '+c.gapMm.toFixed(3)+' mm · '+escapeXml(c.review??'')+'</p>').join('')+
       '</details>'+
+      (plan.wallReview?.length?'<details><summary>Wall crossing candidates · '+plan.wallReview.length+'</summary><p>Local plan XY in mm. Verify the wall and elevation before requesting an opening.</p>'+
+        plan.wallReview.map(w=>'<p>'+escapeXml(w.tag+' · '+w.service)+' · '+w.x.toFixed(2)+', '+w.y.toFixed(2)+'</p>').join('')+'</details>':'')+
       '<details><summary>Routing evidence and holds</summary><p>'+escapeXml(plan.routing.holds.join(' '))+'</p>'+
       plan.checks.map(c=>'<p>'+escapeXml(c.service+' '+c.from+' → '+c.to+' · '+c.need)+'</p>').join('')+
       '<p>Outside routing scope · '+escapeXml(connections.outside.join(', ')||'None')+'</p><p>Source SHA-256 · '+escapeXml(set.sha)+'</p></details></article>';

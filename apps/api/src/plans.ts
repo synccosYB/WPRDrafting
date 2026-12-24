@@ -1,3 +1,4 @@
+import {sharedWork} from '../../../src/domain/shared-work.ts';
 import {evidenceKey,evidenceProblem} from '../../../src/domain/evidence.ts';
 import {coordinationAppendix} from '../../../src/domain/coordination-appendix.ts';
 import {coordinatedBuilding} from '../../../src/domain/coordination.ts';
@@ -130,8 +131,9 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
   });
 
   // Cache only immutable decoded geometry, never answers, floor links or grids.
-  let decoded:{key:string;until:number;scan:ReturnType<typeof scanArchitecture>}|undefined;
-  async function loadArchitecture(request:FastifyRequest,writing=false,recognition?:{source:string;viewport:string},selected?:{projectId:string;sheetId:string}){
+  const decode=sharedWork<Awaited<ReturnType<typeof scanArchitecture>>>(3,180000);
+ const preview=sharedWork<Awaited<ReturnType<typeof renderPlanPage>>>();
+ async function loadArchitecture(request:FastifyRequest,writing=false,recognition?:{source:string;viewport:string},selected?:{projectId:string;sheetId:string}){
     const {projectId,sheetId}=selected??readInput(projectParams.extend({sheetId:uuid}),request.params);
     const actor=await requireProject(request,projectId);
     const canEdit=actor.role==='admin'||actor.canReviewDrawings;
@@ -141,14 +143,10 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const bytes=await requireStorage().read(`plans/projects/${projectId}/cad/${sheet.sha}.dwg`);
     if(!bytes||digest(bytes)!==sheet.sha)throw new RequestError(409,'DWG checksum mismatch.');
     const key=JSON.stringify([projectId,sheet.sha,sheet.frame]);
-    if(!decoded||decoded.key!==key||decoded.until<Date.now()){
-      const scan=scanArchitecture(bytes,sheet.sha,sheet.frame);
-      decoded={key,until:Date.now()+180000,scan};
-      void scan.catch(()=>{if(decoded?.scan===scan)decoded=undefined});
-    }
-    const {hits,drawings}=structuredClone(await decoded.scan);
-    const views=(drawings??[]).filter(g=>g.layout===sheet.layout);
-    // One geometry feeds the question register, room assignments and all exports.
+    const scanned=await decode(key,()=>scanArchitecture(bytes,sheet.sha,sheet.frame));
+ const hits=structuredClone(scanned.hits);
+ const views=structuredClone((scanned.drawings??[]).filter(g=>g.layout===sheet.layout));
+ // One geometry feeds the question register, room assignments and all exports.
     // Retain a physical CAD insert ahead of a coincident concept of the same kind.
     for(const view of views){
       if(sheet.frame && sheet.confirmedFloor && !view.title)view.title=sheet.confirmedFloor;
@@ -464,12 +462,7 @@ app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=
       if(!bytes||digest(bytes)!==sha)throw new RequestError(409,'DWG source changed.');
       const frame=cad.modelFrame?{modelFrame:cad.modelFrame,scale:cad.scale}:undefined;
       const key=JSON.stringify([projectId,sha,frame]);
-      if(!decoded||decoded.key!==key||decoded.until<Date.now()){
-        const scan=scanArchitecture(bytes,sha,frame);
-        decoded={key,until:Date.now()+180000,scan};
-        void scan.catch(()=>{if(decoded?.scan===scan)decoded=undefined});
-      }
-      const views=(await decoded.scan).drawings?.filter(v=>v.layout===cad.layout);
+      const views=(await decode(key,()=>scanArchitecture(bytes,sha,frame))).drawings?.filter(v=>v.layout===cad.layout);
       const building=views?.length===1?views[0]?.building:undefined;
       if(!building)throw new RequestError(422,'Review the DWG viewport before measuring.');
       result.notes=building.notes.map(n=>({text:n.text,ref:n.handle}));
@@ -877,14 +870,16 @@ app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=
       return reply.type('image/png').header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff').send(detail);
     }
     const key = `plans/projects/${projectId}/previews/v1/${plot.sha256}/${page}-${width}.png`;
-    let image = await store.read(key);
-    if (!image) {
-      const pdf = await store.read(plot.storageKey);
-      if (!pdf || digest(pdf) !== plot.sha256) throw new RequestError(503, 'The original plan is temporarily unavailable.');
-      image = await renderPlanPage(pdf, page, width);
-      try { await store.write(key, image); } catch { request.log.warn('Could not cache a plan preview'); }
-    }
-    return reply.type('image/png').header('X-Content-Type-Options', 'nosniff').send(image);
+    const image=await preview(key,async()=>{
+ const cached=await store.read(key);
+ if(cached)return cached;
+ const pdf=await store.read(plot.storageKey);
+ if(!pdf||digest(pdf)!==plot.sha256)throw new RequestError(503,'The original plan is temporarily unavailable.');
+ const rendered=await renderPlanPage(pdf,page,width);
+ try{await store.write(key,rendered)}catch{request.log.warn('Could not cache a plan preview')}
+ return rendered;
+ });
+ return reply.type('image/png').header('X-Content-Type-Options', 'nosniff').send(image);
   });
 
   app.post(`${route}/:setId/drafting-scope`, async (request) => {

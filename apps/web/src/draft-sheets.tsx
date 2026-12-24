@@ -243,7 +243,14 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
       jump.current=false;cards.current.scrollIntoView({block:'start'});cards.current.focus({preventScroll:true});
     }
   },[set]);
-  const file=useMemo(()=>set?'data:text/html;charset=utf-8,'+encodeURIComponent(preliminaryHtml(set)):'',[set]);
+  const assets=useMemo(()=>set?.drawings.map(item=>item?{svg:svgUrl(item.plan.svg),dxf:'data:text/plain;charset=utf-8,'+encodeURIComponent(item.plan.dxf)}:null),[set]);
+ function downloadSet(){
+ if(!set)return;
+ const url=URL.createObjectURL(new Blob([preliminaryHtml(set)],{type:'text/html;charset=utf-8'}));
+ const link=document.createElement('a');
+ link.href=url;link.download=stem+'.html';
+ try{link.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),60000)}
+ }
   const [large,enlarge]=useState<number>();
   const [focus,locate]=useState<string>();
   const [filter,search]=useState('');
@@ -275,7 +282,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
   return <section aria-label="First drafts"  className="drafts">
     <div className="drafts-head"><h2>{level.title}</h2>{picker}
       {!running&&<button type="button" disabled={!viewport} onClick={()=>{recognize.current=answers.canEdit;jump.current=true;start(true)}}>Generate all 4 disciplines</button>}
-      {!!generated&&<a className="button-link" download={stem+'.html'} href={file}><Icon k="download"/>Download preliminary set</a>}</div>
+      {!!generated&&<button type="button" onClick={downloadSet}><Icon k="download"/>Download preliminary set</button>}</div>
     <div className="panel" aria-live="polite" style={{overflowWrap:'anywhere'}}>
       {!viewport?'No usable DWG viewport. Check the source sheet.':error?<><span role="alert">{error}</span> {!blocked&&<button onClick={()=>{fail('');retry(n=>n+1)}}>Retry connection</button>} <a href={project}>Floor setup</a> <a href={project+'/plans'}>Review plans</a></>:
         !running?'Generate plumbing, mechanical, electrical and sprinkler sheets together. Saved drawing revisions stay unchanged. New unmatched symbols use billable AI for drawing reviewers.':
@@ -370,7 +377,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
         return <article key={name} className="draft-card" aria-label={name+' sheet'}>
           <header><h3>{name}</h3>{item?<span className={'chip '+('warning')}>{item.plan.checks.length?count(item.plan.checks.length,'path')+' to check':'Review connections'}</span>:<span className="chip">Not drawn</span>}</header>
           {item?<>
-            <button className="draft-image" aria-label={'Enlarge the '+name+' sheet'} onClick={()=>{enlarge(i);dialog.current?.showModal()}}><img alt={item.plan.routing.name+' automatic sheet'} src={svgUrl(item.plan.svg)}/></button>
+            <button className="draft-image" aria-label={'Enlarge the '+name+' sheet'} onClick={()=>{enlarge(i);dialog.current?.showModal()}}><img loading="lazy" decoding="async" alt={item.plan.routing.name+' automatic sheet'} src={assets?.[i]?.svg}/></button>
             <p>{item.summary}. {item.assigned} of {item.physical} CAD blocks matched to a room.</p>
             {schedule&&<details style={{overflowWrap:'anywhere'}}>
               <summary>{label} · {schedule.rows.length} entries · {schedule.held} to check</summary>
@@ -426,8 +433,8 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
               </details>)}
             </details>
             <details><summary>What is on hold</summary><p>{item.plan.routing.holds.join(' ')||'Nothing on this sheet.'}</p></details>
-            <footer><a download={stem+'-'+item.plan.trade+'.dxf'} href={'data:text/plain;charset=utf-8,'+encodeURIComponent(item.plan.dxf)}>DXF</a>
-              <a download={stem+'-'+item.plan.trade+'.svg'} href={svgUrl(item.plan.svg)}>SVG</a></footer>
+            <footer><a download={stem+'-'+item.plan.trade+'.dxf'} href={assets?.[i]?.dxf}>DXF</a>
+              <a download={stem+'-'+item.plan.trade+'.svg'} href={assets?.[i]?.svg}>SVG</a></footer>
           </>:<p>Check for missing symbols or ambiguous CAD handles on this sheet.</p>}
         </article>;
       })}</div>:

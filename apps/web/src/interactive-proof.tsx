@@ -40,10 +40,19 @@ export async function fromPdf(response:Response):Promise<Proof>{
         if(x===undefined||y===undefined)continue;
         marks.push({id:item.str,detail:'Printed text · page '+i,point:{x,y},review:false,systems:[]});
       }
-      sheets.push({name:'Page '+i,image:canvas.toDataURL('image/png'),width:canvas.width,height:canvas.height,
+      const png=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error('Could not encode PDF preview.')),'image/png'));
+ const width=canvas.width,height=canvas.height;
+ canvas.width=0;
+ page.cleanup();
+ const image=await new Promise<string>((resolve,reject)=>{
+ const reader=new FileReader();
+ reader.onload=()=>resolve(String(reader.result));
+ reader.onerror=()=>reject(reader.error);
+ reader.readAsDataURL(png);
+ });
+ sheets.push({name:'Page '+i,image,width,height,
         marks,lines:[],note:'Use the original PDF for printing at scale. All review and approval markings remain as printed.'});
-      canvas.width=0;
-      page.cleanup();
+
     }
   }finally{await task.destroy()}
   return {name:response.headers.get('content-disposition')?.match(/filename="([^"]+)"/i)?.[1]?.replace(/\.pdf$/i,'')||'WPR-proof',sheets,pdf:await encode(blob)};

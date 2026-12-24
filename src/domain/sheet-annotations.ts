@@ -53,6 +53,7 @@ export function sheetAnnotations(trade:string,runs:DimensionRun[],rooms:SheetRoo
     return false;
   }
   const xy=(p:XY)=>[p.x*scale,-p.y*scale].map(v=>v.toFixed(2)).join(', ');
+  // Labels round to hundredths of a millimetre. Never use that display rounding for identity.
   const dimensionRows=runs.map((r,i)=>{
     const tag=trade+'-D'+String(i+1).padStart(3,'0');
     const text=tag+' '+r.service+' '+r.lengthMm.toFixed(2)+' mm';
@@ -61,7 +62,8 @@ export function sheetAnnotations(trade:string,runs:DimensionRun[],rooms:SheetRoo
     const layer=trade+(held?'-DIM-HOLD':'-DIM-PLAN');
     const color=held?'#9b3519':'#004e60';
     const shown=label(mid,text,layer,color,true)||label(mid,tag,layer,color,true);
-    return {tag,service:r.service,length:r.lengthMm,start:xy(r.a),end:xy(r.b),held,shown};
+    const endpoints=[r.a,r.b].map(p=>JSON.stringify([p.x,p.y])).sort();
+    return {tag,service:r.service,length:r.lengthMm,endpoints,start:xy(r.a),end:xy(r.b),held,shown};
   });
   const seen=new Set<string>();
   for(const room of rooms){

@@ -28,7 +28,7 @@ export function planItems(set:DraftPackage,floor:string){
     // These fragments are already split at shared trunks by the drawing writer.
     for(const r of plan.dimensionRows){
       if(!Number.isFinite(r.length)||r.length<=0)throw new RangeError('Invalid route length.');
-      const id=JSON.stringify(['plan',plan.sheetId,r.service,[r.start,r.end].sort()]);
+      const id=JSON.stringify(['plan',set.sha,plan.sheetId,r.service,r.endpoints??[r.start,r.end].sort()]);
       items.push({...base,id,basis:'Plan routes',item:r.service,quantity:r.length/1000,unit:'m',
         state:r.held||r.length<=gridToleranceMm||set.coordination.incomplete?'Held':'Preliminary',
         reference:reference+' / '+r.tag});

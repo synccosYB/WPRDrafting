@@ -1,3 +1,4 @@
+import {scanRaster} from './plan-ocr.ts';
 import {linkedSheet} from './floor-setup.ts';
 import {measurementPage} from './plan-pdf.ts';
 import {millimetres,pdfDimensions,type PlanRead} from '../../../src/domain/plan-measurements.ts';
@@ -401,6 +402,19 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       const inside=(x:number,y:number)=>!area||x>=area.left*page.width&&x<=area.right*page.width&&y>=area.top*page.height&&y<=area.bottom*page.height;
       result.notes=page.notes.filter(n=>inside(n.left,n.top)&&inside(n.right,n.bottom)&&n.text.length<=200)
         .map(n=>({text:n.text,ref:n.left.toFixed(2)+','+n.top.toFixed(2),x:(n.left+n.right)/2,y:(n.top+n.bottom)/2}));
+      // Sparse title blocks can coexist with scanned drawing content.
+      if(result.notes.length<40||!result.notes.some(n=>/\b(?:FFE|PAD(?:DING)?|Z\s*#?\d+)\b/i.test(n.text))){
+        try{
+          const raster=await scanRaster(bytes,sheet.page,page.width,page.height,inside);
+          const native=result.notes.slice();
+          const unique=raster.filter(n=>!native.some(v=>v.text.toLowerCase().replace(/\s/g,'')===n.text.toLowerCase().replace(/\s/g,'')&&
+            Math.hypot(v.x!-n.x!,v.y!-n.y!)<10));
+          result.notes.push(...unique);
+          result.ocr=unique.length+' OCR readings · Review against the original and an independent source.'+(raster.length>=500?' Reading limit reached. Check remaining annotations manually.':'');
+        }catch{
+          result.ocr='OCR unavailable or busy. Reopen measurements to retry or enter verified values manually.';
+        }
+      }
       result.dimensions=pdfDimensions(result.notes,page.lines.filter(([x,y,u,v])=>inside(x,y)&&inside(u,v)),cal.transform.scale);
     }
     return result;

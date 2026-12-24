@@ -1,44 +1,56 @@
-import {measurementMatches,type PlanRead} from '../../../src/domain/plan-measurements.ts';
+import {inspectMeasurements,type PlanRead,type Annotation} from '../../../src/domain/plan-measurements.ts';
 import {gridToleranceMm} from '../../../src/domain/grid-alignment.ts';
 import {useEffect,useState} from 'react';
 import {missingMeasurements,verify,validServicePadding,type CoordinatedBuilding,type Evidence,type Envelope} from '../../../src/domain/coordination.ts';
 import {api,useLoad,useWrite} from './api.ts';
 
+function Reading({note}:{note:Annotation}){
+  return <div style={{overflowWrap:'anywhere'}}>
+    {note.preview&&<img style={{display:'block',maxWidth:'100%',height:'auto'}} src={'data:image/png;base64,'+note.preview} alt="Original plan annotation"/>}
+    {note.text} · {note.ref}{note.confidence!==undefined?' · OCR confidence '+note.confidence+'%':''}
+  </div>;
+}
 export function MeasurementReview({path,onSave}:{path:string;onSave:()=>void}){
   const {data,error,reload}=useLoad<CoordinatedBuilding>(path);
   const [index,select]=useState(0);
   const [issue,warn]=useState('');
   const save=useWrite();
   const items=data?missingMeasurements(data):[],item=items[index]??items[0];
+  const [retry,rescan]=useState(0);
   const [audit,choose]=useState('');
   const floorId=item?.floorId||audit||data?.floors[0]?.floorId;
   const [plan,setPlan]=useState<{id:string;scan?:PlanRead;error?:string}>();
   useEffect(()=>{
     if(!floorId)return;
-    setPlan(undefined);
+    if(!retry)setPlan(undefined);
     const controller=new AbortController();
     const signal=controller.signal;
     void api<PlanRead>(path.replace(/building-model$/,'measurements/'+floorId),{signal,cache:'no-store'})
       .then(scan=>{if(!signal.aborted)setPlan({id:floorId,scan})})
       .catch(e=>{if(!signal.aborted)setPlan({id:floorId,error:e.message})});
     return ()=>controller.abort();
-  },[floorId,path]);
+  },[floorId,path,retry]);
   if(error)return <p role="alert">{error.message} <button type="button" onClick={reload}>Retry</button></p>;
   if(!data)return <p role="status">Reading current floor measurements…</p>;
   if(data.gridStatus!=='confirmed'||data.floors.some(f=>f.status!=='registered')||data.coordination.status==='stale')
     return <p>Refresh floor registration and stale coordination records in <a href={path.replace(/\/building-model$/,'')}>Building alignment</a> before adding measurements.</p>;
   if(!floorId)return <p>Link a floor first.</p>;
   const scan=plan?.id===floorId?plan.scan:undefined;
-  const matches=scan?measurementMatches(data,floorId,scan):null;
+  const review=scan?inspectMeasurements(data,floorId,scan):null;
+  const matches=review?.matches,ambiguous=review?.ambiguous??[];
   const dims=scan?.dimensions??[];
   const floor=data.floors.find(f=>f.floorId===floorId);
   const summary=plan?.id!==floorId?<p role="status">Reading linked plan…</p>:plan.error?<p role="alert">{plan.error} Enter evidence manually.</p>:
     !matches?<p role="alert">Calibration changed. Reload the model.</p>:
-    <details open={matches.some(m=>m.conflict)}>
-      <summary>{scan?.source.slice(0,3)} · {dims.filter(d=>d.error!==null&&d.error<=gridToleranceMm).length}/{dims.length} dimension checks within 2 mm · {matches.filter(m=>m.matched).length} saved values agree · {matches.filter(m=>m.conflict).length} conflicts</summary>
+    <details open={!!ambiguous.length||matches.some(m=>m.conflict||!m.unique)}>
+      <summary>{scan?.source.slice(0,3)} · {dims.filter(d=>d.error!==null&&d.error<=gridToleranceMm).length}/{dims.length} dimension checks within 2 mm · {matches.filter(m=>m.matched).length} saved values agree · {matches.filter(m=>m.conflict).length} conflicts · {ambiguous.length} unclear labels</summary>
       <small style={{overflowWrap:'anywhere'}}>{scan?.source}</small>
+      {scan?.ocr&&<p>{scan.ocr} {scan.ocr.includes('unavailable')&&<button type="button" onClick={()=>rescan(n=>n+1)}>Retry OCR</button>}</p>}
+      {ambiguous.map(({note,keys},i)=><div key={i}><Reading note={note}/>
+        <small>{keys.length?'Check object '+floor?.objects.filter(o=>keys.includes(o.key)).map(o=>o.object.id).join(' / '):'Check label and units manually'}</small></div>)}
       {!matches.length&&<p>No unique floor or object measurements. Review the original plan.</p>}
-      {matches.map((m,i)=><p key={i}>{floor?.objects.find(o=>o.key===m.key)?.object.id} {m.field} · {m.mm} mm · {m.conflict?'Conflict, spread '+m.spread.toFixed(3)+' mm':m.matched?'Matches saved evidence':'Independent check needed'} · {m.ref}</p>)}
+      {matches.map((m,i)=><p key={i}>{floor?.objects.find(o=>o.key===m.key)?.object.id} {m.field} · {m.mm} mm · {m.conflict?'Conflict, spread '+m.spread.toFixed(3)+' mm':m.sameSource?'Same source · independent check needed':m.matched?'Agrees with saved measurements':'Independent check needed'} · {m.ref}</p>)}
+      {matches.flatMap(m=>m.rows).filter(r=>r.note.confidence!==undefined||matches.some(m=>!m.unique&&m.rows.includes(r))).map((r,i)=><Reading key={i} note={r.note}/>)}
       <details><summary>Dimension checks</summary>
         {dims.map((d,i)=><p key={i}>{d.ref} · {d.mm} mm · {d.error===null?'No unique check':(d.error<=gridToleranceMm?'Within tolerance':'Review')+' · Δ '+d.error.toFixed(3)+' mm'}</p>)}
       </details>
@@ -48,7 +60,16 @@ export function MeasurementReview({path,onSave}:{path:string;onSave:()=>void}){
       {data.floors.map(f=><option key={f.floorId} value={f.floorId}>{f.name}</option>)}
     </select>{summary}</>;
   const readings=item.fields.map(field=>matches?.find(m=>m.key===item.key&&m.field===field.split(' · ')[0]&&m.unique&&!m.conflict));
-  const hasReading=readings.some(Boolean);
+  const choices=item.fields.map(field=>{
+    const name=field.split(' · ')[0];
+    const exact=matches?.find(m=>m.key===item.key&&m.field===name);
+    const options:{note:Annotation;mm:number}[]=[];
+    if(exact&&(!exact.unique||exact.conflict||exact.note.confidence!==undefined))options.push(...exact.rows);
+    for(const a of ambiguous)if(a.mm!==null&&a.field===name&&item.key&&a.keys.includes(item.key))
+      options.push({note:a.note,mm:a.mm});
+    return options;
+  });
+  const hasReading=readings.some((r,i)=>r&&choices[i]?.length===0);
   return <form key={JSON.stringify([item.floorId,item.key,data.coordination.version,scan?.source])} onSubmit={event=>{
     event.preventDefault();
     const form=new FormData(event.currentTarget);
@@ -57,8 +78,14 @@ export function MeasurementReview({path,onSave}:{path:string;onSave:()=>void}){
     try{
       const measured=item.fields.map((field,i)=>{
         const e={source:read('source'),checkSource:read('checkSource'),valueMm:Number(read('v'+i)),checkMm:Number(read('c'+i))};
-        if(!read('v'+i)||!read('c'+i))throw new Error('Enter both measurements.');
-        if(readings[i]&&scan&&e.source===scan.source&&e.valueMm!==readings[i]!.mm)
+        const choice=read('pick'+i);
+        const selected=choice&&choice!=='manual'?choices[i]?.[Number(choice)]:undefined;
+        if(selected&&scan){
+          e.source=scan.source+' · annotation '+selected.note.ref;
+          e.valueMm=selected.mm;
+        }
+        if((!selected&&!read('v'+i))||!read('c'+i))throw new Error('Enter both measurements.');
+        if(!choices[i]?.length&&readings[i]&&scan&&e.source===scan.source&&e.valueMm!==readings[i]!.mm)
           throw new Error('The value differs from the extracted plan. Provide the corrected source.');
         verify(e);
         if(field.startsWith('Padding')&&(item.service?!validServicePadding(e):Math.min(e.valueMm,e.checkMm)<0))
@@ -82,7 +109,7 @@ export function MeasurementReview({path,onSave}:{path:string;onSave:()=>void}){
       });
     }catch(e){warn(e instanceof Error?e.message:'Check the measurements.')}
   }}>
-    <fieldset disabled={save.busy||plan?.id!==floorId} style={{minWidth:0}}>
+    <fieldset disabled={save.busy||plan?.id!==floorId||!!scan&&!matches} style={{minWidth:0}}>
       <legend>{items.length} pending · Floor datums come first</legend>
       <select aria-label="Measurement to resolve" style={{width:'100%'}} value={items.indexOf(item)}
         onChange={e=>{select(Number(e.target.value));warn('');save.clearError()}}>
@@ -96,12 +123,28 @@ export function MeasurementReview({path,onSave}:{path:string;onSave:()=>void}){
       </select></label>}
       <div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:6}}>
         {['source','checkSource'].map((key,i)=><label key={key}>{i?'Independent source':'Source'}
-          <input name={key} defaultValue={key==='source'&&hasReading?scan?.source:''} maxLength={500} required style={{width:'100%',boxSizing:'border-box'}}/></label>)}
+          <input name={key} defaultValue={key==='source'&&(hasReading||choices.some(c=>c.length))?scan?.source:''} maxLength={500} required style={{width:'100%',boxSizing:'border-box'}}/></label>)}
       </div>
       {item.fields.map((field,i)=><div key={field}>
         <strong>{field}</strong>
+        {!!choices[i]?.length&&<div>
+          {choices[i]!.map((option,j)=><Reading key={j} note={option.note}/>)}
+          <label>Confirm the value for {item.label}
+            <select style={{maxWidth:'100%'}} name={'pick'+i} required defaultValue="" onChange={event=>{
+              const input=event.currentTarget.form?.elements.namedItem('v'+i) as HTMLInputElement|null;
+              if(!input)return;
+              const value=event.currentTarget.value;
+              input.readOnly=value!==''&&value!=='manual';
+              input.value=input.readOnly?String(choices[i]![Number(value)]!.mm):'';
+            }}>
+              <option value="">Choose after checking the plan</option>
+              {choices[i]!.map((option,j)=><option key={j} value={j}>{option.mm} mm · {option.note.ref}</option>)}
+              <option value="manual">Enter corrected measurement</option>
+            </select>
+          </label>
+        </div>}
         <div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:6}}>
-          {['v','c'].map(key=><input key={key} defaultValue={key==='v'?readings[i]?.mm:undefined} type="number" step="any" required name={key+i}
+          {['v','c'].map(key=><input key={key} defaultValue={key==='v'&&!choices[i]?.length?readings[i]?.mm:undefined} type="number" step="any" required name={key+i}
             aria-label={field+(key==='v'?' measurement':' independent check')} placeholder={key==='v'?'Measured mm':'Check mm'} style={{minWidth:0,width:'100%',boxSizing:'border-box'}}/>)}
         </div>
       </div>)}

@@ -24,9 +24,9 @@ export function levelNote(text:string){
   const mm=m?millimetres(m[2]!):null;
   return {datum:mm===null?undefined:m![1]!.toUpperCase().replace('FINISHED FLOOR ELEVATION','FFE'),mm};
 }
-export type Annotation={text:string;ref:string;x?:number;y?:number};
+export type Annotation={confidence?:number;preview?:string;text:string;ref:string;x?:number;y?:number};
 export type Dimension={ref:string;mm:number;error:number|null};
-export type PlanRead={source:string;revision:number;calibration:number;notes:Annotation[];dimensions:Dimension[]};
+export type PlanRead={ocr?:string;source:string;revision:number;calibration:number;notes:Annotation[];dimensions:Dimension[]};
 export function pdfDimensions(notes:Annotation[],lines:PlanLine[],scale:number){
   const result:Dimension[]=[];
   const seen=new Set<string>();
@@ -47,7 +47,7 @@ export function pdfDimensions(notes:Annotation[],lines:PlanLine[],scale:number){
   }
   return result;
 }
-export function measurementMatches(model:CoordinatedBuilding,floorId:string,scan:PlanRead){
+export function inspectMeasurements(model:CoordinatedBuilding,floorId:string,scan:PlanRead){
   const floor=model.floors.find(f=>f.floorId===floorId);
   if(!floor||floor.mappingVersion!==scan.revision||floor.calibrationId!==scan.calibration)return null;
   const identifiers=new Map<string,Set<string>>();
@@ -57,26 +57,36 @@ export function measurementMatches(model:CoordinatedBuilding,floorId:string,scan
     if(!identifiers.has(id))identifiers.set(id,new Set());
     identifiers.get(id)!.add(o.key);
   }
-  const groups=new Map<string,{mm:number;ref:string;key?:string;field:string}[]>();
+  type Reading={mm:number;ref:string;key?:string;field:string;note:Annotation};
+  const groups=new Map<string,Reading[]>();
+  const ambiguous:{note:Annotation;keys:string[];field:string;mm:number|null}[]=[];
   for(const note of scan.notes){
     const level=levelNote(note.text);
     let key:string|undefined,field='Absolute Z',mm=level.mm;
     if(level.datum!=='FFE'){
-      const m=/^(.{1,120}?)\s+(?:Z\s*#?(\d+)|PAD(?:DING)?\s+([XYZ]))\s*[:=]?\s*(.+)$/i.exec(note.text.trim());
-      if(!m)continue;
+      const m=/^(.{1,120}?)\s+(?:Z\s*#?(\d+)(?=\s|[:=])|PAD(?:DING)?\s+([XYZ]))\s*[:=]?\s*(.+)$/i.exec(note.text.trim());
+      if(!m){
+        if(/\b(FFE|FINISHED FLOOR ELEVATION|PADDING|PAD|Z\s*#?\d+)\b/i.test(note.text))
+          ambiguous.push({note,keys:[],field,mm:null});
+        continue;
+      }
       const names=identifiers.get(m[1]!.toUpperCase());
-      if(names?.size!==1)continue;
-      key=[...names][0]!;
       field=m[2]?'Z '+Number(m[2]):'Padding '+m[3]!.toUpperCase();
       mm=millimetres(m[4]!);
+      if(names?.size!==1||mm===null){
+        ambiguous.push({note,keys:[...(names??[])],field,mm});
+        continue;
+      }
+      key=[...names][0]!;
     }
     if(mm===null)continue;
     const id=JSON.stringify([key,field]);
     if(!groups.has(id))groups.set(id,[]);
-    groups.get(id)!.push({key,field,mm,ref:note.ref});
+    const group=groups.get(id)!;
+    if(!group.some(r=>r.mm===mm))group.push({key,field,mm,ref:note.ref,note});
   }
   const saved=new Map(model.coordination.draft.elevations.map(e=>[e.key,e]));
-  return [...groups.values()].map(rows=>{
+  const matches=[...groups.values()].map(rows=>{
     const r=rows[0]!,entry=r.key?saved.get(r.key):undefined;
     const prior=!r.key?model.coordination.draft.datums.find(d=>d.floorId===floorId)?.evidence:
       r.field.startsWith('Z ')?entry?.vertices[Number(r.field.slice(2))-1]:
@@ -85,6 +95,16 @@ export function measurementMatches(model:CoordinatedBuilding,floorId:string,scan
     if(prior)values.push(prior.valueMm,prior.checkMm);
     const spread=Math.max(...values)-Math.min(...values);
     const conflict=spread>band;
-    return {...r,conflict,spread,matched:!!prior&&!conflict,unique:new Set(rows.map(x=>x.mm)).size===1};
+    const sameSource=prior&&[prior.source,prior.checkSource].some(v=>sameEvidence(v,scan.source));
+    return {...r,rows,conflict,spread,sameSource,matched:!!prior&&!sameSource&&!conflict&&rows.length===1,unique:rows.length===1};
   });
+  return {matches,ambiguous};
+}
+export function measurementMatches(...args:Parameters<typeof inspectMeasurements>){
+  return inspectMeasurements(...args)?.matches??null;
+}
+export function sameEvidence(a:string,b:string){
+  const normalize=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
+  const hash=(s:string):string[]=>s.toLowerCase().match(/[a-f0-9]{64}/g)??[];
+  return normalize(a)===normalize(b)||hash(a).some(h=>hash(b).includes(h));
 }

@@ -1,3 +1,4 @@
+import {sameEvidence} from './plan-measurements.ts';
 import { quantizeMm } from './calibration.ts';
 import { gridToleranceMm } from './grid-alignment.ts';
 import type { SavedBuildingSnapshot } from './saved-building.ts';
@@ -16,7 +17,7 @@ export const emptyCoordination = (): CoordinationDraft => ({datums: [], elevatio
 
 export function verify(e: Evidence) {
   const source = e.source.trim().toLowerCase(), checkSource = e.checkSource.trim().toLowerCase();
-  if (!source || !checkSource || source === checkSource) throw new RangeError('Provide two distinct independent evidence references.');
+  if (!source || !checkSource || sameEvidence(source,checkSource)) throw new RangeError('Provide two distinct independent evidence references.');
   if (!Number.isFinite(e.valueMm) || !Number.isFinite(e.checkMm) ||
       Math.abs(e.valueMm)>100_000_000 || Math.abs(e.checkMm)>100_000_000 ||
       Math.abs(e.valueMm-e.checkMm)>gridToleranceMm)
@@ -71,7 +72,14 @@ export function coordinatedBuilding(snapshot: SavedBuildingSnapshot, record: Coo
     verify(d.evidence);
   }
   const known = new Map(snapshot.floors.flatMap(f=>f.objects.map(o=>[o.key,o] as const)));
+  const assigned=new Set<string>();
   for(const e of draft.elevations) {
+    for(const measurement of [...e.vertices,...(e.envelope?.padding??[])]){
+      const ref=measurement.source.trim().toLowerCase();
+      if(!ref.includes(' · annotation '))continue;
+      if(assigned.has(ref))throw new RangeError('This plan annotation was already assigned. Check its object and vertex.');
+      assigned.add(ref);
+    }
     const o=known.get(e.key);
     if(!o?.points?.length || !datums.has(o.floorId)) throw new RangeError('Object needs a registered floor and verified floor datum first.');
     if(e.vertices.length!==o.points.length) throw new RangeError('Verify every saved vertex; the vertex count must match.');

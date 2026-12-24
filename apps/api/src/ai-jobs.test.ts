@@ -1,3 +1,4 @@
+import {fixturePosition} from '../../../src/domain/auto-fixtures.ts';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -89,6 +90,20 @@ test('a worker reclaims an expired lease once and rejects malformed geometry wit
   const [usage] = await db.select().from(aiUsage).where(eq(aiUsage.jobId, id));
   assert.equal(usage?.providerCostNanoUsd, 10_000_001);
 
+  const autoId=randomUUID();
+  const isolated=selectAiReferenceMode(pin,'source')!;
+  await db.insert(aiJobs).values({id:autoId,floorId,actorId,prompt:'Find missing fixtures',pin:{...isolated,auto:true},status:'batch_queued'});
+  await runAiJob(db,storage,runtime);
+  const [auto]=await db.select().from(aiJobs).where(eq(aiJobs.id,autoId));
+  assert.equal(auto?.result?.fixtures[0]?.origin,'AI');
+  assert.equal(auto?.result?.fixtures[0]?.verified,false);
+  const stage=(x?:number)=>db.transaction(tx=>reviewedFixtures(tx,floor!,actorId,{jobId:autoId,review:{
+    fixtures:[{index:0,type:'Sink',measured:x===undefined?undefined:{x,y:location.y}}],
+    questions:[],note:'Independent check'}},runtime));
+  const location=fixturePosition(isolated,auto!.result!.fixtures[0]!);
+  await assert.rejects(stage(),/within 2 mm/);
+  await assert.rejects(stage(location.x+2.01),/within 2 mm/);
+  assert.equal((await stage(location.x+1.99)).length,1);
   const analystId=randomUUID();
   await db.insert(aiJobs).values({id:analystId,floorId,actorId,prompt:'Plan review',pin:{...pin,agent:'plan-analyst'},status:'succeeded',result:done.result});
   await assert.rejects(db.transaction(tx=>reviewedFixtures(tx,floor!,actorId,{jobId:analystId,review:{fixtures:[],questions:[],note:'Reviewed'}},runtime)),/advisory only/);

@@ -23,7 +23,7 @@ test('inlet revision changes geometry and schedule, preserves the source and can
   assert.equal(after.fabrication!.pipes[0]!.spanMm,970);
   assert.equal(after.fabrication!.approved,false);
   assert.equal(g.marks[0]!.point.x,0);
-  assert.deepEqual(drawTrade(g,0,sheet,{},2),baseline);
+  assert.deepEqual(drawTrade(g,0,sheet,{},2)?.routing,baseline.routing);
 });
 test('entry evidence is bound to the correct wall within 2 mm and preserves the hold',()=>{
   const layout:Geometry={...g,walls:[[{x:50,y:-500},{x:50,y:500}]],

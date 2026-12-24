@@ -455,7 +455,7 @@ function Editor({ project, floors, sharedAnchor,path, projectId, floorId, initia
   const placement = !pickingRiser && !riserPick && !measuring && tool !== 'select' && tool !== 'pan';
   const toolName = tools.find(([value]) => value === tool)?.[1].toLowerCase();
   const instruction = placement && isLine(tool)
-    ? tool==='pipe' ? continuing ? 'Tap next bend or finish.' : anchor ? 'Tap the first endpoint.' : 'Tap the pipe start.'
+    ? tool==='pipe' ? continuing ? 'Tap next bend or finish.' : anchor ? 'Tap the second endpoint.' : 'Tap the pipe start.'
     : anchor ? '2 of 2 · Tap the end point on the plan.' : '1 of 2 · Tap the start point on the plan.'
     : `Tap the plan to place ${active ? 'another' : 'a'} ${toolName}.`;
   const hint = riserPick ? '' : measuring ? distance !== null ? 'Measured ' + distance.toFixed(2) + ' mm, for reference only' : first ? 'Pick the end point' : 'Pick the start point' :

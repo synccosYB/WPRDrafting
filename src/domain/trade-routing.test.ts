@@ -15,6 +15,7 @@ test('orthogonal drafts retain endpoints and withhold source approval',()=>{
     const result=proposeRoutes(g,trade);
     assert.equal(result.approved,false);
     assert.match(result.holds[0]!,/Missing/);
+    if(trade==='M'){assert.equal(result.branches.length,0);continue;}
     const path=result.branches[0]!.points;
     assert.deepEqual(path[0],g.marks[0]!.point);
     assert.deepEqual(path.at(-1),g.marks[1]!.point);

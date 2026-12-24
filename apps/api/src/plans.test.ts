@@ -286,7 +286,7 @@ test('resumes a partial 50-page PDF upload, deduplicates and reviews with projec
   assert.ok(reference);
   const matches = [{reference:{x:50,y:20},target:{x:50,y:20}}, {reference:{x:150,y:20},target:{x:150,y:20}},
     {reference:{x:80,y:40},target:{x:80,y:40}}];
-  const payload = {mappingVersion:1,referenceFloorId:reference.floorId,referenceCalibrationId:reference.calibrationId,matches};
+  const payload = {reviewedOverlay:true,priorId:null,baseRevision:0,mappingVersion:1,referenceFloorId:reference.floorId,referenceCalibrationId:reference.calibrationId,matches};
   assert.equal((await post(thirdFloor + '/grid-alignment', {...payload,matches:[...matches.slice(0,2),{...matches[2]!,target:{x:81,y:40}}]})).statusCode,422);
   assert.equal((await get(thirdFloor + '/setup')).json().calibration,null);
   assert.equal((await post(thirdFloor + '/grid-alignment',payload)).statusCode,200);

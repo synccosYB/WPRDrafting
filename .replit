@@ -4,7 +4,7 @@ run = 'npm run setup:cad && npm run build && WPR_CAD_PYTHON="$PWD/.cad-venv/bin/
 [deployment]
 deploymentTarget = "autoscale"
 build = ["sh", "-c", "npm ci --include=dev && python3 -m venv --clear .cad-venv && npm run setup:cad && npm run build"]
-run = ["sh", "-c", 'npm run db:migrate && export RELEASE_COMMIT=254fff87d0c75652950975faafa5a3b033328145 WPR_CAD_PYTHON="$PWD/.cad-venv/bin/python" && exec node dist/apps/api/src/main.js']
+run = ["sh", "-c", 'npm run db:migrate && export RELEASE_COMMIT=5dd6bb976f15ceedfac3e1c65d8e290adce05d78 WPR_CAD_PYTHON="$PWD/.cad-venv/bin/python" && exec node dist/apps/api/src/main.js']
 
 [deployment.database]
 replitManagedMigrations = false
@@ -16,4 +16,4 @@ externalPort = 80
 [objectStorage]
 defaultBucketID = "replit-objstore-ea31f457-a1c1-4ba1-a191-09a2f3a6e576"
 [nix]
-packages = ["tesseract"]
+packages = ["tesseract", "libredwg"]

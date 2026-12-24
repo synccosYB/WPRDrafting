@@ -45,13 +45,15 @@ test('snapping projects to the nearest vector segment and honors the pick radius
   assert.deepEqual(snapToPlanLine({ x: 12, y: 14 }, lines, 3), { x: 12, y: 14 });
 });
 
-test('snapping respects the model tolerance at low zoom and the screen radius at high zoom', () => {
+test('pipe ends acquire within nine pixels and store the target at any zoom', () => {
   const origin = { x: 0, y: 0 };
   const at = (x: number, scale: number) => resolveDrawingSnap({ x, y: 0 }, scale, () => origin).point;
   assert.deepEqual(at(2, 0.01), origin);
-  assert.deepEqual(at(2.01, 0.01), { x: 2.01, y: 0 });
+  assert.deepEqual(at(319, 0.01), origin);
+  assert.deepEqual(at(900, 0.01), origin);
+  assert.deepEqual(at(900.01, 0.01), { x: 900.01, y: 0 });
   assert.deepEqual(at(1, 10), { x: 1, y: 0 });
-  assert.deepEqual(resolveDrawingSnap(origin, 1, () => ({ x: 1.415, y: 1.41 })).point, origin);
+  assert.deepEqual(resolveDrawingSnap(origin, 1, () => ({ x: 1.415, y: 1.41 })).point, {x:1.42,y:1.41});
 });
 
 test('a second distinct pick survives a shared endpoint or plan projection', () => {

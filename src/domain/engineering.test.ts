@@ -60,7 +60,7 @@ test('reject extrapolation and flag pressure shortfalls, overload and invalid sc
   assert.ok(engineering(l,l.spaces[0]!,{...basis,values:{...basis.values,bore:5}}).reviews[0]!.reasons.length);
 });
 
-const complete:Basis={...basis,values:{...basis.values,ductSpeed:4,circuits:2,spacing:3200,wallDistance:1600}};
+const complete:Basis={...basis,values:{...basis.values,ductSpeed:4,circuits:2,spacing:3200,wallDistance:1600,minSpacing:1500,fireSpeed:4,hoseFlow:50,availableFlow:1000}};
 test('saved revisions generate independent sizing proposals at exactly 2 mm',()=>{
   const l=example().floors[0]!,room=l.spaces[0]!;
   const study={handle:'ABC',viewport:'A',version:3,basis:complete};

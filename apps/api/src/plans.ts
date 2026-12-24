@@ -1,3 +1,14 @@
+import {coordinationAppendix} from '../../../src/domain/coordination-appendix.ts';
+import {coordinatedBuilding} from '../../../src/domain/coordination.ts';
+import {coordinateVertical,spanLine,verticalContext,type VerticalInput} from '../../../src/domain/vertical-services.ts';
+import {clearanceLines} from '../../../src/domain/service-review.ts';
+import {projectCoordinationRevisions} from './schema.ts';
+import {buildingIndex,preliminaryDocument,preliminaryPages,sheetDirectory,sheetIndex} from '../../../src/domain/trade-drawing.ts';
+import {takeoffPages} from '../../../src/domain/takeoff.ts';
+import {renderPackage} from './drawing-package.ts';
+import {planItems,summarize,takeoffCsv,type Item} from '../../../src/domain/takeoff.ts';
+import {engineeringReview} from '../../../src/domain/engineering-review.ts';
+import {checkpointPasses,minimumAcceptancePoints} from '../../../src/domain/plan-acceptance.ts';
 import {scanRaster} from './plan-ocr.ts';
 import {measurementSheets} from './measurement-sheets.ts';
 import {measurementPage} from './plan-pdf.ts';
@@ -119,8 +130,8 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
 
   // Cache only immutable decoded geometry, never answers, floor links or grids.
   let decoded:{key:string;until:number;scan:ReturnType<typeof scanArchitecture>}|undefined;
-  async function loadArchitecture(request:FastifyRequest,writing=false,recognition?:{source:string;viewport:string}){
-    const {projectId,sheetId}=readInput(projectParams.extend({sheetId:uuid}),request.params);
+  async function loadArchitecture(request:FastifyRequest,writing=false,recognition?:{source:string;viewport:string},selected?:{projectId:string;sheetId:string}){
+    const {projectId,sheetId}=selected??readInput(projectParams.extend({sheetId:uuid}),request.params);
     const actor=await requireProject(request,projectId);
     const canEdit=actor.role==='admin'||actor.canReviewDrawings;
     if(writing&&!canEdit)throw new RequestError(403,'Drawing review permission is required.');
@@ -300,7 +311,7 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     const {scope,source,projectId,sheetId}=context;
     const {view,prepared,level,revision,grids,primary,proposal,studies}=await prepareView(context,input,true);
     const {stage,...header}=prepared;
-    const fingerprint=hashText(JSON.stringify(['four-trades-v33',source,view,revision,studies,proposal,prepared.coordination,prepared.controls]));
+    const fingerprint=packageFingerprint(source,{view,revision,studies,proposal,prepared});
     const key={sheetId,viewport:input.viewport};
     const where=and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,input.viewport));
     const report=context.reports.get(input.viewport);
@@ -347,6 +358,70 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
     await checkReviews(db);
     return {...header,recognition:report,recognizedMarks:proposal!.marks,design:proposal!.design,drawings,studies,schedule:sizingSchedule(level,drawings,studies)};
   }
+  function packageFingerprint(source:string,{view,revision,studies,proposal,prepared}:Pick<Awaited<ReturnType<typeof prepareView>>,'view'|'revision'|'studies'|'proposal'|'prepared'>){
+    return hashText(JSON.stringify(['four-trades-v33',source,view,revision,studies,proposal,prepared.coordination,prepared.controls]));
+  }
+  app.post('/api/projects/:projectId/drawing-package',async(request,reply)=>{
+    const {projectId}=readInput(projectParams,request.params);
+    await requireProject(request,projectId);
+    const input=writeInput(requestSchema.extend({pdfOnly:z.boolean(),partial:z.boolean(),views:z.array(z.object({
+      sheetId:uuid,viewport:z.string().min(1).max(256),version:z.number().int().nonnegative(),source:z.string().length(64)
+    })).min(1).max(100)}),request);
+    const sheets=[],items:Item[]=[],holds=new Set<string>(),seen=new Set<string>(),pins=[];
+    if(input.partial)holds.add('Partial building. Check excluded or missing views.');
+    const levels:VerticalInput[]=[],pages:string[]=[],entries:ReturnType<typeof sheetIndex>=[];
+    for(const spec of input.views){
+      const {sheetId,viewport}=spec;
+      const context=await loadArchitecture(request,false,undefined,{projectId,sheetId});
+      const result=await prepareView(context,spec,true);
+      const {prepared,proposal,studies,level}=result;
+      if(prepared.checked<minimumAcceptancePoints||!checkpointPasses(prepared.maxError))
+        throw new RequestError(422,'Recheck drawing controls within 2 mm.');
+      const where=and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,viewport));
+      const [run]=await db.select().from(draftRuns).where(where);
+      if(!run||run.fingerprint!==packageFingerprint(context.source,result)||run.stages.length!==trades.length)
+        throw new RequestError(409,'Drawing inputs changed. Generate the building again.');
+      pins.push({where,fingerprint:run.fingerprint});
+      const set={...prepared,drawings:run.stages,design:proposal?.design,recognizedMarks:proposal?.marks,
+        recognition:context.reports.get(viewport),studies,schedule:sizingSchedule(level,run.stages,studies)};
+      if(set.vertical.floor)levels.push({...set.vertical,id:set.vertical.floor,name:level.title,sheet:sheetId,viewport});
+      if(!input.pdfOnly){pages.push(preliminaryPages(set));entries.push(...sheetIndex(set))}
+      const audit=engineeringReview(set);
+      for(const group of audit.groups)for(const line of group.details)holds.add(set.source+' / '+group.name+' / '+line);
+      for(const item of planItems(set,level.title))items.push(item);
+      for(const stage of run.stages){
+        if(!stage)continue;
+        const plan=stage.plan;
+        if(seen.has(plan.sheetId))throw new RequestError(409,'Duplicate sheet. Review floor assignments.');
+        seen.add(plan.sheetId);
+        sheets.push({id:plan.sheetId,trade:plan.trade,revision:set.revision,source:set.source,sha:set.sha,
+          fingerprint:run.fingerprint,error:set.maxError,controls:set.controls,dxf:plan.dxf,svg:plan.svg,
+          dimensions:plan.dimensionRows,devices:plan.devices});
+      }
+    }
+    if(!sheets.length)throw new RequestError(422,'Generate at least one drawing.');
+    const coordination=await db.transaction(async tx=>{
+      const [record]=await tx.select().from(projectCoordinationRevisions).where(eq(projectCoordinationRevisions.projectId,projectId))
+        .orderBy(desc(projectCoordinationRevisions.version)).limit(1);
+      return verticalContext(coordinatedBuilding(await snapshot(tx,projectId),record??null));
+    },{isolationLevel:'repeatable read',accessMode:'read only'});
+    const vertical=coordinateVertical(levels,coordination,input.partial||levels.length!==input.views.length);
+    const names=levels.map(l=>({id:l.id,name:l.name}));
+    const lines=[...clearanceLines(vertical.review),...vertical.checks,...vertical.spans.map(r=>spanLine(r,names)+' · '+r.checks.join(' · '))];
+    for(const line of lines)holds.add(line);
+    for(const row of coordination.materials)items.push(row);
+    const report=summarize(items);
+    const html=input.pdfOnly?'':preliminaryDocument('WPR preliminary review',sheetDirectory(entries)+buildingIndex(lines)+
+      coordinationAppendix(vertical,names)+takeoffPages(report,input.partial||vertical.blocked)+pages.join(''));
+    const file=await renderPackage({pdfOnly:input.pdfOnly,sheets,holds:[...holds],tolerance:gridToleranceMm,
+      csv:{'Coordinated.html':html,'Takeoff-totals.csv':takeoffCsv(report.totals),'Takeoff-detail.csv':takeoffCsv(report.details)}});
+    for(const pin of pins){
+      const [current]=await db.select({fingerprint:draftRuns.fingerprint}).from(draftRuns).where(pin.where);
+      if(current?.fingerprint!==pin.fingerprint)throw new RequestError(409,'Drawings changed during export. Regenerate.');
+    }
+    return reply.header('Cache-Control','private, no-store').header('X-DWG-Count',String(file.count))
+      .header('X-Sheet-Count',String(sheets.length)).type(input.pdfOnly?'application/pdf':'application/zip').send(file.bytes);
+  });
   app.get('/api/projects/:projectId/measurements/:floorId',async(request,reply)=>{
     const {projectId,floorId}=readInput(projectParams.extend({floorId:uuid}),request.params);
     await requireProject(request,projectId);

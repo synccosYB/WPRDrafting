@@ -1449,6 +1449,49 @@ def layer_visible(drawing, entity, frozen):
     return True
 
 
+def check_equal_chains(checks, drawing, mm, paper_scale):
+    """Only a contiguous, unbranched dimension string establishes EQ."""
+    groups = {}
+    for c in checks:
+        if c["label"].strip().upper() != "EQ":
+            continue
+        entity = drawing.entitydb[c["handle"]]
+        a,b = c["anchors"]
+        start,end = sorted((p["model"]["x"],p["model"]["y"]) for p in (a,b))
+        dx,dy=end[0]-start[0],end[1]-start[1]
+        length=math.hypot(dx,dy)
+        if not length or not math.isfinite(length):
+            continue
+        if abs(dx)<1e-6:
+            axis,base=1,start[0]
+        elif abs(dy)<1e-6:
+            axis,base=0,start[1]
+        else:
+            continue
+        projected=math.dist(*(tuple(p["point"][k] for k in ("x","y")) for p in (a,b)))*paper_scale
+        native=abs(entity.get_measurement())*mm
+        if not all(math.isfinite(x) for x in (native,projected)):
+            continue
+        key=(c["viewport"],entity.dxf.layer,axis,round(base,5))
+        groups.setdefault(key,[]).append((min(start[axis],end[axis]),max(start[axis],end[axis]),length,native,projected,c))
+    for rows in groups.values():
+        rows.sort(key=lambda r:r[:2])
+        chains=[]
+        high=-math.inf
+        for row in rows:
+            if row[0]>high+1e-5:
+                chains.append([])
+            chains[-1].append(row)
+            high=max(high,row[1])
+        for chain in chains:
+            if len(chain)<2 or any(abs(r[1]-s[0])>1e-5 for r,s in zip(chain,chain[1:])):
+                continue
+            values=[v for row in chain for v in row[2:5]]
+            for *_,c in chain:
+                c["delta"]=max(values)-min(values)
+                c["display"]="EQ · chain of "+str(len(chain))
+
+
 def building_evidence(drawing, viewport, bounds, unit, mm, visible, project):
     # Layer names identify review candidates, never load capacity or clear height.
     restrictions, notes, checks = [], [], []
@@ -1516,6 +1559,7 @@ def building_evidence(drawing, viewport, bounds, unit, mm, visible, project):
         checks.append(check)
         if len(checks)>40000:
             raise ValueError("Too many viewport dimensions. Split the layout.")
+    check_equal_chains(checks,drawing,mm,mm*v.view_height/(unit*v.height))
     # Each native crossing retains both source handles. Never extrapolate
     # beyond either segment or use a control from a different viewport.
     controls=[]

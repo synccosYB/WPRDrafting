@@ -72,6 +72,51 @@ function Coordination({g}:{g:ViewGeometry}){
   </details>;
 }
 
+import {baselines,preceding,compareCad} from '../../../src/domain/cad-revisions.ts';
+type RevisionView=ModelView & {additional?:ModelView[]};
+function RevisionPanel({current,sheets,path}:{current:RevisionView;sheets:Sheet[];path:string}){
+ const sheet=sheets.find(s=>s.id===current.sheet.id)??current.sheet;
+ const candidates=baselines(sheet,sheets);
+ const [choice,pick]=useState('');
+ const alternatives=[...new Map(sheets.filter(s=>s.sha!==sheet.sha&&!candidates.some(c=>c.sha===s.sha&&c.page===s.page)).map(s=>[s.sha+'|'+s.page,s])).values()];
+ const previous=choice?[...candidates,...alternatives].find(s=>s.id===choice):preceding(sheet,candidates);
+ return <section className="panel" aria-label="Architectural revision comparison" style={{minWidth:0,overflowWrap:'anywhere'}}>
+ <strong>Architectural revisions · {sheet.number} · {sheet.sha.slice(0,8)}</strong>
+ {!candidates.length&&<p>First available version for this floor and layout. Add a revised DWG with the same sheet number, floor and layout to compare changes.</p>}
+ {!!(candidates.length+alternatives.length)&&<>
+ <label className="form-field">Compare against<select style={{maxWidth:'100%',width:'100%'}} value={choice} onChange={e=>pick(e.target.value)}>
+ <option value="">Automatic · previous upload</option>
+ {candidates.map(c=><option key={c.id} value={c.id}>{c.number} · {c.sha.slice(0,8)} · page {c.page}</option>)}
+ {!!alternatives.length&&<optgroup label="Other sheets · manual comparison only">{alternatives.map(c=><option key={c.id} value={c.id}>{c.number} · {c.floor} · {c.sha.slice(0,8)}</option>)}</optgroup>}
+ </select></label>
+ {previous&&alternatives.includes(previous)&&<p role="status">Different sheet, floor or layout. Reference comparison only. Verify the source before treating differences as revisions.</p>}
+ {previous?<CompareSource key={previous.id} current={current} url={path.slice(0,path.lastIndexOf('/'))+'/'+previous.id}/>:candidates.length?<p>Choose a baseline. No unique earlier upload was identified.</p>:null}
+ </>}
+ </section>
+}
+function CompareSource({current,url}:{current:RevisionView;url:string}){
+ const before=useLoad<RevisionView>(url);
+ const [limit,show]=useState(30);
+ if(before.error)return <p role="alert">Baseline unavailable. <button type="button" onClick={before.reload}>Retry</button></p>;
+ if(!before.data)return <p role="status">Comparing architectural plans…</p>;
+ const old=[before.data,...(before.data.additional??[])],now=[current,...(current.additional??[])];
+ return <><p>{before.data.sheet.sha.slice(0,8)} → {current.sheet.sha.slice(0,8)} · Walls and CAD symbols · 2 mm limit</p>
+ {now.map((v,i)=>{
+ const g=v.geometry;
+ const matches=old.length===1&&now.length===1?old:old.filter(o=>g?.title&&o.geometry?.title===g.title&&now.filter(n=>n.geometry?.title===g.title).length===1);
+ const b=matches[0];
+ if(!g||!b?.geometry||matches.length!==1)return <p key={i}>View {i+1} needs a matching architectural plan.</p>;
+ const report=compareCad(b.geometry,g,b.grids.length===1?b.grids[0]:undefined,v.grids.length===1?v.grids[0]:undefined);
+ const impacts=[...new Set(report.changes.map(c=>c.trade))];
+ return <div key={i}><strong>{g.title||v.sheet.floor} · {report.changes.length} items to review</strong>
+ <p>{report.aligned?'Shared grid':'Unregistered preview · verify alignment before relying on offsets'} · {report.checked} baseline objects · {report.skipped} skipped across both scans</p>
+ {impacts.length?<><p>Recheck {impacts.join(', ')} before regenerating drawings.</p>
+ <details><summary>Review changes</summary>
+ {report.changes.slice(0,limit).map((c,j)=><p key={j}><strong>{c.id}</strong> · {c.reason} · {c.trade}</p>)}{report.changes.length>limit&&<button type="button" onClick={()=>show(n=>n+30)}>Show more changes</button>}</details></>:<p>No changes detected in compared objects.</p>}</div>
+ })}
+ {old.length!==now.length&&<p>View count changed from {old.length} to {now.length}. Review unmatched views separately.</p>}
+ <small>Review only. Saved drawings and approvals are unchanged.</small></>
+}
 function Review({path,sheets,guided,initialViewport}:{path:string;sheets:Sheet[];guided:boolean;initialViewport:string}){
   const state=useLoad<ModelView & {additional?:ModelView[];register:Register;runs:{viewport:string}[]}>(path);
   const [other,setOther]=useState('');
@@ -80,7 +125,7 @@ function Review({path,sheets,guided,initialViewport}:{path:string;sheets:Sheet[]
   const [trade,choose]=useState(0);
   if(state.error)return <div role="alert">{state.error.message} <button onClick={state.reload}>Retry</button></div>;
   if(!state.data)return <p role="status">{guided?'Reading walls, symbols and dimensions…':'Scanning original DWG labels…'}</p>;
-  if(guided)return <Requirements guided initialViewport={initialViewport} source={state.data} sheets={sheets} path={path.slice(0,path.lastIndexOf("/"))}/>;
+  if(guided)return <><RevisionPanel current={state.data} sheets={sheets} path={path}/><Requirements guided initialViewport={initialViewport} source={state.data} sheets={sheets} path={path.slice(0,path.lastIndexOf("/"))}/></>;
   const views=[state.data,...(state.data.additional??[])];
   const data=views[view]??state.data;
   const primary=data===state.data;

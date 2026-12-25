@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parsePrintedScale, verifyFloorCalibration } from './floor-setup.ts';
+import { dwgCalibration, parsePrintedScale, verifyFloorCalibration } from './floor-setup.ts';
 import type { FloorCalibrationInput } from './floor-setup.ts';
 import { resolveDrawingSnap, snapToPlanLine } from './plan-lines.ts';
 
@@ -68,4 +68,15 @@ test('a second distinct pick survives a shared endpoint or plan projection', () 
   assert.deepEqual(resolveDrawingSnap(other, 1, () => origin, anchor, first).point, other);
   assert.deepEqual(resolveDrawingSnap(first, 1, project(first), anchor, first).point, anchor);
   assert.deepEqual(resolveDrawingSnap(other, 1, () => ({ x: 1, y: -1 }), anchor, first).point, { x: 1, y: -1 });
+});
+
+test('the DWG scale is offered only when its longest dimension agrees', () => {
+  const at = (x: number, lengthMm: number) => ({ start: { x: 100, y: 400 }, end: { x, y: 400 }, lengthMm });
+  // At 1:100, 283.46 points on paper are 100 mm, which is 10 m.
+  const good = at(100 + 72 / 25.4 * 100, 10_000), bad = at(500, 20_000);
+  const input = dwgCalibration(source, { scale: 100, dimensions: [good] });
+  assert.ok(input);
+  assert.equal(verifyFloorCalibration(source, input).verification.passed, true);
+  assert.equal(dwgCalibration(source, { scale: 100, dimensions: [good, bad] }), null);
+  assert.equal(dwgCalibration(source, { scale: 100, dimensions: [] }), null);
 });

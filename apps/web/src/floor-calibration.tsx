@@ -37,7 +37,8 @@ function Coordinates({ label, units, value, change }: {
   </fieldset>;
 }
 
-export function FloorCalibration({ path, version, source, scale, saved, reload, plan }: {
+export function FloorCalibration({ path, version, source, scale, saved, reload, plan, dwg }: {
+  dwg?: FloorCalibrationInput | null;
   plan: HTMLElement | null; path: string; version: number; source: CalibrationSource & { imageUrl: string };
   scale?: string | null; saved: SavedCalibration | null; reload: () => void;
 }) {
@@ -133,6 +134,10 @@ export function FloorCalibration({ path, version, source, scale, saved, reload, 
   return <>
     {plan && createPortal(planView, plan)}
     {saved && <p className="done-line">Scale confirmed. The check point is {saved.verification.errorMm.toFixed(3)} mm off.</p>}
+    {dwg && !saved && <div className="dwg-scale"><p>The DWG already holds its scale, {dwg.method === 'printed' ? dwg.scaleText : ''}. It was checked against a dimension in the file.</p>
+      <button type="button" className="primary" disabled={write.busy} onClick={() => void write.run(path + '/calibration', { mappingVersion: version, calibration: dwg }, reload)}>Use the scale from the DWG</button>
+      {write.error && <p className="error" role="alert">{write.error}</p>}</div>}
+    <details className="manual-scale" open={!dwg || !!saved}><summary>{dwg ? 'Set the scale by hand' : 'Scale'}</summary>
     <form className="form-stack" onSubmit={(event) => {
       event.preventDefault();
       if (calibration && result?.verification.passed) void write.run(path + '/calibration', { mappingVersion: version, calibration }, reload);
@@ -171,7 +176,7 @@ export function FloorCalibration({ path, version, source, scale, saved, reload, 
       </div>}
       {(write.error || problem) && <p className="error" role="alert">{write.error || problem}</p>}
       <button className="primary" disabled={write.busy || !result?.verification.passed}>Apply verified calibration</button>
-    </form>
+    </form></details>
     <VectorMeasure key={path + version} url={`${path}/calibration-lines?mappingVersion=${version}`} />
   </>;
 }

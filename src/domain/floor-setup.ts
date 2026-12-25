@@ -99,3 +99,18 @@ export function verifyFloorCalibration(source: CalibrationSource, input: FloorCa
     verification: { actual, expected, errorMm, passed },
   };
 }
+
+type DwgDimension={lengthMm:number;start?:Point;end?:Point};
+/** The scale a DWG layout was plotted at, checked against the longest dimension measured in the DWG itself. */
+export function dwgCalibration(source:CalibrationSource,cad:{scale:number;dimensions:readonly DwgDimension[]}):FloorCalibrationInput|null{
+  for(const {start,end,lengthMm} of [...cad.dimensions].sort((a,b)=>b.lengthMm-a.lengthMm)){
+    if(!start||!end)continue;
+    const dx=end.x-start.x,dy=end.y-start.y,drawn=Math.hypot(dx,dy);
+    if(!drawn)continue;
+    const input:FloorCalibrationInput={method:'printed',scaleText:'1:'+cad.scale,sheetAnchor:start,worldAnchor:{x:0,y:0},rotationDegrees:0,handedness:-1,
+      check:{sheet:end,expected:{x:lengthMm*dx/drawn,y:-lengthMm*dy/drawn}}};
+    // The longest dimension decides. A shorter one that happens to fit proves less.
+    try{return verifyFloorCalibration(source,input).verification.passed?input:null}catch{return null}
+  }
+  return null;
+}

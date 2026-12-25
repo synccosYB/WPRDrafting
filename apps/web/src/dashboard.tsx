@@ -67,7 +67,7 @@ export function Dashboard(props:Props){
           <tbody>{rows.map(p=>{
             const next=step(p),stage=(f:Floor)=>floorStage(f,facts.get(p.id)?.drafts),approved=p.floors.filter(f=>stage(f)==='approved').length;
             return <tr key={p.id}>
-              <th scope="row"><a className="name" href={'/projects/'+p.id}>{p.name}</a><div className="meta"><span className="mono">{p.code}</span>{p.address}</div></th>
+              <th scope="row"><a className="name" href={'/projects/'+p.id+(!p.floors.length&&next?.step==='Plans'?'/plans':'')}>{p.name}</a><div className="meta"><span className="mono">{p.code}</span>{p.address}</div></th>
               <td>{p.floors.length?<div className="progress"><span className="floor-bars" aria-hidden="true">{p.floors.map(f=><i key={f.id} className={'bar-'+stage(f)}/>)}</span>
                 <span>{approved} of {p.floors.length} approved</span></div>:<span className="date">No floors yet</span>}</td>
               <td>{next?<a className="next" href={next.href}>{next.text}</a>:flows.error?<button className="text" onClick={flows.reload}>Try again</button>:<span className="date">Checking…</span>}</td>

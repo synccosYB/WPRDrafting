@@ -31,6 +31,12 @@ export function floorReview(f:FlowFloor,drafts:readonly FlowDraft[]):{draft?:Flo
   return draft?{draft,status:draft.status}:{status:f.number?f.reviewStatus:null};
 }
 
+/** DWG floor plans that nobody has tied to a floor yet, in sheet order. */
+export function unconfirmedSheets(sheets:readonly Sheet[],floors:readonly {id:string;name:string;linkedSheet:string|null}[]):Sheet[]{
+  const linked=new Set(floors.map(f=>f.linkedSheet));
+  return buildingSources([...sheets],[...floors]).map(s=>s.sheet).filter(s=>!linked.has(s.id)||!s.confirmedFloor);
+}
+
 const lines=(n:number,one:string)=>n+' '+one+(n===1?'':'s');
 
 /** Floors are expected lowest first. */
@@ -54,12 +60,16 @@ export function projectFlow(facts:FlowFacts,floors:readonly FlowFloor[]):Flow{
       href:base+'/plans?upload=1',button:'Add the DWG',other:{text:'Draw by hand from the PDF',href:base+'/plans'}});
     return byHand();
   }
-  const guide=setupGuide(facts.sheets,[...floors],facts.plans);
-  if(guide.step!==3)return answer({step:'Plans',text:guide.title,why:guide.text,href:base+guide.href,button:'Open plans'});
+  if(!sources.length||sources.some(s=>s.ambiguous)){
+    const guide=setupGuide(facts.sheets,[...floors],facts.plans);
+    return answer({step:'Plans',text:guide.title,why:guide.text,href:base+guide.href,button:'Open plans'});
+  }
   done.push('Plans');
+  // Generated drawings take their scale from the DWG. They only need to know which floor each sheet shows.
+  // Floor details, calibration and the building grid belong to drawing by hand and risers.
+  const waiting=unconfirmedSheets(facts.sheets,floors).length;
+  if(waiting)return answer({step:'Check floors',text:'Confirm the floors',why:lines(waiting,'sheet')+' in the DWG '+(waiting===1?'needs':'need')+' a floor name.',href:base,button:'Confirm the floors'});
   const ids=new Set(sources.map(s=>s.sheet.id));
-  const pending=floors.find(f=>f.linkedSheet&&ids.has(f.linkedSheet)&&floorSetupState(f)!=='Ready');
-  if(pending)return answer(setup(pending));
   done.push('Check floors');
 
   const drafts=facts.drafts.filter(d=>ids.has(d.sheetId));
@@ -72,8 +82,8 @@ export function projectFlow(facts:FlowFacts,floors:readonly FlowFloor[]):Flow{
   done.push('Generate');
   const unsent=drafts.find(d=>d.status==='draft');
   if(unsent)return answer({step:'Review',text:'Check '+unsent.title+' and send it for review',why:drafts.filter(d=>d.status==='draft').length+' of '+drafts.length+' not sent yet.',href:draftHref(facts.projectId,unsent),button:'Open the drawings'});
-  const waiting=drafts.find(d=>d.status==='submitted');
-  if(waiting)return answer({step:'Review',text:waiting.title+' is waiting for review',why:'A reviewer other than the sender has to approve it.',href:draftHref(facts.projectId,waiting),button:'Open the review'});
+  const sent=drafts.find(d=>d.status==='submitted');
+  if(sent)return answer({step:'Review',text:sent.title+' is waiting for review',why:'A reviewer other than the sender has to approve it.',href:draftHref(facts.projectId,sent),button:'Open the review'});
   done.push('Review');
   return answer({step:'Export',text:'Export the drawing set',why:'Every generated floor is approved.',href:base+'?tab=export',button:'Export'});
 

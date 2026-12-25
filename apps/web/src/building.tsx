@@ -1,7 +1,8 @@
-import {draftHref,floorReview,type FlowFacts} from '../../../src/domain/project-flow.ts';
+import {draftHref,floorReview,unconfirmedSheets,type FlowFacts} from '../../../src/domain/project-flow.ts';
 import {useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {useWrite,type Account} from './api.ts';
+import {ConfirmFloors} from './confirm-floors.tsx';
 import {effectiveLayout} from '../../../src/domain/risers.ts';
 import {reviewLabels} from '../../../src/domain/review.ts';
 import {BuildingInventory} from './building-model.tsx';
@@ -16,7 +17,7 @@ type Floor=ProjectDetails['floors'][number];
 const reviewTone={draft:'',submitted:' info',approved:' success',rejected:' danger'} as const;
 const count=(n:number,one:string)=>n+' '+(n===1?one:one+'s');
 
-export function BuildingPage({details,actor,facts,now:current}:{details:ProjectDetails;actor:Account;facts:FlowFacts|undefined;now:string|undefined}){
+export function BuildingPage({details,actor,facts,now:current,reload}:{reload:()=>void;details:ProjectDetails;actor:Account;facts:FlowFacts|undefined;now:string|undefined}){
   const {project,members,floors}=details,base='/projects/'+project.id;
   const newFloor=useRef<HTMLDialogElement>(null);
   const [edit,setEdit]=useState(false),[panel,open]=useState<'units'|'model'>();
@@ -25,7 +26,10 @@ export function BuildingPage({details,actor,facts,now:current}:{details:ProjectD
   const risers=useRiserWorkspace(project.id);
   const order=inBuildingOrder(floors).reverse();
   const drafts=facts?.drafts??[];
-  const ready=floors.filter(f=>floorSetup(f)==='Ready').length;
+  const waiting=facts?unconfirmedSheets(facts.sheets,floors):[];
+  // A floor on a confirmed DWG sheet can be generated. Scale and details only matter for drawing by hand and risers.
+  const fromDwg=(f:Floor)=>!!facts?.sheets.some(s=>s.id===f.linkedSheet&&s.confirmedFloor);
+  const ready=floors.filter(f=>fromDwg(f)||floorSetup(f)==='Ready').length;
   const approved=floors.filter(f=>floorReview(f,drafts).status==='approved').length,drawn=floors.filter(f=>floorReview(f,drafts).status).length;
   const pipes=(f:Floor)=>{
     const list=risers.state?effectiveLayout(risers.state.draft,f.id).risers:[];
@@ -39,7 +43,9 @@ export function BuildingPage({details,actor,facts,now:current}:{details:ProjectD
         <p>{floors.length?<>{ready} of {count(floors.length,'floor')} checked · {drawn} drawn · {approved} approved</>:'No floors yet.'}</p></div>
         <div className="actions"> <button className="secondary" onClick={()=>newFloor.current?.showModal()}><Icon k="plus"/>New floor</button></div></div>
 
-    <section aria-label="Floors" className="building-floors">
+    <div className="building-main">
+    {!!waiting.length&&<ConfirmFloors projectId={project.id} sheets={waiting} floors={floors} reload={reload}/>}
+    {(!!floors.length||!waiting.length)&&<section aria-label="Floors" className="building-floors">
       {!floors.length?<p className="no-floors">Each floor shows here once its plan is in and linked.</p>:<><table className="stack">
         <thead><tr><th scope="col">Floor</th><th scope="col">Sheet</th><th scope="col">Setup</th><th scope="col">Drawing</th><th scope="col">Review</th><th><span className="sr-only">Action</span></th></tr></thead>
         <tbody>{order.map(f=>{
@@ -47,16 +53,18 @@ export function BuildingPage({details,actor,facts,now:current}:{details:ProjectD
           return <tr key={f.id} className={now?'now':undefined}>
             <th scope="row"><div><span className="floor-name">{f.name}</span><span className="floor-pipes" aria-hidden="true"><i className={p.cold?'cold':undefined}/><i className={p.hot?'hot':undefined}/></span></div></th>
             <td data-label="Sheet">{f.linkedSheet&&f.source?<a className="mono" href={base+'/plans?set='+f.source.setId+'&page='+f.source.page}>{f.source.sheetNumber??'Page '+f.source.page}</a>:<span className="none">No sheet</span>}</td>
-            <td data-label="Setup"><a className={setup==='Ready'?'done':'chip warning'} href={setupLink(project.id,f)} aria-label={'Set up '+f.name+' · '+setup}>{setup==='Ready'?<><Icon k="tick"/>Ready</>:setup==='Needs review'?'Not checked':setup}</a>
+            <td data-label="Setup">{fromDwg(f)&&setup!=='Ready'?<><span className="done"><Icon k="tick"/>Confirmed</span><div><a className="quiet-link small" aria-label={'Set up '+f.name+' for risers · '+setup} href={setupLink(project.id,f)}>Set up for risers</a></div></>:
+              <a className={setup==='Ready'?'done':'chip warning'} href={setupLink(project.id,f)} aria-label={'Set up '+f.name+' · '+setup}>{setup==='Ready'?<><Icon k="tick"/>Ready</>:setup==='Needs review'?'Not checked':setup}</a>}
       {f.calibrated&&risers.state?.floors.some(row=>row.id===f.id&&!row.aligned)&&<div><a href={url+'/setup?step=3&grid=1'}>Align for risers</a></div>}</td>
             <td data-label="Drawing">{draft?<a className="quiet-link" href={draftHref(project.id,draft)}>Generated</a>:f.number?<a className="quiet-link" href={url+'/revisions?revision='+f.number}>By hand, revision {f.number}</a>:<span className="none">Not drawn</span>}</td>
             <td data-label="Review">{status?<span className={'chip'+reviewTone[status]}>{status==='draft'?'Not sent':reviewLabels[status]}</span>:<span className="none">Not sent</span>}</td>
             <td><div className="actions"><a className="quiet-link" aria-label={'Draw '+f.name+' by hand'} href={url+'/draft'}>Draw by hand</a>
-              {setup!=='Ready'&&<a className="button-link" href={setupLink(project.id,f)}>{setup==='Sheet missing'?'Link a sheet':setup==='Needs calibration'?'Set the scale':'Check details'}</a>}</div></td>
+              {fromDwg(f)?draft?<a className="button-link" href={draftHref(project.id,draft)}>Open drawings</a>:<a className="button-link" href={base+'?tab=drafting'}>Generate</a>:setup!=='Ready'&&<a className="button-link" href={setupLink(project.id,f)}>{setup==='Sheet missing'?'Link a sheet':setup==='Needs calibration'?'Set the scale':'Check details'}</a>}</div></td>
           </tr>;
         })}</tbody></table>
         <p className="stack-note">The blue and red lines are cold and hot risers. They are grey on floors with no risers yet.</p></>}
-    </section>
+    </section>}
+    </div>
     <aside className="facts" aria-label="Project details">
       <div className="facts-head"><h2>Project details</h2>{actor.role==='admin'&&<button className="text" onClick={()=>setEdit(true)}>Edit project</button>}</div>
       <Fact label="Address">{project.address||'Not provided'}</Fact>

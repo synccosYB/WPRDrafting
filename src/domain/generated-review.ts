@@ -8,11 +8,13 @@ import type {DraftPackage} from './trade-drawing.ts';
 export type PackageSheet=ReturnType<typeof packageSheets>[number];
 /** What the reviewer sees and what an approved download contains. Later generations never change it. */
 export type GeneratedSnapshot={source:string;revision:number;maxError:number;checked:number;crossings:number;
-  sheets:PackageSheet[];items:{name:string;details:string[]}[];/** Why the sender says this floor has no plumbing. */noPlumbing?:string};
+  sheets:PackageSheet[];items:{name:string;details:string[]}[];/** Why the sender says this floor has no plumbing. */noPlumbing?:string;
+  /** The sender's answer when returned drawings are sent again. */reply?:string};
 export type GeneratedRow={id:string;projectId:string;projectName:string;title:string;source:string;revision:number;
   submittedBy:string;date:string;status:ReviewStatus;current:boolean};
 export type GeneratedDetail=GeneratedRow&{reason:string|null;reviewer:string|null;canDecide:boolean;maxError:number;checked:number;
-  crossings:number;openItems:number;noPlumbing:string|null;items:GeneratedSnapshot['items'];sheets:{id:string;trade:string;svg:string}[]};
+  crossings:number;openItems:number;noPlumbing:string|null;reply:string|null;
+  sheetId:string;viewport:string;/** Returned, unchanged and not sent again yet. */canResend:boolean;/** Who else can approve. */approvers:string[];items:GeneratedSnapshot['items'];sheets:{id:string;trade:string;svg:string}[]};
 
 export function packageSheets(set:DraftPackage,fingerprint:string){
   return set.drawings.flatMap(stage=>stage?[{id:stage.plan.sheetId,trade:stage.plan.trade,revision:set.revision,source:set.source,sha:set.sha,

@@ -218,3 +218,7 @@
 .building-results .floor-result p{margin:8px 0}
 .building-results .technical{border-top:1px solid var(--line);padding-top:12px;overflow-wrap:anywhere}
 .building-results .technical>summary,.pdf-tools>summary{cursor:pointer;font-weight:600;padding:8px 0}
+.accept-all { width:100%; margin:12px 0; }
+.dwg-scale { display:grid; gap:10px; margin-bottom:14px; }
+.dwg-scale p { margin:0; }
+.manual-scale>summary { cursor:pointer; font-weight:600; padding:8px 0; }

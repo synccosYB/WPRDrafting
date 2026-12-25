@@ -81,10 +81,12 @@ const rules: [string,RegExp,Tasks][] = [
     'Review equipment hazards, penetrations and riser access']]
 ];
 export type Sheet = {id:string;setId?:string;confirmedFloor?:string|null;number:string;floor:string;layout:string;sha:string;page:number};
-export function architectural(number:string|null,name:string,sha:string|null,purpose:string){
-  return !!sha && /^[a-f0-9]{64}$/i.test(sha) && /^A-?\d{2,4}(?:[.-]\d+)?$/i.test(number?.trim()??'')
-    && purpose==='floor_plan' && /\.dwg$/i.test(name)
-    && /(?:\bARCH(?:ITECTURAL)?\b|(?:^|[^A-Z0-9])A-?\d{2,4}(?![A-Z0-9]))/i.test(name)
+/** The sheet decides, not the file name. A floor plan that someone checked counts under any architectural number. */
+export function architectural(number:string|null,name:string,sha:string|null,purpose:string,checked=false){
+  if(!sha||!/^[a-f0-9]{64}$/i.test(sha)||purpose!=='floor_plan'||!/\.dwg$/i.test(name))return false;
+  const sheet=number?.trim()??'';
+  if(/^(?:M|P|E|S|FP|SP|FA|PL|ME|EL|MEP)[-. ]?\d/i.test(sheet))return false;
+  return checked||/^A-?\d{2,4}(?:[.-]\d+)?$/i.test(sheet)
     && !/\b(?:PLUMBING|MECHANICAL|ELECTRICAL|SPRINKLER|MEP|[MPES]-?\d{2,4})\b/i.test(name);
 }
 export type Region={supplemental?:boolean;layers?:string[];printed:{handle:string;sqft:number}[];rings:Point[][];area:number;curved:boolean;curveError?:number;doors:{handle:string;width:number;error?:number}[];walls:string[]};

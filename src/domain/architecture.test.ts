@@ -11,6 +11,12 @@ test('only architectural DWG floor sources qualify',()=>{
     ['A-101','A-101.dwg',sheet.sha,'section',false],
     ['A-101','A-101 MEP.dwg',sheet.sha,'floor_plan',false]
   ] as const)assert.equal(architectural(number,name,sha,purpose),allowed);
+  const file='Sample building.dwg',plan='floor_plan';
+  assert.equal(architectural('A-101',file,sheet.sha,plan),true,'any file name works');
+  assert.equal(architectural('AR-1.1',file,sheet.sha,plan),false);
+  assert.equal(architectural('AR-1.1',file,sheet.sha,plan,true),true,'a checked floor plan counts under any architectural number');
+  assert.equal(architectural(null,'Set with MEP.dwg',sheet.sha,plan,true),true);
+  assert.equal(architectural('P-201',file,sheet.sha,plan,true),false,'engineering sheets never count');
 });
 test('four disciplines use the same layout evidence without approving geometry',()=>{
   const labels=['PARKING','REFUSE ROOM','GYM','UNKNOWN','KITCHEN'].map((reason,i)=>({

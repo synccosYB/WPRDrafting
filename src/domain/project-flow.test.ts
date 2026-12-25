@@ -12,8 +12,10 @@ const next=(facts:FlowFacts,floors:FlowFloor[])=>projectFlow(facts,floors).next;
 test('a project moves through the five steps in order',()=>{
   const floors=[floor('1'),floor('2')];
   assert.equal(next({...dwg,plans:[],sheets:[]},[]).text,'Add the plans');
-  assert.equal(next(dwg,[]).step,'Plans');
-  assert.equal(next(dwg,[floor('1'),floor('2',{detailsConfirmed:false})]).text,'Check the details of Floor 2');
+  assert.equal(next({...dwg,sheets:[]},[]).step,'Plans');
+  assert.equal(next(dwg,[]).text,'Confirm the floors');
+  assert.match(next(dwg,[floor('1')]).why,/^1 sheet /);
+  assert.equal(next({...dwg,sheets:[{...sheet('1'),confirmedFloor:null}]},[floor('1')]).text,'Confirm the floors');
   assert.equal(next(dwg,floors).text,'Generate the drawings');
   assert.match(next({...dwg,drafts:[draft('1')]},floors).why,/1 of 2 plans/);
   const steps=(a:FlowDraft['status'],b:FlowDraft['status'])=>projectFlow({...dwg,drafts:[draft('1',a),draft('2',b)]},floors);
@@ -31,6 +33,12 @@ test('PDF plans never send people to a page that cannot use them',()=>{
   assert.equal(next(pdf,[floor('1')]).text,'Draw Floor 1 by hand');
   assert.equal(next(pdf,[floor('1',{number:1})]).text,'Send Floor 1 for review');
   assert.equal(next(pdf,[floor('1',{number:1,reviewStatus:'approved'})]).step,'Export');
+});
+
+test('generated drawings never wait for floor details or calibration',()=>{
+  const bare=[floor('1',{detailsConfirmed:false,calibrated:false}),floor('2',{calibrated:false})];
+  assert.equal(next(dwg,bare).text,'Generate the drawings');
+  assert.equal(next({...dwg,drafts:[draft('1','approved'),draft('2','approved')]},bare).step,'Export');
 });
 
 test('floors outside the DWG set do not hold up generation',()=>{

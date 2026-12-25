@@ -5,10 +5,21 @@ import {disciplines,type Grid,type Sheet} from './architecture.ts';
 import type {DraftPackage} from './trade-drawing.ts';
 import {gridToleranceMm} from './grid-alignment.ts';
 
+const units=['ONE','TWO','THREE','FOUR','FIVE','SIX','SEVEN','EIGHT','NINE','TEN','ELEVEN','TWELVE','THIRTEEN','FOURTEEN','FIFTEEN','SIXTEEN','SEVENTEEN','EIGHTEEN','NINETEEN','TWENTY'];
+const ordinals=['FIRST','SECOND','THIRD','FOURTH','FIFTH','SIXTH','SEVENTH','EIGHTH','NINTH','TENTH','ELEVENTH','TWELFTH','THIRTEENTH','FOURTEENTH','FIFTEENTH','SIXTEENTH','SEVENTEENTH','EIGHTEENTH','NINETEENTH','TWENTIETH'];
+const words=new Map([...ordinals,...units].map((word,i)=>[word,i%units.length+1]));
+/** Levels that plans name instead of number. */
+const namedLevel=/^((?:SUB[- ]?)?CELLAR|(?:SUB[- ]?)?BASEMENT|GROUND|MEZZANINE|PENTHOUSE|ATTIC|ROOF|BULKHEAD)(?: (?:FLOOR|LEVEL))?(?: PLAN)?$/;
+export const isNamedLevel=(label:string)=>namedLevel.test(label);
+
 // Only normalize a single explicit floor label. Never expand a typical-floor
 // range or infer a floor from the sheet number.
 export function floorLabel(value:string){
-  const name=value.trim().toUpperCase().replace(/\s+/g,' ');
+  const typed=value.trim().toUpperCase().replace(/\s+/g,' ');
+  const named=namedLevel.exec(typed);
+  if(named)return named[1]!.replace(/^SUB[- ]?/,'SUB-');
+  // A number word counts only beside FLOOR or LEVEL.
+  const name=typed.replace(/^([A-Z]+)(?= (?:FLOOR|LEVEL)(?: PLAN)?$)|(?<=^(?:FLOOR|LEVEL) )([A-Z]+)(?=(?: PLAN)?$)/,word=>String(words.get(word)??word));
   const numeric=/^(?:(?:FLOOR|LEVEL) )?(\d+)(?:ST|ND|RD|TH)?(?: (?:FLOOR|LEVEL))?(?: PLAN)?$/.exec(name);
   return numeric?'FLOOR '+Number(numeric[1]):name;
 }

@@ -1,4 +1,4 @@
-import {and,asc,desc,eq,isNull,ne,sql} from 'drizzle-orm';
+import {and,asc,desc,eq,exists,gt,isNull,ne,or,sql} from 'drizzle-orm';
 import type {FastifyInstance} from 'fastify';
 import {z} from 'zod';
 import {decisionBlocker,openItems,type GeneratedDetail,type GeneratedRow} from '../../../src/domain/generated-review.ts';
@@ -6,7 +6,7 @@ import {gridToleranceMm} from '../../../src/domain/grid-alignment.ts';
 import {readInput,requestSchema,RequestError,requireUser,uuid,writeInput} from './accounts.ts';
 import type {Database} from './db.ts';
 import {renderPackage} from './drawing-package.ts';
-import {draftRuns,generatedDecisions as decisions,generatedSubmissions as submissions,projects,userPermissions,users} from './schema.ts';
+import {draftRuns,generatedDecisions as decisions,generatedSubmissions as submissions,projectMembers,projects,userPermissions,users} from './schema.ts';
 import {projectVisibility} from './workspace.ts';
 
 const rowLimit=50;
@@ -23,7 +23,16 @@ type Summary={id:string;projectId:string;projectName:string;title:string;source:
   createdAt:Date;decision:'approved'|'rejected'|null;current:boolean};
 const present=({createdAt,decision,...row}:Summary):GeneratedRow=>({...row,date:createdAt.toISOString(),status:decision??'submitted'});
 
-/** Freeze the sheets, unless generation has moved on since they were checked. */
+/** Everyone else on the project who may approve drawings. */
+export async function approvers(db:Database,projectId:string,senderId:string){
+  const rows=await db.select({name:users.name}).from(users).innerJoin(userPermissions,eq(userPermissions.userId,users.id))
+    .where(and(eq(users.active,true),eq(userPermissions.canReviewDrawings,true),ne(users.id,senderId),
+      or(eq(users.role,'admin'),exists(db.select({id:projectMembers.id}).from(projectMembers).where(and(eq(projectMembers.projectId,projectId),eq(projectMembers.userId,users.id)))))))
+    .orderBy(asc(users.name));
+  return rows.map(r=>r.name);
+}
+
+/** Freeze the sheets, unless generation has moved on since they were checked. Returned ones need an answer to go back unchanged. */
 export function submitGenerated(db:Database,row:typeof submissions.$inferInsert){
   return db.transaction(async tx=>{
     // The same lock guards each generated stage.
@@ -31,15 +40,18 @@ export function submitGenerated(db:Database,row:typeof submissions.$inferInsert)
     const [run]=await tx.select({fingerprint:draftRuns.fingerprint}).from(draftRuns)
       .where(and(eq(draftRuns.sheetId,row.sheetId),eq(draftRuns.viewport,row.viewport)));
     if(run?.fingerprint!==row.fingerprint)throw new RequestError(409,'Drawings changed. Generate the building again.');
-    const [created]=await tx.insert(submissions).values(row).onConflictDoNothing().returning({id:submissions.id});
-    if(created)return created;
-    const [existing]=await tx.select({id:submissions.id,submittedBy:submissions.submittedBy,decision:decisions.decision}).from(submissions)
+    const [existing]=await tx.select({id:submissions.id,submittedBy:submissions.submittedBy,attempt:submissions.attempt,decision:decisions.decision}).from(submissions)
       .leftJoin(decisions,eq(decisions.submissionId,submissions.id))
-      .where(and(eq(submissions.sheetId,row.sheetId),eq(submissions.viewport,row.viewport),eq(submissions.fingerprint,row.fingerprint)));
-    if(!existing)throw new RequestError(409,'This request was already used.');
-    if(existing.id===row.id&&existing.submittedBy===row.submittedBy)return {id:existing.id};
+      .where(and(eq(submissions.sheetId,row.sheetId),eq(submissions.viewport,row.viewport),eq(submissions.fingerprint,row.fingerprint)))
+      .orderBy(desc(submissions.attempt)).limit(1);
+    if(existing?.id===row.id&&existing.submittedBy===row.submittedBy)return {id:existing.id};
+    if(!existing||existing.decision==='rejected'&&row.snapshot.reply){
+      const [created]=await tx.insert(submissions).values({...row,attempt:(existing?.attempt??0)+1}).onConflictDoNothing().returning({id:submissions.id});
+      if(!created)throw new RequestError(409,'This request was already used.');
+      return created;
+    }
     throw new RequestError(409,existing.decision==='approved'?'These drawings are already approved.':
-      existing.decision?'These drawings were returned. Make the changes and generate again before sending them.':'These drawings are already in review.');
+      existing.decision?'These drawings were returned. Answer the reviewer’s note, or make the changes and generate again.':'These drawings are already in review.');
   });
 }
 
@@ -73,17 +85,21 @@ export function registerGeneratedReviews(app:FastifyInstance,db:Database){
       .where(and(eq(submissions.id,submissionId),projectVisibility(db,actor)));
     if(!found)throw new RequestError(404,'Review submission was not found.');
     const name=async(id:string|null)=>id?(await db.select({name:users.name}).from(users).where(eq(users.id,id)))[0]?.name??null:null;
-    return {...found,actor,submittedBy:await name(found.row.submittedBy)??'',reviewer:await name(found.reviewerId)};
+    const [later]=await db.select({id:submissions.id}).from(submissions).where(and(eq(submissions.sheetId,found.row.sheetId),
+      eq(submissions.viewport,found.row.viewport),eq(submissions.fingerprint,found.row.fingerprint),gt(submissions.attempt,found.row.attempt))).limit(1);
+    return {...found,later:!!later,actor,submittedBy:await name(found.row.submittedBy)??'',reviewer:await name(found.reviewerId)};
   }
 
   app.get('/api/generated-reviews/:submissionId',async (request,reply):Promise<GeneratedDetail>=>{
-    const {row,decision,reason,projectName,current,actor,submittedBy,reviewer}=await load(request);
+    const {row,decision,reason,projectName,current,later,actor,submittedBy,reviewer}=await load(request);
     const {snapshot}=row;
     reply.header('Cache-Control','private, no-store');
     return {...present({id:row.id,projectId:row.projectId,projectName,title:row.title,source:snapshot.source,revision:snapshot.revision,
       submittedBy,createdAt:row.createdAt,decision,current}),reason,reviewer,
       canDecide:!decision&&actor.canReviewDrawings&&actor.id!==row.submittedBy,maxError:snapshot.maxError,checked:snapshot.checked,
-      crossings:snapshot.crossings,openItems:openItems(snapshot),noPlumbing:snapshot.noPlumbing??null,items:snapshot.items,
+      crossings:snapshot.crossings,openItems:openItems(snapshot),noPlumbing:snapshot.noPlumbing??null,reply:snapshot.reply??null,
+      sheetId:row.sheetId,viewport:row.viewport,canResend:decision==='rejected'&&current&&!later,
+      approvers:await approvers(db,row.projectId,row.submittedBy),items:snapshot.items,
       sheets:snapshot.sheets.map(({id,trade,svg})=>({id,trade,svg}))};
   });
 

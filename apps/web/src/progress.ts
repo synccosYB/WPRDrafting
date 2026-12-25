@@ -10,8 +10,10 @@ export function inBuildingOrder<T extends {name:string}>(floors:readonly T[]){re
 export type FloorStage='approved'|'drafting'|'setup'|'none';
 export function floorStage(floor:ProgressFloor,drafts:readonly FlowDraft[]=[]):FloorStage{
   if(!floor.linkedSheet)return 'none';
+  const {draft,status}=floorReview(floor,drafts);
+  if(draft)return status==='approved'?'approved':'drafting';
   if(floorSetup(floor)!=='Ready')return 'setup';
-  return floorReview(floor,drafts).status==='approved'?'approved':'drafting';
+  return status==='approved'?'approved':'drafting';
 }
 export const setupLink=(projectId:string,floor:ProgressFloor)=>setupHref(projectId,floor);
 const when=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric'}),time=new Intl.DateTimeFormat('en-US',{hour:'numeric',minute:'2-digit'}),withYear=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric'});

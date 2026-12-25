@@ -38,7 +38,7 @@ export function ProjectForm({ close, initial }: { close: () => void; initial?: P
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const input = { ...Object.fromEntries(form), members: form.getAll('members') };
-    void write.run<{ id: string }>(initial ? `/projects/${initial.project.id}` : '/projects', input, ({ id }) => window.location.assign(`/projects/${id}`));
+    void write.run<{ id: string }>(initial ? `/projects/${initial.project.id}` : '/projects', input, ({ id }) => window.location.assign(initial ? `/projects/${id}` : `/projects/${id}/plans?upload=1`));
   }
 
   return <dialog ref={dialog} className="project-dialog" aria-labelledby="create-title" onCancel={(event) => {

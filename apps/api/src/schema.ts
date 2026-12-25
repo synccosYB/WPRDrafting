@@ -525,7 +525,9 @@ export const generatedSubmissions=pgTable('generated_submissions',{
   snapshot:jsonb().notNull().$type<import('../../../src/domain/generated-review.ts').GeneratedSnapshot>(),
   submittedBy:uuid('submitted_by').notNull().references(()=>users.id),
   createdAt:createdAt(),
-},t=>[unique().on(t.sheetId,t.viewport,t.fingerprint)]);
+  /** Returned drawings can be sent again unchanged, with an answer to the reviewer. */
+  attempt:integer().notNull().default(1),
+},t=>[unique('generated_submissions_attempt_key').on(t.sheetId,t.viewport,t.fingerprint,t.attempt)]);
 
 export const generatedDecisions=pgTable('generated_decisions',{
   id:uuid().primaryKey(),

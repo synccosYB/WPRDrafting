@@ -11,11 +11,12 @@ import {clarificationQueue,type Register} from '../../../src/domain/clarificatio
 import {api,useWrite} from './api.ts';
 import {SendForReview} from './generated-review.tsx';
 import {generateView,recover} from './generate-view.ts';
-import {buildingSources,describeDraft,floorLabel,sourceKey,type BuildingFloor,type ViewInfo} from '../../../src/domain/building-generation.ts';
+import {buildingSources,describeDraft,sourceKey,type BuildingFloor,type ViewInfo} from '../../../src/domain/building-generation.ts';
+import {viewMatcher} from '../../../src/domain/view-match.ts';
 import {disciplines,type Sheet} from '../../../src/domain/architecture.ts';
 import {sheetIndex,sheetDirectory,buildingIndex,preliminaryDocument,preliminaryPages} from '../../../src/domain/trade-drawing.ts';
 
-type Manifest={register:Register;sheet:Sheet;source:string;version:number;views:ViewInfo[]};
+export type Manifest={register:Register;sheet:Sheet;source:string;version:number;views:ViewInfo[]};
 type Row={pin?:{sheetId:string;viewport:string;source:string;version:number};floorId?:string;label:string;sheet?:string;viewport?:string;reason?:string;questions?:number;waiting?:number;symbols?:number;result?:ReturnType<typeof describeDraft>};
 type Props={path:string;sheets:Sheet[];floors:BuildingFloor[];review:(id:string,viewport:string)=>void};
 const plural=(n:number,one:string)=>n+' '+one+(n===1?'':'s');
@@ -86,7 +87,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
     const release:ViewPin[]=[];
     const entries:ReturnType<typeof sheetIndex>=[];
     const issued=new Set<string>();
-    const seen=new Set<string>(),covered=new Set<string>(),names=new Set<string>();
+    const matcher=viewMatcher(floors);
     const add=(row:Row)=>{results.push(row);show([...results])};
     if(!dialog.current?.open)dialog.current?.showModal();
     saved(undefined);apply.clearError();
@@ -107,44 +108,18 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           scan=await recover(signal,m=>report(prefix+' · '+m),attempt=>api<Manifest>(url+'?manifest=1',{signal:attempt,cache:'no-store'}));
           if(scan.sheet.id!==sheet.id||sourceKey(scan.sheet)!==sourceKey(sheet))throw Error('Source changed. Reload plans.');
         }catch(e){if(signal.aborted)return;add({label:sheet.number,reason:message(e)});continue}
-        const linked=floors.filter(f=>f.linkedSheet===sheet.id);
         if(!scan.views.length)add({label:sheet.number,reason:'No floor views found. Check the layout and floor assignment in Plans.'});
-        for(const [j,view] of scan.views.entries()){
+        for(const {label,viewport,title,primary,floor,reason} of matcher.match(sheet,scan.views)){
           if(signal.aborted)return;
-          const {viewport,title}=view;
-          const label=sheet.number+' · '+(title||sheet.floor)+(scan.views.length>1?' · '+(viewport||'No view'):'');
-          const row={label,sheet:sheet.id,viewport};
-          const id=JSON.stringify([sourceKey(sheet),viewport]);
-          if(seen.has(id))continue;
-          seen.add(id);
-          if(!viewport||scan.views.filter(v=>v.viewport===viewport).length!==1){
-            add({...row,reason:'Confirm a unique viewport in the DWG.'});continue;
-          }
-          if(!title){
-            if(linked.length===1)covered.add(linked[0]!.id);
-            add({...row,reason:'Unidentified view · '+view.walls+' wall segments · '+view.dimensions+' dimensions. Check the floor link and viewport title.'});continue
-          }
-          const matches=linked.length===1&&scan.views.length===1?linked:linked.filter(f=>floorLabel(f.name)===floorLabel(title));
-          const repeated=scan.views.filter(v=>v.title&&floorLabel(v.title)===floorLabel(title)).length>1;
-          if(repeated||matches.length>1||matches.some(f=>covered.has(f.id))||(linked.length>1&&!matches.length)){
-            add({...row,reason:'Confirm which floor this shared view represents.'});continue;
-          }
-          const name=floorLabel(title);
-          if(!matches.length&&(names.has(name)||floors.some(f=>f.linkedSheet&&floorLabel(f.name)===name&&f.linkedSheet!==sheet.id))){
-            add({...row,reason:'Another source refers to this floor. Confirm its active plan.'});continue;
-          }
-          names.add(name);
-          for(const floor of matches)covered.add(floor.id);
-          const primary=view.primary??(j===0);
+          const row={label,sheet:sheet.id,...(viewport?{viewport}:{})};
+          if(reason||!viewport){add({...row,reason:reason??'Confirm a unique viewport in the DWG.'});continue}
           const notify=(m:string)=>{if(!signal.aborted)report(prefix+' · '+title+' · '+viewport+' · '+m)};
-          update(undefined);notify('Reading '+view.dimensions+' dimensions');
+          update(undefined);notify('Reading the dimensions');
           try{
             const set=await generateView(url,scan.source,primary?scan.version:0,viewport,signal,update,notify,scan.register.canEdit);
             if(signal.aborted)return;
             if(set.sha!==sheet.sha)throw Error('Source changed. Refresh plans.');
             const result=describeDraft(set);
-            const floor=matches[0];
-
             if(result.count){
               const ids=sheetIndex(set);
               if(ids.some(row=>issued.has(row.id))||new Set(ids.map(row=>row.id)).size!==ids.length)
@@ -162,7 +137,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           }catch(e){if(signal.aborted)return;add({...row,reason:message(e)})}
         }
       }
-      for(const f of floors)if(!covered.has(f.id))add({label:f.name,reason:'Link a unique architectural DWG view and confirm its title.'});
+      for(const f of floors)if(!matcher.covered.has(f.id))add({label:f.name,reason:'Link a unique architectural DWG view and confirm its title.'});
       if(pages.length){
         report('Coordinating vertical services across floors');
         let verticalRun:ReturnType<typeof coordinateVertical>;

@@ -74,6 +74,7 @@ test('generated drawings go through an independent, immutable review',async t=>{
   assert.deepEqual([detail.canDecide,detail.current,detail.openItems,detail.status],[true,true,1,'submitted']);
 
   assert.equal((await call(reviewer,'GET','/generated-reviews/'+id+'/pdf')).status,409,'no download before approval');
+  assert.equal((await call(sender,'GET','/projects/'+projectId+'/approved/pdf')).status,409,'nothing is approved yet');
   assert.equal((await decide(sender,id,'approved','ok')).status,403);
   assert.equal((await decide(plain,id,'approved','ok')).status,403);
   assert.equal((await decide(outsider,id,'approved','ok')).status,404);
@@ -101,6 +102,8 @@ test('generated drawings go through an independent, immutable review',async t=>{
   assert.equal((await decide(reviewer,next.id,'rejected','Changed my mind')).status,409);
   await assert.rejects(submit('two'),/already approved/);
   assert.equal(await draft(),'approved');
+  assert.equal((await call(outsider,'GET','/projects/'+projectId+'/approved/pdf')).status,404);
+  assert.equal((await call(sender,'GET','/projects/'+projectId+'/approved/zip')).status,400,'only the two known formats');
   await db.delete(draftRuns).where(and(eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,'V1')));
   const kept=(await call(sender,'GET','/generated-reviews/'+next.id)).body as unknown as GeneratedDetail;
   assert.deepEqual([kept.status,kept.reviewer,kept.sheets.length],['approved','Person 1',4]);

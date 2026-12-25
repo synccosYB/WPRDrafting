@@ -68,7 +68,7 @@ export function projectFlow(facts:FlowFacts,floors:readonly FlowFloor[]):Flow{
   // Generated drawings take their scale from the DWG. They only need to know which floor each sheet shows.
   // Floor details, calibration and the building grid belong to drawing by hand and risers.
   const waiting=unconfirmedSheets(facts.sheets,floors).length;
-  if(waiting)return answer({step:'Check floors',text:'Confirm the floors',why:lines(waiting,'sheet')+' in the DWG '+(waiting===1?'needs':'need')+' a floor name.',href:base,button:'Confirm the floors'});
+  if(waiting)return answer({step:'Check floors',text:'Confirm the floors',why:lines(waiting,'sheet')+' in the DWG '+(waiting===1?'needs':'need')+' a floor name.',href:base+'?tab=floors',button:'Confirm the floors'});
   const ids=new Set(sources.map(s=>s.sheet.id));
   done.push('Check floors');
 

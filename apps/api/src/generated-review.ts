@@ -149,4 +149,22 @@ export function registerGeneratedReviews(app:FastifyInstance,db:Database){
     return reply.header('Cache-Control','private, no-store').header('Content-Disposition','attachment; filename="'+name+'"')
       .type(format==='pdf'?'application/pdf':'application/zip').send(file.bytes);
   });
+
+  /** Every approved floor of a project in one file. */
+  app.get('/api/projects/:projectId/approved/:format',async (request,reply)=>{
+    const actor=await requireUser(db,request);
+    const {projectId,format}=readInput(z.object({projectId:uuid,format:z.enum(['pdf','cad'])}),request.params);
+    const [project]=await db.select({name:projects.name}).from(projects).where(and(eq(projects.id,projectId),projectVisibility(db,actor)));
+    if(!project)throw new RequestError(404,'Project was not found.');
+    const rows=await db.select({title:submissions.title,snapshot:submissions.snapshot,reason:decisions.reason,reviewer:users.name,decidedAt:decisions.createdAt}).from(submissions)
+      .innerJoin(decisions,eq(decisions.submissionId,submissions.id)).innerJoin(users,eq(users.id,decisions.reviewerId))
+      .where(and(eq(submissions.projectId,projectId),eq(decisions.decision,'approved'),isCurrent)).orderBy(asc(submissions.title),asc(submissions.id));
+    if(!rows.length)throw new RequestError(409,'Only approved drawings can be downloaded here.');
+    const holds=rows.flatMap(r=>['Approved in WPR Drafting by '+r.reviewer+' on '+r.decidedAt.toISOString().slice(0,10)+' / '+r.title+' / R'+r.snapshot.revision,
+      ...(r.reason?['Reviewer note on '+r.title+': '+r.reason]:[]),...r.snapshot.items.flatMap(g=>g.details.map(line=>r.title+' / '+g.name+' / '+line))]);
+    const file=await renderPackage({pdfOnly:format==='pdf',sheets:rows.flatMap(r=>r.snapshot.sheets),holds,tolerance:gridToleranceMm,csv:{}});
+    const name='WPR-'+project.name.replace(/[^A-Za-z0-9]+/g,'-').slice(0,60)+'-approved.'+(format==='pdf'?'pdf':'zip');
+    return reply.header('Cache-Control','private, no-store').header('Content-Disposition','attachment; filename="'+name+'"')
+      .type(format==='pdf'?'application/pdf':'application/zip').send(file.bytes);
+  });
 }

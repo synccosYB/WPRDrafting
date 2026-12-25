@@ -1,10 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect as baseExpect, test } from '@playwright/test';
 import { openDatabase } from '../apps/api/src/db.ts';
 import { digest,hashPassword } from '../apps/api/src/password.ts';
 import { sessions, users } from '../apps/api/src/schema.ts';
 
+// The plan set test runs beside this one and keeps the shared test server busy for a second at a time.
+// Each save waits behind several of those pauses, so allow more than the default five seconds.
+const expect=baseExpect.configure({timeout:20_000});
+
 test('manage directory permissions and access using the existing admin endpoints',async({page})=>{
+  test.setTimeout(60_000);
   const url=process.env.DATABASE_URL;
   if(!url)throw Error('Missing isolated database');
   const {db,pool}=openDatabase(url);

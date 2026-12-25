@@ -9,10 +9,21 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${path}`, options);
+  // The sheet endpoint stores receipts. Replay the identical request only once.
+  const sheetSave = options?.method === 'POST' && /\/plan-sets\/[^/]+\/sheets\/\d+$/.test(path)
+    && typeof options.body === 'string' && options.body.includes('"requestId":');
+  const send = () => fetch(`/api${path}`, options);
+  let response: Response;
+  if (sheetSave) {
+    const first = await send().catch(() => null);
+    if (!first || [408,502,503,504].includes(first.status)) {
+      await new Promise(resolve => setTimeout(resolve, 900));
+      response = await send().catch(() => { throw new ApiError(0, 'Save unconfirmed. Reconnect and retry without changing the fields.'); });
+    } else response = first;
+  } else response = await send();
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as { message?: string };
-    throw new ApiError(response.status, body.message || 'Could not reach WPR Drafting. Try again.');
+    throw new ApiError(response.status, body.message || (sheetSave ? `Save unconfirmed (HTTP ${response.status}). Retry without changing the fields.` : 'Could not reach WPR Drafting. Try again.'));
   }
   return response.json() as Promise<T>;
 }

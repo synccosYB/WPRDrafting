@@ -2,11 +2,13 @@ import {useEffect,useEffectEvent,useRef,useState} from 'react';
 import {projectFlow,type FlowFacts} from '../../../src/domain/project-flow.ts';
 import {useLoad} from './api.ts';
 import {Architecture} from './architecture.tsx';
+import {draftKey} from './auto-draw.ts';
 import {BuildingPage} from './building.tsx';
 import {DrawingEditor} from './drawing-editor.tsx';
 import {FloorSetup} from './floor-setup.tsx';
 import {PlanSets} from './plans.tsx';
 import {drawingsSaved} from './generate-view.ts';
+import {OneScreen} from './one-screen.tsx';
 import {inBuildingOrder} from './progress.ts';
 import {LoadState,floorSetup,type ProjectDetails} from './projects.tsx';
 import {ExportPage,ReviewPage} from './review-export.tsx';
@@ -15,7 +17,7 @@ import {Icon,ProjectBar,Shell,type ProjectTab,type Props} from './shell.tsx';
 import './project-detail.css';
 
 export type ProjectView='setup'|'draft'|'revisions'|'plans'|undefined;
-const queryTabs:Record<string,ProjectTab>={drafting:'Generate',risers:'Riser schedule',review:'Review',export:'Export',plans:'Plans'};
+const queryTabs:Record<string,ProjectTab>={drafting:'Generate',risers:'Riser schedule',review:'Review',export:'Export',plans:'Plans',floors:'Check floors'};
 
 export function ProjectHome({id,view,floorId,...props}:Props&{id:string;view:ProjectView;floorId?:string|undefined}){
   const base='/projects/'+encodeURIComponent(id);
@@ -35,6 +37,10 @@ export function ProjectHome({id,view,floorId,...props}:Props&{id:string;view:Pro
   const tab:ProjectTab=view==='plans'?'Plans':view==='revisions'||query.has('generated')?'Review':view?'Check floors':queryTabs[query.get('tab')??'']??'Check floors';
   const known=facts.data?.[0],floors=inBuildingOrder(details?.floors??[]);
   const flow=details&&known?projectFlow(known,floors):undefined;
+  // A project with a DWG, or with nothing in it yet, lives on one screen. PDF plans are drawn by hand, step by step.
+  const single=!!known&&(!!known.sheets.length||known.plans.some(p=>/\.dwg$/i.test(p.name))||!known.plans.length&&!floors.length);
+  const wanted=query.get('generated')??(query.has('sheet')&&query.has('viewport')&&query.get('tab')==='review'?query.get('sheet')+'|'+query.get('viewport'):undefined);
+  const home=single&&!view&&(!query.has('tab')||!!wanted&&known.drafts.some(d=>d.submissionId===wanted||draftKey(d)===wanted));
   const manual=floors.find(f=>floorSetup(f)==='Ready');
   const floor=details?.floors.find(f=>f.id===floorId);
   const missing=details&&floorId&&!floor;
@@ -43,14 +49,19 @@ export function ProjectHome({id,view,floorId,...props}:Props&{id:string;view:Pro
     <DrawingEditor projectId={id} floorId={floor.id} project={details.project} floors={floors}
       sharedAnchor={floor.linkedSheet&&details.floors.some(f=>f.id!==floor.id&&f.linkedSheet===floor.linkedSheet)?floor.anchor??null:null}/>
   </Shell>;
+  if(home&&details)return <Shell {...props} section="projects" footer={false} className="project-dashboard"
+    project={<ProjectBar id={id} name={details.project.name} code={details.project.code} single="home" editor={manual&&base+'/floors/'+manual.id+'/draft'}/>}>
+    {props.error&&<p role="alert" className="error">{props.error}</p>}
+    <OneScreen details={details} facts={known} actor={props.actor} focus={wanted} reload={()=>{state.reload();facts.reload()}}/>
+  </Shell>;
   const split=!missing&&(tab==='Plans'||view==='setup');
   return <Shell {...props} section="projects" footer={!split} className={'project-dashboard'+(split?' split-page':'')}
-    project={<ProjectBar id={id} name={details?.project.name} code={details?.project.code} current={tab} flow={flow} editor={manual&&base+'/floors/'+manual.id+'/draft'}>
+    project={<ProjectBar id={id} name={details?.project.name} code={details?.project.code} current={tab} flow={single?undefined:flow} single={single?'tools':undefined} editor={manual&&base+'/floors/'+manual.id+'/draft'}>
       {tab==='Plans'&&details&&<><button className="secondary narrow-only" aria-expanded={drawer} onClick={()=>setDrawer(!drawer)}>Sheets</button>
         <button aria-label="Upload plans" onClick={()=>upload.current?.showModal()}><Icon k="upload"/>Add plans</button></>}
     </ProjectBar>}>
     {props.error&&<p role="alert" className="error">{props.error}</p>}
-    {!details?<main id="main-content"><LoadState {...state}/></main>:
+    {!details||!known&&!facts.error&&!view&&!query.has('tab')?<main id="main-content"><LoadState {...state}/></main>:
       missing?<main id="main-content"><p role="alert">Floor was not found.</p></main>:
       floor&&view==='setup'?<FloorSetup key={floor.id} base={base} floor={floor} floors={floors} reloadProject={state.reload}/>:
       tab==='Review'||tab==='Export'?!known?<main id="main-content"><LoadState {...facts}/></main>:

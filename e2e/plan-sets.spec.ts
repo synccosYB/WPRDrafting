@@ -69,7 +69,10 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('link', { name: /Plan review fixture/ }).click();
-  await page.getByRole('navigation',{name:'Project steps'}).getByRole('link', { name: /^Plans/ }).click();
+  // An empty project asks for the DWG. This one is drawn by hand from PDF plans.
+  await expect(page.getByRole('heading',{level:1,name:/Drop in the architect’s DWG/})).toBeVisible();
+  await page.getByText('More tools').click();
+  await page.getByRole('link',{name:'Plan sheets'}).click();
   const openSheets=async()=>{
     if(page.viewportSize()!.width<=940){
       const sheetsButton=page.getByRole('button',{name:'Sheets',exact:true});

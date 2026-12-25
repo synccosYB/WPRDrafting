@@ -68,9 +68,9 @@ function showTab(tab:HTMLAnchorElement|null){
   const row=tab?.parentElement;
   if(tab&&row)row.scrollLeft=tab.offsetLeft-row.offsetLeft-(row.clientWidth-tab.offsetWidth)/2;
 }
-export function projectUrl(id:string,tab:ProjectTab='Check floors'){
+export function projectUrl(id:string,tab?:ProjectTab){
   const base='/projects/'+encodeURIComponent(id);
-  return {Plans:base+'/plans','Check floors':base,Generate:base+'?tab=drafting',Review:base+'?tab=review',Export:base+'?tab=export','Riser schedule':base+'?tab=risers'}[tab];
+  return !tab?base:{Plans:base+'/plans','Check floors':base+'?tab=floors',Generate:base+'?tab=drafting',Review:base+'?tab=review',Export:base+'?tab=export','Riser schedule':base+'?tab=risers'}[tab];
 }
 /** Everything the link asks for is already on screen. */
 const alreadyOpen=(href:string)=>{
@@ -80,15 +80,15 @@ const alreadyOpen=(href:string)=>{
   return to.pathname===location.pathname&&[...to.searchParams].every(([k,v])=>here.get(k)===v);
 };
 /** Project name, the five steps in order, and below them the one thing to do next. */
-export function ProjectBar({id,name,code,current,flow,editor,children}:{id:string;name?:string;code?:string;current:ProjectTab;flow?:Flow;editor?:string;children?:ReactNode}){
+export function ProjectBar({id,name,code,current,flow,single,editor,children}:{id:string;name?:string;code?:string;current?:ProjectTab;flow?:Flow|undefined;/** The project lives on one screen: its home, or one of the tools beside it. */single?:'home'|'tools'|undefined;editor?:string;children?:ReactNode}){
   const next=flow?.next;
   return <div className="projectbar-frame"><div className="projectbar">
     <a className="projectbar-name" href={projectUrl(id)}>{name??'Project'}{code&&<span className="mono">{code}</span>}</a>
-    <nav aria-label="Project steps">{flowSteps.map((tab,i)=>{
+    {single?<div className="projectbar-back">{single==='tools'&&<a href={projectUrl(id)}><Icon k="left"/>Back to the drawings</a>}</div>:<nav aria-label="Project steps">{flowSteps.map((tab,i)=>{
       const done=flow?.done.includes(tab);
       return <a key={tab} href={projectUrl(id,tab)} aria-current={current===tab?'page':undefined} className={done?'done':next?.step===tab?'next':undefined}
-        aria-label={tab+(done?', done':next?.step===tab?', next':'')} ref={current===tab?showTab:undefined}><i aria-hidden="true">{done?<Icon k="tick"/>:i+1}</i>{tab}</a>;})}</nav>
-    <div className="projectbar-actions"><Menu>{editor&&<a href={editor}>Draw by hand</a>}<a href={projectUrl(id,'Riser schedule')} aria-current={current==='Riser schedule'?'page':undefined}>Riser schedule</a></Menu>{children}</div>
+        aria-label={tab+(done?', done':next?.step===tab?', next':'')} ref={current===tab?showTab:undefined}><i aria-hidden="true">{done?<Icon k="tick"/>:i+1}</i>{tab}</a>;})}</nav>}
+    <div className="projectbar-actions"><Menu>{single&&([['Check floors','Floors and project details'],['Plans','Plan sheets'],['Generate','Drawing details'],['Review','All reviews'],['Export','Export']] as const).map(([tab,label])=><a key={tab} href={projectUrl(id,tab)} aria-current={current===tab?'page':undefined}>{label}</a>)}{editor&&<a href={editor}>Draw by hand</a>}<a href={projectUrl(id,'Riser schedule')} aria-current={current==='Riser schedule'?'page':undefined}>Riser schedule</a></Menu>{children}</div>
   </div>
   {next&&!alreadyOpen(next.href)&&<div className="next-action" role="region" aria-label="Next step"><p><b>Next: {next.text}</b> <span>{next.why}</span></p>
     <div>{next.other&&<a href={next.other.href}>{next.other.text}</a>}<a className="next-button" href={next.href}>{next.button}</a></div></div>}

@@ -54,8 +54,9 @@ test('openings require independent XY and dimensional evidence at 2 mm',()=>{
     assert.equal(assemble([a,sample('c',[opening],d)]).comparisons[0]!.checked,false);
   }
 });
-test('failed measurements keep block candidates separate from label proposals',()=>{
-  const v=sample('a',[tag],2.0001);
+test('missing measurements keep block candidates separate from label proposals',()=>{
+  const v=sample('a',[tag]);
+  v.geometry!.building!.checks.pop();
   v.geometry!.marks=[
     {mode:'block',point:tag.point,code:'WC',handle:'XY',trade:'P'},
     {mode:'concept',point:tag.point,code:'SP',handle:'A',trade:'FP'}
@@ -88,12 +89,12 @@ test('native registration is scoped to the drawing and respects 2 mm and manual 
   v.grids=sample('local').grids;
   assert.equal(assemble([v]).levels[0]!.geometry.frame,'Project grid');
 });
-test('duplicate controls, collinear grids and failed dimensions never register automatically',()=>{
+test('duplicate controls, collinear grids and too few dimensions never register automatically',()=>{
   for(const mode of ['duplicate','line','dimension','untitled']){
     const v=nativeView(),b=v.geometry!.building!;
     if(mode==='duplicate')b.controls!.push(b.controls![0]!);
     if(mode==='line')b.controls=ring.map((_,i)=>({vertical:String(i),horizontal:'one',point:{x:i*30,y:0},model:{x:i*30,y:0}}));
-    if(mode==='dimension')b.checks[0]!.delta=2.001;
+    if(mode==='dimension')b.checks.pop();
     if(mode==='untitled')v.geometry!.title='';
     assert.equal(assemble([v]).levels[0]!.registration,undefined);
   }
@@ -137,7 +138,7 @@ test('recessed contacts preserve the insertion and require evidence beyond the b
   mark.face.x=2.001;
   assert.ok(assemble([v]).levels[0]!.assignments[0]?.held);
   assert.equal(mark.point.x,-5);
-  v.geometry!.building!.checks[0]!.delta=2.001;
+  v.geometry!.building!.checks.pop();
   assert.deepEqual(assemble([v]).levels[0]!.unassigned,['X']);
 });
 
@@ -184,7 +185,7 @@ test('fixture separation requires matching physical walls and apartment tags wit
   g.wallHandles=['1','2'];
   b.apartment='3B';
   assert.equal(level().assignments[0]?.held,true);
-  g.building!.checks[0]!.delta=2.001;
+  g.building!.checks.pop();
   assert.deepEqual(level().unassigned,['X']);
 });
 
@@ -200,7 +201,7 @@ test('review traces never become approved boundaries or clear room areas',()=>{
   assert.equal(level().assignments[0]?.held,false);
   g.traces[0]!.rooms=['wrong'];
   assert.equal(level().assignments[0]?.held,true);
-  g.building!.checks[0]!.delta=2.001;
+  g.building!.checks.pop();
   assert.equal(level().assignments.length,0);
 });
 
@@ -245,6 +246,13 @@ test('dimension registration requires three direct checks and all native endpoin
   checks[2]!.captionDelta=6;
   assert.equal(reg(),undefined);
   delete checks[2]!.captionDelta;
+  // A wrong caption on sound linework still registers. A dimension off its own scale is left out, so too few remain.
+  Object.assign(checks[2]!,{delta:24,geometryDelta:0});
+  assert.equal(reg()?.kind,'dimensions');
+  assert.equal(assemble([v]).levels[0]!.checksOk,false);
+  Object.assign(checks[2]!,{geometryDelta:24});
+  assert.equal(reg(),undefined);
+  Object.assign(checks[2]!,{delta:2,geometryDelta:undefined});
   checks[1]!.anchors![0]!.model={x:120,y:0};
   assert.equal(reg(),undefined);
 });

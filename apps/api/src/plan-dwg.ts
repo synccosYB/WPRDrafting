@@ -58,7 +58,7 @@ const drawing = z.object({
   coordination:z.array(z.string()).optional(),
   building:z.object({
     controls:z.array(z.object({vertical:z.string().min(1),horizontal:z.string().min(1),point,model:point})).max(4096).optional(),
-    checks:z.array(z.object({captionDelta:z.number().nonnegative().optional(),anchors:z.array(z.object({point,model:point})).length(2).optional(),viewport:z.string(),handle:z.string(),label:z.string(),display:z.string().optional(),measuredMm:z.number().positive().optional(),delta:z.number().nonnegative().nullable()})).max(40000),
+    checks:z.array(z.object({captionDelta:z.number().nonnegative().optional(),geometryDelta:z.number().nonnegative().optional(),anchors:z.array(z.object({point,model:point})).length(2).optional(),viewport:z.string(),handle:z.string(),label:z.string(),display:z.string().optional(),measuredMm:z.number().positive().optional(),delta:z.number().nonnegative().nullable()})).max(40000),
     restrictions:z.array(z.object({handle:z.string(),layer:z.string(),start:point,end:point})).max(30000),
     notes:z.array(z.object({handle:z.string(),text:z.string(),point})).max(10000),
   }).optional(),

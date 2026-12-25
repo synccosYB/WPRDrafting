@@ -1621,8 +1621,11 @@ def building_evidence(drawing, viewport, bounds, unit, mm, visible, project):
         check=dict(viewport=v.handle,handle=dim["id"],label=label,delta=delta,measuredMm=dim["lengthMm"],display=display,anchors=dim["anchors"])
         # A rounded caption is not a control point. Require independent entity
         # measurement, reprojection and an exact match to CAD display precision.
-        if delta is not None:
-            a,b=dim["start"],dim["end"]
+        a,b=dim["start"],dim["end"]
+        if delta is None:
+            projected=math.hypot(a["x"]-b["x"],a["y"]-b["y"])*mm*v.view_height/(unit*v.height)
+            check["geometryDelta"]=max(abs(projected-dim["lengthMm"]),abs(abs(entity.get_measurement())*mm-dim["lengthMm"]))
+        else:
             projected=math.hypot(a["x"]-b["x"],a["y"]-b["y"])*mm*v.view_height/(unit*v.height)
             measured=abs(entity.get_measurement())*mm
             residual=max(abs(projected-dim["lengthMm"]),abs(measured-dim["lengthMm"]))
@@ -1631,10 +1634,16 @@ def building_evidence(drawing, viewport, bounds, unit, mm, visible, project):
                 check.update(captionDelta=delta,delta=residual)
             else:
                 check["delta"]=max(delta,residual)
+                # Tells a caption that disagrees with sound linework apart from a real scale error.
+                if check["delta"]>2:
+                    check["geometryDelta"]=residual
         checks.append(check)
         if len(checks)>40000:
             raise ValueError("Too many viewport dimensions. Split the layout.")
     check_equal_chains(checks,drawing,mm,mm*v.view_height/(unit*v.height))
+    for check in checks:
+        if check["delta"] is not None and check["delta"]<=2:
+            check.pop("geometryDelta",None)
     # Each native crossing retains both source handles. Never extrapolate
     # beyond either segment or use a control from a different viewport.
     controls=[]

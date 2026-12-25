@@ -13,6 +13,7 @@ export function engineeringReview(set:DraftPackage){
   }
   if(!Number.isInteger(set.checked)||set.checked<minimumAcceptancePoints||!checkpointPasses(set.maxError))
     add('Measurements','Verify three independent dimensions within 2 mm.');
+  for(const line of set.warning?.details??[])add('Measurements',line);
   if(set.recognition?.pending)add('Fixtures',set.recognition.pending+' symbols need identification.');
   if(set.design?.held)add('Fixtures',set.design.held+' design holds. Check coverage and proposed locations.');
   if(set.heldRooms||set.candidates||set.unassigned)

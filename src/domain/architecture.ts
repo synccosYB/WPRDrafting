@@ -245,7 +245,8 @@ export function uncertainDoor(d:Region['doors'][number]){
 }
 export type BuildingEvidence={
   controls?:{vertical:string;horizontal:string;point:Point;model:Point}[];
-  checks:{captionDelta?:number;anchors?:{point:Point;model:Point}[];viewport?:string;handle:string;label:string;display?:string;measuredMm?:number;delta:number|null}[];
+  /** geometryDelta is set on a failed or unreadable caption: how far the linework itself is from its own scale. */
+  checks:{captionDelta?:number;geometryDelta?:number;anchors?:{point:Point;model:Point}[];viewport?:string;handle:string;label:string;display?:string;measuredMm?:number;delta:number|null}[];
   restrictions:{handle:string;layer:string;start:Point;end:Point}[];
   notes:{handle:string;text:string;point:Point}[];
 };

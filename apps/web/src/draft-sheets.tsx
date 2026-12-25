@@ -32,7 +32,7 @@ function QualityReview({set}:{set:DraftPackage}){
  const groups=[...(quality?[quality]:[]),...audit.groups.filter(g=>g!==quality)].map(g=>query?{...g,details:g.details.filter(d=>(g.name+' '+d).toLowerCase().includes(query))}:g).filter(g=>g.details.length);
  return <details className="panel"  style={{overflowWrap:'anywhere'}}>
  <summary>Construction drawing QC · {quality?.details.length??0} drawing flags · {audit.count} total review items</summary>
- <p>Revision {set.revision} · {set.checked} checkpoints · maximum error {set.maxError.toFixed(3)} mm · 2 mm limit</p>
+ <p>Revision {set.revision} · {set.checked} checkpoints {set.warning?`· ${set.warning.text}`:`· maximum error ${set.maxError.toFixed(3)} mm · 2 mm limit`}</p>
  <p>Next · {quality?.details[0]??audit.next}</p>
  <small>Check suspected label overlaps visually. Review only · Approval and engineering holds remain in effect.</small>
  {!!audit.count&&<label className="form-field">Find a review item<input type="search" value={filter} placeholder="Room, discipline, tag or issue" onChange={e=>search(e.target.value)}/></label>}
@@ -481,7 +481,7 @@ export function DraftSheets({onStudy,remember,model:initialModel,progress,failed
           <p className="row"><a href={project+'/plans'}>Check plan sheets</a><a href={project}>Open floors</a></p>
         </div>
         <div className="panel largest">
-          {set&&<div><span className="mono">{set.maxError.toFixed(3)} mm</span> largest error</div>}
+          {set&&(set.warning?<p role="note" className="floor-warning"><strong>Drawn with a warning.</strong> {set.warning.text}</p>:<div><span className="mono">{set.maxError.toFixed(3)} mm</span> largest error</div>)}
           <p>{count(checked,'readable dimension')} on the plan. The limit is 2 mm.</p>
         </div>
         <div className="panel"><p>Blue is a CAD origin and orange is a concept. Red touches a wall and purple is within 2 mm of one. Dashed routes need review.</p>

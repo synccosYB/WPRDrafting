@@ -46,7 +46,7 @@ export function designFloor(level:Level,g:Geometry,studies:Study[]){
   const s=g.mmPerPoint;
   const zones:Zone[]=[],seen=new Set<string>();
   let held=level.coverage.skipped;
-  const valid=level.checksOk&&level.floorTransform&&Number.isFinite(s)&&s>0;
+  const valid=level.scaled&&level.floorTransform&&Number.isFinite(s)&&s>0;
   const add=(z:Zone)=>{
     const ring=z.rings[0];
     if(!ring?.length){held++;return}

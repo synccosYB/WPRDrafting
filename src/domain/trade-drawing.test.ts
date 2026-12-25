@@ -26,9 +26,9 @@ test('missing evidence produces no sheet and mixed layouts fail',()=>{
   assert.throws(()=>drawTrade(data,0,{...sheet,layout:'Other'}));
 });
 
-import {preliminaryHtml,preliminarySet} from './trade-drawing.ts';
+import {draftBlockers,preliminaryHtml,preliminarySet} from './trade-drawing.ts';
 import {assemble} from './dwg-building.ts';
-import {assess} from './architecture.ts';
+import {assess,type BuildingEvidence} from './architecture.ts';
 
 test('one saved view generates four review sheets and enforces the dimension gate',()=>{
   const source={...sheet,id:'S',page:1,floor:'Floor 1'};
@@ -48,11 +48,31 @@ test('one saved view generates four review sheets and enforces the dimension gat
   const html=preliminaryHtml(batch);
   assert.equal(html.match(/<svg /g)?.length,4);
   assert.ok(html.includes('NOT FOR CONSTRUCTION')&&!html.includes('<script>'));
-  view.geometry.building.checks[0]!.delta=2.001;
-  assert.equal(generate(),null);
-  view.geometry.building.checks[0]!.delta=2;
+  // A dimension over the 2 mm rule, or one nobody can read, never stops the floor. Every sheet carries the warning.
+  type Check=BuildingEvidence['checks'][number];
+  const checks=view.geometry.building.checks as Check[];
+  const sound=structuredClone(checks);
+  const wrong:Check={handle:'X',label:"5'-0\"",measuredMm:1500,delta:24,geometryDelta:0};
+  checks.push(wrong,{...wrong,handle:'Y',label:'VERIFY',delta:null});
+  const warned=generate()!;
+  assert.equal(warned.warning?.text,'1 of 5 printed dimensions is over the 2 mm rule. 1 of 5 printed dimensions cannot be read. Check with the architect.');
+  assert.match(warned.warning!.details[0]!,/CAD X reads .* measures 1500\.0 mm, a difference of 24\.0 mm/);
+  assert.match(warned.warning!.details[1]!,/CAD Y .* cannot be read/);
+  assert.equal(warned.maxError,2);
+  assert.equal(warned.checked,5);
+  assert.equal(warned.controls.some(c=>c.handle==='X'),false);
+  for(const item of warned.drawings){
+    assert.match(item!.plan.svg,/WARNING: 1 of 5 printed dimensions is over/);
+    assert.match(item!.plan.dxf,/WARNING: 1 of 5 printed dimensions is over/);
+  }
+  assert.match(preliminaryHtml(warned),/<b>Warning\.<\/b> 1 of 5/);
+  checks.splice(0,checks.length,...sound.map(c=>({...c,delta:30})));
+  assert.equal(generate()?.warning?.details.length,3);
+  checks.splice(0,checks.length,...sound);
+  assert.equal(generate()?.warning,undefined);
   view.geometry.building.checks.pop();
   assert.equal(generate(),null);
+  assert.match(draftBlockers(assemble([view]).floors[0]!)[0]!,/fewer than three printed dimensions/);
 });
 
 test('wall-band plumbing stays held without becoming a transit hub',()=>{

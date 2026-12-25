@@ -216,6 +216,7 @@
 @media(max-width:600px){.draft-guide{padding:10px;gap:8px}.draft-guide>button,.draft-guide>.button-link{width:100%}.draft-tools button{flex:auto}}
 .building-results .floor-result{border-top:1px solid var(--line);padding-block:14px;overflow-wrap:anywhere}
 .building-results .floor-result p{margin:8px 0}
+.floor-warning,.building-results .floor-result .floor-warning{margin:10px 0;padding:10px 12px;background:#FFF3D6;border-radius:4px}
 .building-results .technical{border-top:1px solid var(--line);padding-top:12px;overflow-wrap:anywhere}
 .building-results .technical>summary,.pdf-tools>summary{cursor:pointer;font-weight:600;padding:8px 0}
 .accept-all { width:100%; margin:12px 0; }

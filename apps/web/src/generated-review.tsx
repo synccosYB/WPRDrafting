@@ -38,7 +38,8 @@ export function GeneratedReview({id,decided}:{id:string;decided:()=>void}){
         <h2>Checks</h2>
         {d.noPlumbing&&<p><strong>Sent without a plumbing sheet.</strong> {d.submittedBy} says: {d.noPlumbing}</p>}
         {d.reply&&<p><strong>Sent again.</strong> {d.submittedBy} says: {d.reply}</p>}
-        <p>{plural(d.checked,'dimension')} checked. Largest error {d.maxError.toFixed(3)} mm, limit 2 mm.</p>
+        {d.warning?<p role="note" className="nobody"><strong>Over the 2 mm rule.</strong> {d.warning} They are listed under Measurements below.</p>:
+          <p>{plural(d.checked,'dimension')} checked. Largest error {d.maxError.toFixed(3)} mm, limit 2 mm.</p>}
         <p>{plural(d.crossings,'plan crossing')} to check for height.</p>
         <details><summary>{plural(d.openItems,'open review item')} in {plural(d.items.length,'group')}</summary>
           {d.items.map(g=><details key={g.name}><summary>{g.name} · {g.details.length}</summary><ul>{g.details.map(line=><li key={line}>{line}</li>)}</ul></details>)}

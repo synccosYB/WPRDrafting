@@ -112,11 +112,15 @@ function level(v:DrawingView){
   if(!grid)holds.push('Project grid required for cross-floor coordination');
   const anchors=new Set(evidence?.checks.map(c=>c.handle).filter(Boolean));
   if(anchors.size<3)holds.push('Three distinct dimension references required');
-  const checksOk=anchors.size>=3&&review.checked>=3&&!review.failed.length&&!review.unknown.length&&scale>0&&Number.isFinite(scale);
+  const scaled=anchors.size>=3&&scale>0&&Number.isFinite(scale);
+  // checksOk is evidence for sizing and for matching floors. Drawing goes on without it, with a warning on every sheet.
+  const checksOk=scaled&&review.checked>=3&&!review.failed.length&&!review.unknown.length;
   const controls=evidence?.controls??[];
-  const dimensions=evidence?.checks??[];
+  // A wrong caption leaves the linework usable for registration. A dimension that is off its own scale does not.
+  const offScale=new Set([...review.failed,...review.unknown].filter(c=>!(c.geometryDelta!==undefined&&c.geometryDelta<=tolerance)).map(c=>c.handle));
+  const dimensions=evidence?.checks.filter(c=>!offScale.has(c.handle))??[];
   const independent=dimensions.filter(c=>c.captionDelta===undefined&&c.anchors?.length===2&&c.viewport===g?.viewport);
-  const registration=!v.grids.length&&checksOk&&g?.title&&g.viewport?
+  const registration=!v.grids.length&&scaled&&g?.title&&g.viewport?
     (controls.length?nativeFrame(controls,scale,v.sheet.id):
       new Set(independent.map(c=>c.handle)).size>=3&&dimensions.every(c=>c.viewport===g.viewport&&c.anchors?.length===2)?
         fitControls(dimensions.flatMap(c=>c.anchors!),scale,v.sheet.id,'dimensions'):undefined):undefined;
@@ -200,7 +204,7 @@ function level(v:DrawingView){
     const first=rooms[0]!.unit;
     const options=g?.traces?.filter(t=>t.name===name&&t.parts.length&&t.rooms.length===rooms.length&&
       rooms.every(s=>t.rooms.includes(s.handles[0]!))&&t.parts.every(part=>part.length&&part.every(r=>r.length>=3&&r.every(finite))));
-    const trace=checksOk&&floorTransform&&options?.length===1?options[0]:undefined;
+    const trace=scaled&&floorTransform&&options?.length===1?options[0]:undefined;
     return {name,rooms:rooms.length,trace,boundary:first&&rooms.every(s=>s.unit===first)?first.handle:undefined};
   });
   if(apartments.some(a=>!a.boundary))holds.push('Verify apartment perimeters against explicit unit outlines');
@@ -281,7 +285,7 @@ function level(v:DrawingView){
     }
     const row=room?.requirements[index];
     const centered=!mark.strokeCenter||(room&&contains(room,mark.strokeCenter));
-    if(!room||tagCount.get(room.handles[0]!)!==1||!row||!centered||!checksOk||!floorTransform||!openContact&&(!room.region||room.region.supplemental||
+    if(!room||tagCount.get(room.handles[0]!)!==1||!row||!centered||!scaled||!floorTransform||!openContact&&(!room.region||room.region.supplemental||
         room.region.doors.some(uncertainDoor)||!room.region.walls.length||!contains(room,room.labelPoint))){
       if(row)row.candidates.push(mark.code+' · '+mark.handle);
       unassigned.push(mark.handle);
@@ -334,7 +338,7 @@ function level(v:DrawingView){
     outlines:boundaries.map((group,i)=>({handles:group.map(t=>t.handle),
       points:spaces.find(s=>s.boundary===i)!.outline.map(projectPoint),
       voids:group[0]?.region?.rings.slice(1).map(r=>r.map(projectPoint))??[]}))};
-  return {id,title,coverage,geometry,apartments,unassigned,assignments,proposedOwners,grid,registration,floorTransform,mm,columns,spaces,units,structural,holds:unique(holds),checksOk,review,elevations,z,source:v};
+  return {id,title,coverage,geometry,apartments,unassigned,assignments,proposedOwners,grid,registration,floorTransform,mm,columns,spaces,units,structural,holds:unique(holds),scaled,checksOk,review,elevations,z,source:v};
 }
 
 type Level=ReturnType<typeof level>;

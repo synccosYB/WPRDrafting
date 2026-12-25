@@ -3,7 +3,7 @@ import type {XY} from './trade-drawing.ts';
 
 export type DimensionRun={a:XY;b:XY;service:string;lengthMm:number;held:boolean};
 export type SheetRoom={name:string;point:XY};
-export type SheetContext={viewport:string;title:string;rooms:SheetRoom[]};
+export type SheetContext={/** Printed on the sheet above its header. */warning?:string;viewport:string;title:string;rooms:SheetRoom[]};
 type Box={x:number;y:number;w:number;h:number};
 type Writer={
   line:(a:XY,b:XY,layer:string)=>string;

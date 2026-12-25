@@ -37,12 +37,16 @@ test('empty architectural bathroom produces coordinated review sheets with no co
   const drifted={...level,floorTransform:{...level.floorTransform!,scale:10.01}};
   assert.equal(prepareDraft(drifted),null);
 });
-test('preserve native fixtures and hold out-of-tolerance, opening and unclosed areas',()=>{
+test('preserve native fixtures and hold opening and unclosed areas, and draw past the 2 mm rule',()=>{
   const {level,geometry}=sample();
   geometry.marks.push({handle:'EX',trade:'P',code:'WC',mode:'block',source:'CAD',point:{x:90,y:80}});
   assert.deepEqual(designFloor(level,geometry,[]).marks.filter(m=>m.code==='WC'),geometry.marks);
-  for(const data of [sample([tag],2.001),sample([{...tag,reason:'SHAFT'}])])
-    assert.equal(designFloor(data.level,data.geometry,[]).marks.length,0);
+  // Over the 2 mm rule the floor is still drawn. The warning goes on its sheets.
+  const over=sample([tag],2.001),within=sample([tag]);
+  assert.equal(designFloor(over.level,over.geometry,[]).marks.length,designFloor(within.level,within.geometry,[]).marks.length);
+  assert.ok(prepareDraft(over.level)?.warning);
+  const shaft=sample([{...tag,reason:'SHAFT'}]);
+  assert.equal(designFloor(shaft.level,shaft.geometry,[]).marks.length,0);
   const empty=sample([]);
   assert.equal(designFloor(empty.level,empty.geometry,[]).design.rooms,1);
   empty.geometry.walls.pop();

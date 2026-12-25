@@ -52,7 +52,9 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
     return 'M'+a.x+' '+a.y+'L'+b.x+' '+b.y;
   };
   const note=(p:XY,s:string,size:number,layer:string)=>cad.push('0','TEXT','8',layer,'10',mm(p.x),'20',mm(-p.y),'40',mm(size),'1',s.replace(/[^ -~]/g,'?'));
+  const warning=context?.warning?'WARNING: '+context.warning:'';
   note({x:left,y:top-35},header,8,'QA');
+  if(warning)note({x:left,y:top-50},warning,8,'QA');
   note({x:left,y:top-22},sheet.sha+' / '+sheet.layout,6,'QA');
   const visible=(points:XY[])=>!window||(
  points.some(p=>p.x>=window[0]!)&&points.some(p=>p.x<=window[0]!+window[2]!)&&
@@ -302,7 +304,7 @@ export function drawTrade(g:Geometry,index:number,sheet:{number:string;sha:strin
   }
   cad.push('0','ENDSEC','0','EOF');
   const frame=[x0,y0,x1-x0,y1-y0] as const;
-  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+frame.join(' ')+'" font-family="sans-serif"><rect x="'+x0+'" y="'+y0+'" width="'+frame[2]+'" height="'+frame[3]+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text><text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+(heightNote?'<text x="'+left+'" y="'+(top+height-25)+'" font-size="5">'+escapeXml(heightNote)+'</text>':'')+symbols+teeSymbols+annotations+markers+details.svg+'</svg>';
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+frame.join(' ')+'" font-family="sans-serif"><rect x="'+x0+'" y="'+y0+'" width="'+frame[2]+'" height="'+frame[3]+'" fill="white"/><text x="'+left+'" y="'+(top-36)+'" font-size="9">'+escapeXml(header)+'</text>'+(warning?'<text x="'+left+'" y="'+(top-47)+'" font-size="8" font-weight="700" fill="#b3261e">'+escapeXml(warning)+'</text>':'')+'<text x="'+left+'" y="'+(top-22)+'" font-size="6">'+escapeXml(sheet.sha.slice(0,12)+' / Blue = block origin. Orange = concept. '+legend)+'</text><path fill="none" stroke="#8999aa" stroke-width=".7" d="'+base+'"/>'+routes+'<text x="'+left+'" y="'+(top-10)+'" font-size="6">'+escapeXml(routeTitle)+'</text>'+(heightNote?'<text x="'+left+'" y="'+(top+height-25)+'" font-size="5">'+escapeXml(heightNote)+'</text>':'')+symbols+teeSymbols+annotations+markers+details.svg+'</svg>';
   return {sheetId,dimensionRows,devices,wallReview:wallReview.map(r=>({tag:r.tag,service:r.service,x:r.point.x*g.mmPerPoint,y:-r.point.y*g.mmPerPoint})),networks,lengths,checks,...(fabrication?{vertical,domestic,demand,mains,frame}:{}),fabrication,routing,svg,dxf:cad.join('\n')+'\n',marks,legend,trade};
 }
 
@@ -340,23 +342,36 @@ export function drawable(g:Floor['source']['geometry']):g is NonNullable<Floor['
 // simulations and proposed equipment choices stay in the interactive editor.
 export function draftBlockers(level:Floor){
   const g=level.source.geometry;
-  const {failed,unknown}=level.review;
   const reasons:string[]=[];
   if(!g?.title)reasons.push('Link a single floor or identify the correct DWG viewport in Plans.');
   if(!drawable(g))reasons.push('Check the visible DWG wall layers and scale.');
-  if(!level.checksOk){
-    if(failed.length)reasons.push(failed.length+' dimensions exceed 2 mm. Check CAD '+failed.slice(0,3).map(c=>c.handle).join(', ')+'.');
-    if(unknown.length)reasons.push(unknown.length+' unreadable dimensions. Check CAD '+unknown.slice(0,3).map(c=>c.handle).join(', ')+'.');
-    if(!failed.length&&!unknown.length)reasons.push('Provide three distinct readable DWG dimensions within 2 mm.');
+  if(!level.scaled){
+    reasons.push('This floor has fewer than three printed dimensions, so its scale cannot be checked.');
   }else if(!level.floorTransform)reasons.push('Confirm the floor grid and scale in floor setup.');
   return reasons;
 }
+/** Printed dimensions that break the 2 mm rule or cannot be read. They never stop a floor, so every drawing has to say so. */
+export type DimensionWarning={text:string;details:string[]};
+export function dimensionWarning(level:Floor):DimensionWarning|undefined{
+  const {failed,unknown}=level.review;
+  const count=(rows:typeof failed)=>new Set(rows.map(c=>c.handle)).size;
+  const over=count(failed),unread=count(unknown),total=count(level.source.geometry?.building?.checks??[]);
+  if(!over&&!unread)return;
+  const dimensions=' of '+total+' printed dimensions ';
+  const text=[over&&over+dimensions+(over===1?'is':'are')+' over the '+gridToleranceMm+' mm rule.',
+    unread&&unread+dimensions+'cannot be read.'].filter(Boolean).join(' ')+' Check with the architect.';
+  const details=[...new Set([...failed,...unknown].map(c=>'CAD '+c.handle+' reads “'+((c.display??c.label).trim()||'blank')+'”'+
+    (c.measuredMm?', the drawing measures '+c.measuredMm.toFixed(1)+' mm':'')+
+    (c.delta===null?'. The text cannot be read as a length.':', a difference of '+c.delta.toFixed(1)+' mm.')))];
+  return {text,details};
+}
 export function prepareDraft(level:Floor,answers:Answers={},revision=0,studies:Study[]=[]){
   const {sheet,geometry:g,areas}=level.source;
-  if(!level.checksOk||!level.floorTransform||!drawable(g)||sheet.layout!==g.layout||
+  if(!level.scaled||!level.floorTransform||!drawable(g)||sheet.layout!==g.layout||
      !sheet.sha||!g.title||!g.viewport)return null;
   const labels=areas.flatMap(a=>a.evidence);
   const coordinated=coordinateRoutes(g,answers);
+  const warning=dimensionWarning(level);
   // Include the final detours, even where a path extends beyond wall bounds.
   // A small scale difference can exceed tolerance over a long floor.
   let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
@@ -386,7 +401,7 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0,studies:S
     const trade=trades[i]!;
     if(!drawable(g))return null;
     const plan=drawTrade(g,i,sheet,answers,revision,{},{},labels,undefined,undefined,coordinated,{
-      viewport:g.viewport!,title:level.title,
+      viewport:g.viewport!,title:level.title,...(warning?{warning:warning.text}:{}),
       rooms:level.spaces.filter(r=>!r.flags.length&&!!(r.number||r.name))
         .map(r=>({point:r.labelPoint,name:[r.number,r.name].filter(Boolean).join(' ')}))
     },window);
@@ -430,7 +445,8 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0,studies:S
     }));
     return {plan,plumbing,mechanical,electrical,fire,summary,assigned:owners.length,physical:physical.length,connections,services};
   }
-  const checks=g.building!.checks;
+  const flagged=new Set([...level.review.failed,...level.review.unknown].map(c=>c.handle));
+  const checks=g.building!.checks.filter(c=>!flagged.has(c.handle));
   const controls=new Map<string,{handle:string;label:string;length?:number;error:number}>();
   for(const c of checks){
     if(!c.handle||c.delta===null||!Number.isFinite(c.delta)||c.delta<0||c.delta>gridToleranceMm)return null;
@@ -439,9 +455,10 @@ export function prepareDraft(level:Floor,answers:Answers={},revision=0,studies:S
     if(prior&&(prior.label!==row.label||prior.length!==row.length||prior.error!==row.error))return null;
     controls.set(c.handle,row);
   }
-  if(controls.size<minimumAcceptancePoints)return null;
+  const checked=controls.size+flagged.size;
+  if(checked<minimumAcceptancePoints)return null;
   return {stage,vertical:verticalFloor(level,g,answers,coordinated.sheets),activeQuestions:questions(g,answers,coordinated.sheets),coordination:coordinated.summary,revision,source:sheet.number+' · '+level.title+' · '+g.viewport+' · '+sheet.sha.slice(0,12),
-    sha:sheet.sha,controls:[...controls.values()],checked:controls.size,maxError:Math.max(drift,level.registration?.error??0,...checks.map(c=>c.delta!)),
+    sha:sheet.sha,controls:[...controls.values()],...(warning?{warning}:{}),checked,maxError:Math.max(drift,level.registration?.error??0,...checks.map(c=>c.delta!)),
     heldRooms:level.spaces.filter(s=>s.flags.length).length,unassigned:level.unassigned.length,
     candidates:level.assignments.filter(a=>a.held).length,hold:true as const};
 }
@@ -508,7 +525,7 @@ export function preliminaryPages(set:DraftPackage){
     return '<article class="drawing" id="drawing-'+identifier+'"><header><b>WPR DRAFTING &nbsp; / &nbsp; '+escapeXml(plan.sheetId)+'</b><strong>PRELIMINARY · NOT FOR CONSTRUCTION</strong></header>'+
       '<h1>'+escapeXml(plan.routing.name)+' <small> / '+source+' · R'+set.revision+'</small></h1>'+
       (set.recognition?'<p>Recognition · '+set.recognition.native+' DWG matches · '+set.recognition.pending+' unresolved symbols across this view. Orange concepts require review.</p>':'')+
-      design+'<p>'+summary+' · '+assigned+' of '+physical+' CAD blocks assigned to rooms</p><p>'+escapeXml(links)+'</p>'+
+      (set.warning?'<p class="warning"><b>Warning.</b> '+escapeXml(set.warning.text)+'</p>':'')+design+'<p>'+summary+' · '+assigned+' of '+physical+' CAD blocks assigned to rooms</p><p>'+escapeXml(links)+'</p>'+
       '<p class="warning">'+escapeXml(plan.routing.holds.join(' '))+'</p><div class="plan">'+plan.svg+'</div><footer><b>Blue</b> CAD origin · <b>Orange</b> concept · Dashed paths unverified · Red wall contact · Purple within 2 mm<br>'+
       escapeXml(plan.legend)+'<br>'+set.checked+' dimensions · Maximum deviation '+set.maxError.toFixed(3)+' mm · '+set.heldRooms+' room holds · '+set.candidates+' candidates · '+set.unassigned+' unresolved blocks across this floor.'+
       '<br>Partial wall reference. Verify sizing, coverage, elevations, openings and independent coordinates. Do not scale from print.</footer>'+

@@ -106,7 +106,8 @@ with PdfPages("drawing.pdf",metadata={"Title":"WPR coordinated review","Subject"
         for layer,text,p,h in texts:
             if layer.endswith(("-DIM-INDEX","-SHEET")) or layer=="QA":continue
             ax.text(*p[:2],text,color=color(layer),fontsize=max(4,min(10,h*760/span)),parse_math=False)
-        fig.text(.04,.918,s["source"][:140]+"   /   Max deviation %.4f mm"%s["error"],parse_math=False)
+        fig.text(.04,.918,s["source"][:140]+("" if s.get("warning") else "   /   Max deviation %.4f mm"%s["error"]),parse_math=False)
+        if s.get("warning"): fig.text(.04,.899,"WARNING: "+s["warning"],color="#b3261e",weight="bold",parse_math=False)
         finish(fig)
         if pdf_only:continue
         add("DXF/"+stem+".dxf",raw)

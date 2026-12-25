@@ -9,16 +9,17 @@ export type PackageSheet=ReturnType<typeof packageSheets>[number];
 /** What the reviewer sees and what an approved download contains. Later generations never change it. */
 export type GeneratedSnapshot={source:string;revision:number;maxError:number;checked:number;crossings:number;
   sheets:PackageSheet[];items:{name:string;details:string[]}[];/** Why the sender says this floor has no plumbing. */noPlumbing?:string;
-  /** The sender's answer when returned drawings are sent again. */reply?:string};
+  /** The sender's answer when returned drawings are sent again. */reply?:string;
+  /** Printed dimensions over the 2 mm rule. */ warning?:string};
 export type GeneratedRow={id:string;projectId:string;projectName:string;title:string;source:string;revision:number;
   submittedBy:string;date:string;status:ReviewStatus;current:boolean};
 export type GeneratedDetail=GeneratedRow&{reason:string|null;reviewer:string|null;canDecide:boolean;maxError:number;checked:number;
-  crossings:number;openItems:number;noPlumbing:string|null;reply:string|null;
+  crossings:number;openItems:number;warning:string|null;noPlumbing:string|null;reply:string|null;
   sheetId:string;viewport:string;/** Returned, unchanged and not sent again yet. */canResend:boolean;/** Who else can approve. */approvers:string[];items:GeneratedSnapshot['items'];sheets:{id:string;trade:string;svg:string}[]};
 
 export function packageSheets(set:DraftPackage,fingerprint:string){
   return set.drawings.flatMap(stage=>stage?[{id:stage.plan.sheetId,trade:stage.plan.trade,revision:set.revision,source:set.source,sha:set.sha,
-    fingerprint,error:set.maxError,controls:set.controls,dxf:stage.plan.dxf,svg:stage.plan.svg,
+    fingerprint,...(set.warning?{warning:set.warning.text}:{}),error:set.maxError,controls:set.controls,dxf:stage.plan.dxf,svg:stage.plan.svg,
     dimensions:stage.plan.dimensionRows,devices:stage.plan.devices}]:[]);
 }
 
@@ -41,7 +42,7 @@ export function submissionBlocker(set:DraftPackage,queue:ReturnType<typeof clari
 export function generatedSnapshot(set:DraftPackage,fingerprint:string,noPlumbing=''):GeneratedSnapshot{
   const {groups}=engineeringReview(set);
   return {source:set.source,revision:set.revision,maxError:set.maxError,checked:set.checked,crossings:set.coordination.contacts.length,
-    sheets:packageSheets(set,fingerprint),
+    sheets:packageSheets(set,fingerprint),...(set.warning?{warning:set.warning.text}:{}),
     // As an open item it needs the reviewer's note and stays listed in the download.
     ...(noPlumbing?{noPlumbing,items:[{name:'No plumbing on this floor',details:['Sender: '+noPlumbing]},...groups.filter(g=>g.name!==disciplines[0])]}:{items:groups})};
 }

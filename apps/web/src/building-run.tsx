@@ -264,6 +264,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
         <strong>{label}</strong>
         {reason&&<p>{reason}</p>}
         {result&&<><TradeProgress stages={disciplines.map(d=>!result.missing.includes(d))}/>
+          {result.warning&&<p role="note" className="floor-warning"><strong>Drawn with a warning.</strong> {result.warning}</p>}
           <p>{[questions&&plural(questions,'question')+' to answer.',waiting&&plural(waiting,'answer')+' waiting for a reviewer.',symbols&&plural(symbols,'symbol')+' to identify.',
             result.conflicts&&plural(result.conflicts,'crossing')+' between pipes, ducts or wiring to check for height.'].filter(Boolean).join(' ')}</p>
           <details>

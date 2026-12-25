@@ -23,7 +23,7 @@ type Sheet = {
   excludedFromDrafting: boolean; floorRange: string | null; readFromPlan: ReadFromPlan; reviewVersion: number; reviewedAt: string | null; floorId: string | null;
   linkedFloors: { id: string; name: string }[];
 };
-type CadDimension = { id: string; label: string; lengthMm: number };
+type CadDimension = { id: string; label: string; lengthMm: number; start?: { x: number; y: number }; end?: { x: number; y: number } };
 type CadSheet = { modelFrame?:{left:number;bottom:number;right:number;top:number;mmPerUnit:number}; layout: string; scale: number; dimensions: CadDimension[] };
 export type PlanIndex = Plan & { sheets: Sheet[]; cadSheets?: CadSheet[] | null; canRegenerate?: boolean; plotVersionId?: string | null };
 type QueuedFile = PlanUploadJob & { key: string; percent: number; result?: 'done' | 'retry' | 'invalid'; message: string };
@@ -88,11 +88,11 @@ function UploadPlanSet({ path, project, onUploaded }: {
       onDragOver={(event) => { event.preventDefault(); if (!working) setDragging(true); }}
       onDragLeave={() => setDragging(false)}
       onDrop={(event) => { event.preventDefault(); setDragging(false); select(Array.from(event.dataTransfer.files)); }}>
-      <label>Choose PDFs<input type="file" accept="application/pdf,.pdf" multiple disabled={working} aria-describedby="plan-upload-destination"
-        onChange={(event) => { select(Array.from(event.target.files ?? [])); event.target.value = ''; }} /></label>
       <label>Choose DWGs<input type="file" accept=".dwg" multiple disabled={working} aria-describedby="plan-upload-destination"
         onChange={(event) => { select(Array.from(event.target.files ?? [])); event.target.value = ''; }} /></label>
-      <p>Drop PDFs or DWGs here. Model space needs drawing units but no paper size or border. Up to 100 MB per file. Bind any DWG external references before uploading.</p>
+      <label>Choose PDFs<input type="file" accept="application/pdf,.pdf" multiple disabled={working} aria-describedby="plan-upload-destination"
+        onChange={(event) => { select(Array.from(event.target.files ?? [])); event.target.value = ''; }} /></label>
+      <p>Drop DWGs or PDFs here. The file can have any name. Model space needs drawing units but no paper size or border. Up to 100 MB per file. Bind any DWG external references before uploading.</p>
     </div>
     {!!jobs.length && <ul className="upload-list" aria-label="Plan uploads">
       {jobs.map((job) => <li key={job.key}>
@@ -136,7 +136,7 @@ export function PlanSets({ id, project,upload,...rail }: RailProps & { upload:Re
     <dialog className="planDialog" aria-label="Upload plans" ref={upload}>
       <button className="dismiss" aria-label="Close upload" onClick={()=>upload.current?.close()}>×</button>
       <UploadPlanSet path={path} project={project} onUploaded={(nextId,complete)=>{
-        select(nextId,1);index.reload();if(complete)upload.current?.close();
+        select(nextId,1);index.reload();rail.refreshProject();if(complete)upload.current?.close();
       }}/>
     </dialog>
     {!index.data?<LoadState {...index}/>:activeId?
@@ -266,8 +266,8 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
     <section className="split-main" aria-label={'Sheet '+(active.sheetNumber||'page '+active.page)}>
       <h2 className="sr-only">Page {active.page}</h2>
       <div className="sheet-title"><div><h2><span className="mono">{active.sheetNumber||'Page '+active.page}</span>{active.title||'Title not found'}</h2>
-        <p>{!included(active)?'Left out of drafting. Include this sheet to use it.':!active.reviewedAt?'Select Check sheet. Confirm the detected type and floor title before saving.':active.linkedFloors.length?'Checked and linked.':active.purpose==='floor_plan'?'Select Edit to link a drafting floor.':'Choose a floor plan from Sheets.'}</p></div>
-        <div className="actions">{(cad||index.data.name.toLowerCase().endsWith(".dwg"))&&active.purpose==="floor_plan"&&included(active)&&active.reviewedAt&&linked.length>0&&!changes.length&&<a className="button-link primary" href={projectPath+'?tab=drafting'}>Go to Generate</a>}{linked.length===1?<a className="button-link" href={setupLink(projectPath.split('/')[2]!,linked[0]!)}>Set up {linked[0]!.name}<Icon k="right"/></a>:
+        <p>{!included(active)?'Left out of drafting. Include this sheet to use it.':!active.reviewedAt?'Check the sheet here, or confirm every floor at once in Check floors.':active.linkedFloors.length?'Checked and linked.':active.purpose==='floor_plan'?'Select Edit to link a drafting floor.':'Choose a floor plan from Sheets.'}</p></div>
+        <div className="actions">{(cad||index.data.name.toLowerCase().endsWith(".dwg"))&&active.purpose==="floor_plan"&&included(active)&&active.reviewedAt&&linked.length>0&&!changes.length&&<a className="button-link" href={projectPath}>Check floors</a>}{linked.length===1?<a className="button-link" href={setupLink(projectPath.split('/')[2]!,linked[0]!)}>Set up {linked[0]!.name}<Icon k="right"/></a>:
           <a className="button-link" href={projectPath}>{linked.length?linked.length+' floors use this sheet':'View floors'}<Icon k="right"/></a>}</div></div>
       {!!notice && <p role="status" className="notice">{notice}</p>}
       <div className={'viewer'+(large?' full':'')}>
@@ -323,7 +323,7 @@ function SheetIndex({ path, projectPath, selected, select, onOrganizationChanged
           onOrganizationChanged(planSetOrder(sheets.map((sheet) => sheet.id === active.id ? { ...sheet, ...updated } : sheet)));
           if (floorCreated) setPending((current) => ({ ...current, [active.page]: true }));
           setNotice(floorCreated ? 'Sheet review saved and linked to a drafting floor.' : 'Sheet review saved.');
-          review.current?.close();index.reload();if(floorCreated)refreshProject();
+          review.current?.close();index.reload();refreshProject();
         }} />}
 
     </dialog>
@@ -337,18 +337,21 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, plotVersionId
   const cover = isCoverTitle(sheet.title);
   const [purpose, setPurpose] = useState<SheetPurpose>(cover ? 'cover' : sheet.purpose);
   const [range,setRange]=useState(cover ? '' : sheet.floorRange??'');
-  const [action,setAction]=useState('none');
   const [caption,setCaption]=useState(sheet.title??'');
   const foundFloors=detectedFloors(range.trim()||caption);
   const canDetect = foundFloors.length > 0 && !sheet.linkedFloors.length;
-  const createFloor = action === 'manual';
-  const link = action === 'detected' && canDetect;
 
   const [evidence, setEvidence] = useState<SheetEvidence>();
   const [previewError, setPreviewError] = useState(false);
   const [retry, setRetry] = useState(0);
   const write = useWrite();
   const mayCreateFloor = !isCoverTitle(caption) && purpose === "floor_plan" && includeForDrafting && !sheet.excludedFromDrafting;
+  // A new floor plan starts on creating its floor. Saving without one is a choice.
+  const [chosen,setAction]=useState<string>();
+  const action = chosen === 'detected' && !canDetect ? undefined : chosen;
+  const preset = !mayCreateFloor || sheet.linkedFloors.length || sheet.floorId ? 'none' : canDetect ? 'detected' : range.trim() ? 'manual' : 'none';
+  const plan = action ?? preset;
+  const createFloor = plan === 'manual', link = plan === 'detected';
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -360,7 +363,7 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, plotVersionId
     void write.run<{ floorId: string | null }>(`${path}/sheets/${sheet.page}`, {
       reviewVersion: sheet.reviewVersion, ...updated, ...(auto?{linkDetected:true}:{}), createFloor: shouldCreate, floorName: form.get('floorName') ?? undefined,
       ...(shouldCreate && sheet.floorId ? { createAdditionalFloor: true } : {}),
-    }, (result) => { setAction('none'); onSaved((auto||shouldCreate) && Boolean(result.floorId), updated); });
+    }, (result) => { setAction(undefined); onSaved((auto||shouldCreate) && Boolean(result.floorId), updated); });
   }
 
   function source(field: keyof ReadFromPlan) {
@@ -395,19 +398,19 @@ function SheetReview({ path, sheet, scopeBusy, includeForDrafting, plotVersionId
           <div><label>Sheet number<input name="sheetNumber" defaultValue={sheet.sheetNumber ?? ''} maxLength={40} /></label>{source('sheetNumber')}</div>
           <div><label>Title<input name="title" value={caption} onChange={e=>{setCaption(e.target.value);
               if (isCoverTitle(e.target.value)) { setPurpose('cover'); setRange(''); }
-              setAction('none')}} maxLength={160} /></label>{source('title')}</div>
+              setAction(undefined)}} maxLength={160} /></label>{source('title')}</div>
           <div><label>Purpose<select value={purpose} onChange={(event) => {
             const next = event.target.value as SheetPurpose;
-            setPurpose(next);setAction('none');
+            setPurpose(next);setAction(undefined);
             if (next === 'cover') setRange('');
           }}>{sheetPurposes.map(([key, label]) => <option key={key} value={key} disabled={key==='floor_plan' && isCoverTitle(caption)}>{label}</option>)}</select></label>{source('purpose')}</div>
-          <div><label>Floor or level range<input name="floorRange" disabled={purpose==="cover"} value={range} onChange={e=>{setRange(e.target.value);setAction('none')}} maxLength={80} /></label>{source('floorRange')}</div>
+          <div><label>Floor or level range<input name="floorRange" disabled={purpose==="cover"} value={range} onChange={e=>{setRange(e.target.value);setAction(undefined)}} maxLength={80} /></label>{source('floorRange')}</div>
         </div>
         {sheet.linkedFloors.length>0&&<p>Linked drafting floors ({sheet.linkedFloors.length})</p>}
         {isCoverTitle(caption) && <small>Cover sheet · Check the sheet number against the title block. No floors will be created.</small>}
         {mayCreateFloor && <>
           <label>Drafting floors
-            <select value={action} onChange={e=>setAction(e.target.value)}>
+            <select value={plan} onChange={e=>setAction(e.target.value)}>
               <option value="none">Save sheet only</option>
               {canDetect && <option value="detected">Create and link {foundFloors.join(', ')}</option>}
               <option value="manual">{sheet.floorId ? 'Add another named floor' : 'Create a named floor'}</option>

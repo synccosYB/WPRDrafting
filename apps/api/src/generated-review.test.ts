@@ -85,6 +85,13 @@ test('generated drawings go through an independent, immutable review',async t=>{
   await generate('one');
   await assert.rejects(submit('one'),/were returned/);
   assert.equal(await draft(),'rejected');
+  const read=async(user:string,submission:string)=>(await call(user,'GET','/generated-reviews/'+submission)).body as unknown as GeneratedDetail;
+  assert.deepEqual([(await read(sender,id)).canResend,(await read(sender,id)).approvers],[true,['Person 1']]);
+  const again=await submitGenerated(db,{id:randomUUID(),projectId,...key,fingerprint:'one',title:'Floor 1',snapshot:{...snapshot,reply:'It clears the beam.'},submittedBy:sender});
+  assert.equal(await draft(),'submitted','the latest time it was sent counts');
+  assert.deepEqual([(await read(reviewer,again.id)).reply,(await read(reviewer,again.id)).canDecide,(await read(sender,id)).canResend],['It clears the beam.',true,false]);
+  assert.equal((await facts(plain))[0]?.drafts.length,1,'one row for each floor');
+  await assert.rejects(submit('one'),/already in review/);
 
   await generate('two');
   assert.equal(await draft(),'draft','new drawings have to be sent again');

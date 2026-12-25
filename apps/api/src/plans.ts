@@ -125,8 +125,8 @@ export async function registerPlans(app: FastifyInstance, db: Database, storage?
       const cad=r.cad?.[r.page-1];
       const layout=cad?.layout;
       const frame=cad?.modelFrame?{modelFrame:cad.modelFrame,scale:cad.scale}:undefined;
-      if(!layout||!r.number||!r.sha||!architectural(r.number,r.name,r.sha,r.purpose))return [];
-      return [{id:r.id,setId:r.setId,number:r.number,floor:r.floor||'Floor unresolved',layout,sha:r.sha,page:r.page,uploaded:r.uploaded,frame,confirmedFloor:r.reviewed?r.floor:null}];
+      if(!layout||!r.sha||!architectural(r.number,r.name,r.sha,r.purpose,!!r.reviewed))return [];
+      return [{id:r.id,setId:r.setId,number:r.number||layout,floor:r.floor||'Floor unresolved',layout,sha:r.sha,page:r.page,uploaded:r.uploaded,frame,confirmedFloor:r.reviewed?r.floor:null}];
     });
   }
 
@@ -401,7 +401,8 @@ app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=
     const {projectId}=readInput(projectParams,request.params);
     const actor=await requireProject(request,projectId);
     const input=writeInput(requestSchema.extend({sheetId:uuid,viewport:z.string().min(1).max(256),
-      version:z.number().int().nonnegative(),source:z.string().length(64),noPlumbing:z.string().trim().min(1).max(500).optional()}).strict(),request);
+      version:z.number().int().nonnegative(),source:z.string().length(64),noPlumbing:z.string().trim().min(1).max(500).optional(),
+      reply:z.string().trim().min(1).max(2000).optional()}).strict(),request);
     const {set,level,fingerprint,context,result}=await currentSet(request,projectId,input);
     const primary=result.view===result.primary;
     const rows=primary?await db.select().from(clarifications).where(context.scope).orderBy(asc(clarifications.version)):[];
@@ -412,7 +413,7 @@ app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=
     const blocker=submissionBlocker(set,queue,input.noPlumbing);
     if(blocker)throw new RequestError(409,blocker);
     return submitGenerated(db,{id:input.requestId,projectId,sheetId:input.sheetId,viewport:input.viewport,fingerprint,
-      title:level.title,snapshot:generatedSnapshot(set,fingerprint,input.noPlumbing),submittedBy:actor.id});
+      title:level.title,snapshot:{...generatedSnapshot(set,fingerprint,input.noPlumbing),...(input.reply?{reply:input.reply}:{})},submittedBy:actor.id});
   });
   app.post('/api/projects/:projectId/drawing-package',async(request,reply)=>{
     const {projectId}=readInput(projectParams,request.params);

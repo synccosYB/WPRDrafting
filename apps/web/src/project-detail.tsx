@@ -60,6 +60,6 @@ export function ProjectHome({id,view,floorId,...props}:Props&{id:string;view:Pro
         <div className="page-head"><div><h1>Generate</h1><p>Draw all four trades for the whole building, or one floor at a time. Drawings are saved and show in Review.</p></div></div>
         <Architecture key={id} projectId={id} guided floors={floors}/></main>:
       tab==='Riser schedule'?<main id="main-content" className="schedule-page"><ScheduleView projectId={id}/></main>:
-      <BuildingPage details={details} actor={props.actor} facts={known} now={flow?.next.floorId}/>}
+      <BuildingPage details={details} actor={props.actor} facts={known} now={flow?.next.floorId} reload={()=>{state.reload();facts.reload()}}/>}
   </Shell>;
 }

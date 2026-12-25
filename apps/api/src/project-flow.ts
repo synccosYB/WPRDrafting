@@ -5,6 +5,7 @@ import {architectural,disciplines,trades,type Sheet} from '../../../src/domain/a
 import type {FlowDraft,FlowFacts} from '../../../src/domain/project-flow.ts';
 import {readInput,RequestError,requireUser,uuid} from './accounts.ts';
 import type {Database} from './db.ts';
+import {approvers} from './generated-review.ts';
 import {draftRuns,floors,generatedDecisions as decisions,generatedSubmissions as submissions,planFiles,planSets,planSheets,projects} from './schema.ts';
 import {projectVisibility} from './workspace.ts';
 
@@ -43,14 +44,17 @@ export function registerProjectFlow(app:FastifyInstance,db:Database){
         trades:sql<string[]>`array(select s->'plan'->>'trade' from jsonb_array_elements(${draftRuns.stages}) s where s->'plan'->>'trade' is not null)`}).from(draftRuns)
         .innerJoin(planSheets,eq(planSheets.id,draftRuns.sheetId)).innerJoin(planSets,eq(planSets.id,planSheets.planSetId))
         .innerJoin(projects,eq(projects.id,planSets.projectId))
-        .leftJoin(submissions,and(eq(submissions.sheetId,draftRuns.sheetId),eq(submissions.viewport,draftRuns.viewport),eq(submissions.fingerprint,draftRuns.fingerprint)))
+        .leftJoin(submissions,and(eq(submissions.sheetId,draftRuns.sheetId),eq(submissions.viewport,draftRuns.viewport),eq(submissions.fingerprint,draftRuns.fingerprint),
+          // Only the latest time these drawings were sent counts.
+          sql`not exists(select 1 from generated_submissions later where later.sheet_id=${submissions.sheetId} and later.viewport=${submissions.viewport}
+            and later.fingerprint=${submissions.fingerprint} and later.attempt>${submissions.attempt})`))
         .leftJoin(decisions,eq(decisions.submissionId,submissions.id))
         .where(and(scope,eq(planSheets.excludedFromDrafting,false))).orderBy(asc(planSheets.sheetNumber),asc(draftRuns.viewport)),
     ]);
     const facts=new Map<string,FlowFacts>(visible.map(p=>[p.id,{projectId:p.id,plans:[],sheets:[],drafts:[]}]));
     for(const {projectId,...plan} of plans)facts.get(projectId)?.plans.push(plan);
-    for(const r of sheets)if(r.layout&&r.number&&r.sha&&architectural(r.number,r.name,r.sha,r.purpose)){
-      const sheet:Sheet={id:r.id,setId:r.setId,number:r.number,floor:r.floor||'Floor unresolved',layout:r.layout,sha:r.sha,page:r.page,confirmedFloor:r.reviewed?r.floor:null};
+    for(const r of sheets)if(r.layout&&r.sha&&architectural(r.number,r.name,r.sha,r.purpose,!!r.reviewed)){
+      const sheet:Sheet={id:r.id,setId:r.setId,number:r.number||r.layout,floor:r.floor||'Floor unresolved',layout:r.layout,sha:r.sha,page:r.page,confirmedFloor:r.reviewed?r.floor:null};
       facts.get(r.projectId)?.sheets.push(sheet);
     }
     for(const r of drafts){
@@ -72,7 +76,7 @@ export function registerProjectFlow(app:FastifyInstance,db:Database){
       .where(and(eq(projects.id,projectId),eq(draftRuns.sheetId,sheetId),eq(draftRuns.viewport,viewport),projectVisibility(db,actor)));
     if(!row)throw new RequestError(404,'No generated drawings are saved for this floor.');
     reply.header('Cache-Control','private, no-store');
-    return {title:title(row),number:row.number,sheets:row.stages.flatMap(s=>s?[{id:s.plan.sheetId,trade:s.plan.trade,svg:s.plan.svg}]:[]),
+    return {title:title(row),number:row.number,approvers:await approvers(db,projectId,actor.id),sheets:row.stages.flatMap(s=>s?[{id:s.plan.sheetId,trade:s.plan.trade,svg:s.plan.svg}]:[]),
       missing:disciplines.filter((_,i)=>!row.stages.some(s=>s?.plan.trade===trades[i]))};
   });
 }

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import type { SheetEvidence } from '../../../src/domain/plan-sheets.ts';
-import { floorFields } from '../../../src/domain/floor-setup.ts';
+import { dwgCalibration, floorFields } from '../../../src/domain/floor-setup.ts';
 import type { CalibrationSource, FloorDecisions, FloorField, FloorSuggestions } from '../../../src/domain/floor-setup.ts';
 import { useLoad, useWrite } from './api.ts';
 import { GridAlignment } from './grid-alignment.tsx';
@@ -99,7 +99,7 @@ function Workspace({setup,path,base,floor,floors,step,setStep,reload,index}:Work
           onSaved={linked=>{go(linked?'Floor details':'Sheet');reload()}} next={()=>go('Floor details')}/>:
           s==='Floor details'?<DetailsStep setup={setup} path={path} decisions={decisions} update={update}
             back={()=>go('Sheet')} next={()=>{go('Calibration');reload()}}/>:<>
-          {source&&<FloorCalibration key={version+String(floor.calibrated)} plan={planNode} path={path} version={version} source={source} saved={setup.calibration} scale={scale??null} reload={reload}/>}
+          {source&&<FloorCalibration dwg={cad?dwgCalibration(source,cad):null} key={version+String(floor.calibrated)} plan={planNode} path={path} version={version} source={source} saved={setup.calibration} scale={scale??null} reload={reload}/>}
           {aligned&&<small>Aligned to the building grid, {Math.max(...aligned.errorsMm).toFixed(3)} mm off at most.</small>}
           <small>For risers, confirm one reference floor and align the others here. A separate calibration is optional.</small><div className="step-actions"><button onClick={()=>open('Building grid alignment')}>Building grid alignment</button>
             <button onClick={()=>open('Review setup')}>Review setup</button></div></>}</div>}
@@ -191,6 +191,15 @@ function DetailsStep({setup,path,decisions,update,back,next}:{
   const write=useWrite();
   const {suggestions}=setup.details;
   const row=floorFields.find(([key])=>key===field);
+  const unchecked=floorFields.filter(([key])=>!decisions[key]);
+  /** Accept every value read from the sheet, and keep the rest unknown. */
+  function acceptAll(){
+    const rest=Object.fromEntries(unchecked.map(([key])=>[key,suggestions[key]?{choice:'confirmed',value:suggestions[key].value}:
+      key==='floorName'?{choice:'corrected',value:setup.floor.name}:{choice:'unknown',value:null}]));
+    const all={...decisions,...rest} as FloorDecisions;
+    update(all);
+    void write.run(path+'/details',{mappingVersion:setup.floor.mappingVersion,decisions:all},next);
+  }
   function save(){
     const missing=floorFields.find(([key])=>!decisions[key]);
     if(missing){select(missing[0]);return}
@@ -206,8 +215,9 @@ function DetailsStep({setup,path,decisions,update,back,next}:{
       </button>
     })}</div>
     {write.error&&<p role="alert" className="error">{write.error}</p>}
+    {!!unchecked.length&&<button className="accept-all" disabled={write.busy} onClick={acceptAll}>These look right. Confirm all</button>}
     <div className="factions"><button onClick={back}>Previous</button>
-      <button className="primary" title="Save decisions and continue to calibration" onClick={save} disabled={write.busy}>{write.busy?'Saving…':'Confirm floor details'}</button></div>
+      <button className={unchecked.length?'':'primary'} title="Save decisions and continue to calibration" onClick={save} disabled={write.busy}>{write.busy?'Saving…':'Confirm floor details'}</button></div>
     {field&&row&&<dialog className="planDialog" ref={dialog} aria-label={row[1]} onClose={()=>select(undefined)}>
       <button className="dismiss" aria-label="Close" onClick={()=>dialog.current?.close()}>×</button>
       <FieldEditor key={field} row={row} setup={setup} prior={decisions[field]} apply={d=>{update({...decisions,[field]:d});dialog.current?.close()}}/>

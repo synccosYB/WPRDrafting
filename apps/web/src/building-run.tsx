@@ -93,7 +93,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
     advance(0);update(undefined);show([]);showVertical(undefined);file('');setPins([]);setNotice('');publishTakeoff(undefined);tick(0);stamp(new Date().toLocaleString());
     try{
       if(!sources.length){
-        add({label:'No eligible architectural DWG',reason:'Open Plans, include an architectural DWG, mark it as a floor plan and confirm its A-series sheet number and floor title.'});
+        add({label:'No confirmed floors yet',reason:'Open Check floors and confirm which floor each DWG sheet shows. Then generate again.'});
         return;
       }
       for(const [i,{sheet,ambiguous}] of sources.entries()){
@@ -112,7 +112,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
         for(const [j,view] of scan.views.entries()){
           if(signal.aborted)return;
           const {viewport,title}=view;
-          const label=sheet.number+' · '+(title||sheet.floor)+' · '+(viewport||'No view');
+          const label=sheet.number+' · '+(title||sheet.floor)+(scan.views.length>1?' · '+(viewport||'No view'):'');
           const row={label,sheet:sheet.id,viewport};
           const id=JSON.stringify([sourceKey(sheet),viewport]);
           if(seen.has(id))continue;
@@ -236,7 +236,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
  const go=()=>{if(next?.sheet&&next.viewport){dialog.current?.close();review(next.sheet,next.viewport)}};
  return <section id="building-run" className="drafts panel" aria-label="Building generation" style={{overflowWrap:'anywhere',marginBottom:12,scrollMarginTop:85}}>
  <div className="draft-guide"><div><strong>{['This needs the architect’s DWG','Check floor measurements',progress?'Drawing the floors':'Draw all floors','Some floors need answers','All floors are drawn'][step]}</strong>
- <p>{!sources.length?'PDF plans can only be drawn by hand. If the DWG is already in Plans, open it and confirm which floor each sheet shows.':measuring?'Verify against independent measurements within 2 mm. Close measurements when finished.':structural?'Close the openings to go back to generating.':progress?status:rows.length?summary:'Plumbing, mechanical, electrical and sprinkler sheets for '+plural(sources.length,'plan')+(duplicates?'. '+plural(duplicates,'repeated upload')+' counted once.':'.')}</p></div>
+ <p>{!sources.length?'PDF plans can only be drawn by hand. If the DWG is already in Plans, confirm which floor each sheet shows in Check floors.':measuring?'Verify against independent measurements within 2 mm. Close measurements when finished.':structural?'Close the openings to go back to generating.':progress?status:rows.length?summary:'Plumbing, mechanical, electrical and sprinkler sheets for '+plural(sources.length,'plan')+(duplicates?'. '+plural(duplicates,'repeated upload')+' counted once.':'.')}</p></div>
  {!sources.length?<a className="button-link primary" href={plans}>Open plans</a>:!measuring&&!structural&&(progress||rows.length?<button type="button" onClick={()=>dialog.current?.showModal()}>{progress?'See progress':'See results'}</button>:<button type="button" className="primary" disabled={exporting||apply.busy} onClick={()=>void run()}>Generate all floors</button>)}</div>
  {!!sources.length&&<div className="draft-tools">
  <button type="button" className="secondary" disabled={!!progress||apply.busy||structural} aria-expanded={measuring} onClick={()=>measure(!measuring)}>{measuring?'Close measurements':'Review measurements'}</button>
@@ -267,7 +267,7 @@ export function BuildingRun({path,sheets,floors,review}:Props){
           <p>{[questions&&plural(questions,'question')+' to answer.',waiting&&plural(waiting,'answer')+' waiting for a reviewer.',symbols&&plural(symbols,'symbol')+' to identify.',
             result.conflicts&&plural(result.conflicts,'crossing')+' between pipes, ducts or wiring to check for height.'].filter(Boolean).join(' ')}</p>
           <details>
-            <summary>{plural(result.audit.count,'item')} for the engineer to check</summary>
+            <summary>{plural(result.audit.count,'note')} for the engineer, in {plural(result.audit.groups.length,'group')}</summary>
             {result.audit.groups.map(group=><details key={group.name}>
               <summary>{group.name} · {group.details.length}</summary>
               {group.details.map(detail=><p key={detail}>{detail}</p>)}

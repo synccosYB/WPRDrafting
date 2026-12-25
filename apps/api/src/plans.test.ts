@@ -1,3 +1,4 @@
+import { indexPlanPdf } from './plan-pdf.ts';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -312,9 +313,23 @@ test('resumes a partial 50-page PDF upload, deduplicates and reviews with projec
   assert.ok(another);
   const batch={...review,reviewVersion:another.reviewVersion,requestId:randomUUID(),createFloor:false,linkDetected:true,floorRange:'11th and 12th floors'};
   const endpoint=sheetUrl+'/'+another.page;
+  assert.equal((await post(endpoint,{...batch, title:'COVER SHEET AND',floorRange:'3rd floor',requestId:randomUUID()})).statusCode,409);
   const linked=await post(endpoint,batch);
   assert.equal(linked.statusCode,200,linked.body);
   assert.deepEqual((await post(endpoint,batch)).json(),linked.json());
   const names=async()=> (await get(sheetUrl)).json().sheets.find((s:{id:string})=>s.id===another.id).linkedFloors.map((f:{name:string})=>f.name).sort();
   assert.deepEqual(await names(),['FLOOR 11','FLOOR 12']);
+});
+
+test('a cover with a drawing list cannot supply a floor or an ambiguous sheet ID', async () => {
+  const pdf = await PDFDocument.create();
+  const page = pdf.addPage([612,792]);
+  page.drawText('TITLE: COVER SHEET AND SCHEDULES', {x:380,y:100,size:8});
+  page.drawText('LEVELS: 3rd floor', {x:380,y:70,size:8});
+  page.drawText('A-102.00', {x:550,y:220,size:8});
+  page.drawText('A-103.00', {x:550,y:30,size:8});
+  const [cover] = await indexPlanPdf(Buffer.from(await pdf.save()));
+  assert.equal(cover?.purpose, 'cover');
+  assert.equal(cover?.floorRange, null);
+  assert.equal(cover?.sheetNumber, null);
 });

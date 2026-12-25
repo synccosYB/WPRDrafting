@@ -15,3 +15,7 @@ export type SheetEvidence = {
   box: [left: number, top: number, width: number, height: number];
 };
 export type ReadFromPlan = Partial<Record<'sheetNumber' | 'title' | 'purpose' | 'floorRange', SheetEvidence>>;
+
+export function isCoverTitle(title?: string | null) {
+  return /\b(?:cover\s+(?:sheet|page)|title\s+sheet)\b|^\s*cover\s*$/i.test(title ?? '');
+}

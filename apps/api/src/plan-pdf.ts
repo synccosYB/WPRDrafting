@@ -1,3 +1,4 @@
+import { isCoverTitle } from '../../../src/domain/plan-sheets.ts';
 import { createRequire } from 'node:module';
 import { dirname, join, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
@@ -99,11 +100,12 @@ const floorRangeInTitle = new RegExp(`\\b(${floorLevel}(?:\\s*(?:&|AND|TO|THRU|T
 
 function purposeFromTitle(text?: string): SheetPurpose {
   if (!text) return 'unknown';
+  if (isCoverTitle(text)) return 'cover';
   if (/\b(?:reflected ceiling|RCP)\b/i.test(text)) return 'reflected_ceiling';
   if (/\b(?:sections?|elevations?)\b/i.test(text)) return 'section';
   if (/\bdetails?\b/i.test(text)) return 'detail';
   if (/\bschedules?\b/i.test(text)) return 'schedule';
-  if (/\b(?:cover(?: sheet)?|title sheet)\b/i.test(text)) return 'cover';
+
   if (/\b(?:foundation|framing|zoning|site|demolition|life safety|egress|riser)\b/i.test(text)) return 'other';
   if (/\bfloor plans?\b/i.test(text) ||
       (floorRangeInTitle.test(text) && /\b(?:domestic water|sanitary|storm|plumbing|HVAC|mechanical|sprinkler|electrical)\b.*\bplans?\b/i.test(text))) return 'floor_plan';
@@ -176,6 +178,16 @@ async function indexSheet(page: PDFPageProxy) {
     if (!values[field] && match && !lines.some((line) => fields[field].test(line.text))) {
       values[field] = match.value;
       readFromPlan[field] = match.evidence;
+    }
+  }
+  if (isCoverTitle(values.title)) {
+    delete values.floorRange;
+    delete readFromPlan.floorRange;
+    // A drawing index can contain many other sheets' IDs.
+    if (!readField(lines, fields.sheetNumber, page.pageNumber, view) &&
+        new Set(lines.flatMap(line => line.text.toUpperCase().split(/\s+/)).filter(word => sheetCode.test(word))).size > 1) {
+      delete values.sheetNumber;
+      delete readFromPlan.sheetNumber;
     }
   }
   const floorRange = values.title?.match(floorRangeInTitle)?.[1];

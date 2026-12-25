@@ -138,10 +138,21 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   const linkedFloorSetup = page.getByRole('link', { name: 'Floor setup', exact: true });
   await expect(openLinkedDrawing).toHaveCount(0);
   await expect(linkedFloorSetup).toHaveCount(0);
-  await page.getByLabel('Create a drafting floor from this sheet').check();
+  const attempts: string[] = [];
+  await page.route('**/sheets/1', async route => {
+    attempts.push(route.request().postData()!);
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    if (attempts.length === 1) return route.fulfill({status:502,body:'gateway'});
+    return route.fulfill({response});
+  });
+  await page.getByRole('combobox',{name:'Drafting floors',exact:true}).selectOption('manual');
   await page.getByLabel('Floor name').fill('First floor');
   await page.getByRole('button', { name: 'Save sheet', exact: true }).click();
   await expect(page.getByText('Sheet review saved and linked to a drafting floor.')).toBeVisible();
+  await page.unroute('**/sheets/1');
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toEqual(attempts[1]);
   const viewFloors=async()=>{
     const drawer=page.getByRole('button',{name:'Close sheets',exact:true});
     if(await drawer.isVisible())await drawer.click();
@@ -695,13 +706,13 @@ test('uploads, calibrates, drafts, saves and preserves the drawing after recalib
   await openSheets();
   await sheetList.getByRole('button', { name: /^A-101 / }).click();
   await editSheet();
-  await page.getByLabel('Create a drafting floor from this sheet').check();
+  await page.getByRole('combobox',{name:'Drafting floors',exact:true}).selectOption('manual');
   await page.getByLabel('Floor name', { exact: true }).fill('QA typical third floor');
   await page.getByRole('button', { name: 'Save sheet', exact: true }).click();
   await expect(page.getByRole('dialog',{name:'Review sheet'})).toBeHidden();
   await editSheet();
-  await expect(page.getByLabel('Create another drafting floor from this sheet')).toBeVisible();
-  await page.getByLabel('Create another drafting floor from this sheet').check();
+  await expect(page.getByRole('combobox',{name:'Drafting floors',exact:true})).toBeVisible();
+  await page.getByRole('combobox',{name:'Drafting floors',exact:true}).selectOption('manual');
   await page.getByLabel('Floor name', { exact: true }).fill('QA typical fourth floor');
   await page.getByRole('button', { name: 'Save sheet', exact: true }).click();
   await expect(page.getByRole('link',{name:'2 floors use this sheet'})).toBeVisible();

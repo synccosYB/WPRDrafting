@@ -1,3 +1,4 @@
+import { isCoverTitle } from '../../../src/domain/plan-sheets.ts';
 import {detectedFloors} from '../../../src/domain/detected-floors.ts';
 import {sharedWork} from '../../../src/domain/shared-work.ts';
 import {evidenceKey,evidenceProblem} from '../../../src/domain/evidence.ts';
@@ -945,6 +946,9 @@ app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=
     const { projectId, setId, page } = readInput(pageParams, request.params);
     const actor = await requireProject(request, projectId);
     const input = writeInput(reviewInput, request);
+    if (isCoverTitle(input.title) && (input.purpose === 'floor_plan' || input.createFloor || input.linkDetected)) {
+      throw new RequestError(409, 'Cover sheets cannot create floors. Check the title and purpose.');
+    }
     if (input.createFloor && (input.purpose !== 'floor_plan' || !input.floorName)) {
       throw new RequestError(400, 'To create a floor, select Floor plan and enter a floor name.');
     }
@@ -972,7 +976,7 @@ app.get('/api/projects/:projectId/architecture/:sheetId/revision',async request=
       const reviewVersion = sheet.reviewVersion + 1;
       await tx.update(planSheets).set({
         sheetNumber: input.sheetNumber || null, title: input.title || null, purpose: input.purpose,
-        floorRange: input.floorRange || null, reviewedBy: actor.id, reviewedAt: new Date(), reviewVersion,
+        floorRange: input.purpose === 'cover' ? null : input.floorRange || null, reviewedBy: actor.id, reviewedAt: new Date(), reviewVersion,
       }).where(eq(planSheets.id, sheet.id));
       const assigned = await tx.select({ id: floors.id, name: floors.name }).from(floors)
         .where(and(eq(floors.projectId, projectId), eq(floors.sourcePageId, sheet.id)));
